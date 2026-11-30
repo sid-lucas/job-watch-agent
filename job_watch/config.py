@@ -122,6 +122,20 @@ CV_CHOICE_MAX_TOKENS = 8000
 # date, prompt, forbidden phrases) is in application/letter_lang.py, one entry per
 # language. Supported: "fr".
 LETTER_LANGUAGE = "fr"
+# Words of each text written by the local model (min, max); the growth text is one sentence
+LETTER_WORDS = {"COMPANY_PARAGRAPH": (40, 60), "CONTRIBUTION_PARAGRAPH": (70, 100), "GROWTH_SENTENCE": (6, 30)}
+LETTER_MAX_RETRIES = 2      # new calls after texts refused by the checks; then the letter fails
+LETTER_TIMEOUT = 300
+LETTER_MAX_TOKENS = 8000
+LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the local model (its context is limited)
+# No invention: a technical term of a text must be in the sources of that text. Terms: the keywords
+# of the whole catalog, this list, and every word shaped like a tool name (capital inside the word,
+# 2+ capitals, letters and digits mixed: PyTorch, AWS, S3), except LETTER_TERM_EXCEPTIONS.
+LETTER_TECH_TERMS = ["Python", "Java", "JavaScript", "TypeScript", "Rust", "Kotlin", "Scala", "Bash", "Linux",
+                     "Windows", "Docker", "Kubernetes", "Terraform", "Ansible", "Jenkins", "Git", "Kafka", "Spark",
+                     "React", "Angular", "Django", "Flask", "Splunk", "Wazuh", "Suricata", "Elasticsearch", "Grafana",
+                     "Prometheus", "Azure", "Oracle", "Salesforce", "Jira", "cloud", "blockchain"]
+LETTER_TERM_EXCEPTIONS = ["IA", "IT", "CV", "RH", "SA", "AG", "CH", "PME"]
 # Typst CLI (a snap install reads and writes only non-hidden folders of the home directory)
 TYPST_BIN = "typst"
 TYPST_TIMEOUT = 120
