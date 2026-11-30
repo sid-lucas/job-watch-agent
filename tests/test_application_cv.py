@@ -301,3 +301,52 @@ def test_folder_name_without_parentheses_cut_between_words():
 def test_the_local_model_uses_temperature_0_and_a_fixed_seed():
     client = llm._client("ollama", "qwen3:8b")                        # built, never called
     assert client.temperature == 0 and client.seed == config.OLLAMA_SEED
+
+
+# ---------- step 3 is local only ----------
+
+CLOUD_CHAINS = [[("ollama", "qwen3:8b", True), ("gemini", "gemini-3.1-flash-lite", True)],
+                [("gemini", "gemini-3.1-flash-lite", False), ("ollama", "qwen3:8b", True)]]     # even disabled
+
+
+@pytest.mark.parametrize("chain", CLOUD_CHAINS)
+def test_apply_stops_before_anything_with_a_cloud_model_in_the_match_chain(monkeypatch, chain):
+    from job_watch.offers import storage
+    from scripts import apply
+    monkeypatch.setattr(config, "MATCH_CHAIN", chain)
+    monkeypatch.setattr(llm, "_client", lambda *a, **k: pytest.fail("a model client was built"))
+    monkeypatch.setattr(storage, "offer_by_id", lambda *a: pytest.fail("the offer was read"))
+    monkeypatch.setattr(apply, "make_cv", lambda *a, **k: pytest.fail("the CV was started"))
+    for argv in (["--offer-id", "1", "--cv-only"], ["--offer-id", "1", "--cv-only", "--dry-run"]):
+        with pytest.raises(llm.CloudModelRefused, match="only hold local models"):
+            apply.main(argv)
+
+
+@pytest.mark.parametrize("chain", CLOUD_CHAINS)
+def test_the_cv_choice_stops_before_any_call_with_a_cloud_model(monkeypatch, tmp_path, chain):
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    monkeypatch.setattr(config, "MATCH_CHAIN", chain)
+    monkeypatch.setattr(llm, "_client", lambda *a, **k: pytest.fail("a model client was built"))
+    for dry_run in (True, False):          # the refusal stops the program, it is not turned into a failed CV
+        with pytest.raises(llm.CloudModelRefused):
+            cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, dry_run=dry_run, compile_pdf=lambda *a: pytest.fail("compiled"))
+    assert not (tmp_path / "applications").exists()
+
+
+def test_step_3_code_has_no_way_to_a_cloud_model():
+    import ast
+    root = config.BASE_DIR
+    cloud = {"structured_llm", "tool_llm", "call_with_retry", "_client", "llm_chain", "_chain", "attempts_logged"}
+    for path in [*sorted((root / "job_watch" / "application").glob("*.py")), root / "scripts" / "apply.py"]:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "job_watch.llm":
+                assert not {a.name for a in node.names} & cloud, f"{path.name} imports cloud access"
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [a.name for a in node.names] + [node.module or ""] if isinstance(node, ast.ImportFrom) \
+                    else [a.name for a in node.names]
+                assert not any(n.startswith(("langchain_google", "langchain_mistral", "google", "mistral"))
+                               for n in names), f"{path.name} imports a cloud client"
+            if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "local_call":
+                # always the default chain, MATCH_CHAIN: never another chain passed in
+                assert not any(k.arg == "chain" for k in node.keywords), f"{path.name} passes a chain to local_call"
