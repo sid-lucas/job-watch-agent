@@ -166,41 +166,55 @@ class Extraction(BaseModel):
 # Focus (config.REQUIREMENTS_FOCUS): the part of the ad that states the requirements, found by its
 # heading (a short line), up to the heading of what the company offers. General words, never per site.
 _START_HEADINGS = ("your profile", "profile", "requirements", "qualifications", "what you bring", "you bring",
-                   "who you are", "about you", "what we are looking for", "what we're looking for", "you have",
-                   "skills", "must have", "nice to have", "bonus points",
+                   "you will bring", "you'll bring", "who you are", "about you", "looking for", "you have",
+                   "skills", "must have",
                    "profil", "exigences", "compétences", "vous avez", "vous apportez", "ce que vous apportez",
-                   "un + si", "un plus si", "atouts",
+                   "nous recherchons",
                    "anforderungen", "das bringst du mit", "das bringen sie mit", "was du mitbringst",
                    "was sie mitbringen", "qualifikation")
+# Optional requirements: never the start of the focus, kept with the requirements part before them
+_NICE_HEADINGS = ("nice to have", "bonus points", "a plus", "ideally", "preferred", "un + si", "un plus si",
+                  "atouts", "un atout", "von vorteil", "wünschenswert")
 _END_HEADINGS = ("what we offer", "we offer", "our offer", "benefits", "why join", "about us", "similar jobs",
                  "apply for this job", "how to apply", "perks",
                  "nous offrons", "nous vous offrons", "ce que nous offrons", "notre offre", "avantages",
                  "pourquoi nous rejoindre", "processus de recrutement", "étapes du processus", "postuler",
                  "wir bieten", "was wir bieten", "unser angebot", "über uns")
 MAX_HEADING_CHARS = 60
-MIN_FOCUS_CHARS = 150
+MAX_HEADING_WORDS = 6
+MIN_FOCUS_CHARS = 600           # a shorter part: the whole ad
+MIN_FOCUS_REQUIREMENTS = 5      # fewer requirements from the part: extracted again on the whole ad
 # Conditions often stated outside the requirements part: these lines of the ad are kept too
 _CONDITION_WORDS = re.compile(r"\b(permis|permit|work authori[sz]ation|arbeitsbewilligung|nationalité|nationality|"
                               r"driving licen[cs]e|führerschein)\b", re.IGNORECASE)
 
 
-def _heading(line: str, words: tuple[str, ...]) -> bool:
-    text = " ".join(line.strip().strip("#*•-:").casefold().split())
-    return 0 < len(text) <= MAX_HEADING_CHARS and any(text.startswith(w) or f" {w}" in f" {text}" for w in words)
+def is_heading(line: str, words: tuple[str, ...]) -> bool:
+    """A section title: a short line of a few words, not a sentence (no final period) nor a form
+    field (no "*", no "please"), that holds one of the words."""
+    raw = line.strip()
+    text = " ".join(raw.strip("#•-: ").casefold().split())
+    if not text or len(text) > MAX_HEADING_CHARS or len(text.split()) > MAX_HEADING_WORDS:
+        return False
+    if raw.endswith((".", "*")) or "please" in text or "bitte" in text or "veuillez" in text:
+        return False
+    return any(text.startswith(w) or f" {w}" in f" {text}" for w in words)
 
 
 def focus(ad: str) -> tuple[str, str]:
-    """(text sent, note): the requirements part of the ad, from its first heading to the next heading
-    of what the company offers, and the lines elsewhere that state a condition (work permit,
-    nationality, driving licence); the whole ad when no heading is found or the part is too short."""
+    """(text sent, note): the requirements part of the ad, from its first heading (an optional
+    "nice to have" heading never starts it) to the next heading of what the company offers, and the
+    lines elsewhere that state a condition (work permit, nationality, driving licence); the whole
+    ad when no heading is found or the part is shorter than MIN_FOCUS_CHARS."""
     lines = ad.splitlines()
-    start = next((i for i, line in enumerate(lines) if _heading(line, _START_HEADINGS)), None)
+    start = next((i for i, line in enumerate(lines)
+                  if is_heading(line, _START_HEADINGS) and not is_heading(line, _NICE_HEADINGS)), None)
     if start is None:
         return ad, "focus: no requirements heading, whole ad"
-    end = next((i for i in range(start + 1, len(lines)) if _heading(lines[i], _END_HEADINGS)), len(lines))
+    end = next((i for i in range(start + 1, len(lines)) if is_heading(lines[i], _END_HEADINGS)), len(lines))
     part = "\n".join(lines[start:end]).strip()
     if len(part) < MIN_FOCUS_CHARS:
-        return ad, f"focus: part after {lines[start].strip()!r} too short, whole ad"
+        return ad, f"focus: part after {lines[start].strip()!r} too short ({len(part)} characters), whole ad"
     conditions = [line.strip() for i, line in enumerate(lines)
                   if not start <= i < end and _CONDITION_WORDS.search(line)]
     note = f"focus: {len(part)} of {len(ad)} characters, from {lines[start].strip()!r}"
@@ -210,9 +224,9 @@ def focus(ad: str) -> tuple[str, str]:
     return part, note
 
 
-def _offer_prompt(offer: OfferInput, log: Callable[[str], None] = lambda line: None) -> str:
+def _offer_prompt(offer: OfferInput, log: Callable[[str], None] = lambda line: None, whole: bool = False) -> str:
     ad, complete = ad_text(offer)
-    if config.REQUIREMENTS_FOCUS:
+    if config.REQUIREMENTS_FOCUS and not whole:
         part, note = focus(ad)
         log(note)
         if part != ad:
@@ -391,6 +405,14 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
     if cloud and not only_local_left(chain):
         # One pass on the cloud models (no second pass of the whole chain), then the local fallback
         first = _ask_cloud(messages, cloud, log)
+        whole_prompt = _offer_prompt(offer, whole=True)
+        if first is not None and whole_prompt != offer_prompt:
+            found = len(check_requirements(first[0], text)[0])
+            if found < MIN_FOCUS_REQUIREMENTS:
+                log(f"focus gave {found} requirements: whole ad")
+                again = _ask_cloud([("system", RULES), ("user", whole_prompt)], cloud, log)
+                if again is not None:
+                    first, offer_prompt = (merge(again[0], first[0]), again[1]), whole_prompt
         if first is not None:
             items, model = first
             models = [model]

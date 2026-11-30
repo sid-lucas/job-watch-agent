@@ -3,7 +3,8 @@ data), then a match score computed in code.
 
 Local models only (config.MATCH_CHAIN through llm.local_call, which stops the program on a cloud
 model): one call per offer for every requirement, with reasoning (MATCH_THINK); a reasoning cut by
-the token limit is replaced by one call without reasoning, a timeout fails the offer.
+the token limit or the deadline is replaced by one call without reasoning; a second failure fails
+the offer.
 
 The profile is sent with numbered lines (L1, L2..., with their section). The schema has one required
 field per requirement (r1, r2...), or per option of a requirement with alternatives (r3_o1...). The
@@ -249,9 +250,9 @@ def _ask(requirements: list[Requirement], profile: str, log: Callable[[str], Non
     try:
         text, model = call(config.MATCH_THINK)
     except LocalCallFailed as failure:
-        if failure.reason != "too long" or not config.MATCH_THINK:
+        if failure.reason not in ("too long", "timeout") or not config.MATCH_THINK:
             raise
-        log("reasoning too long: one call without reasoning instead")
+        log(f"reasoning {failure.reason}: one call without reasoning instead")
         text, model = call(False)
     try:
         answers = json.loads(text)
