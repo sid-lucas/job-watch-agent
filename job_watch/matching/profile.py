@@ -134,6 +134,32 @@ def line_level(text: str, names: list[str]) -> Level:
                  light=_LIGHT in marks)
 
 
+class Element(BaseModel):
+    """One element of a line of the profile with its own level: "Java [Cours] (ancien)"."""
+    words: set[str]         # words that name it (normalized, without the usual stop words)
+    level: Level
+
+    @property
+    def weak(self) -> bool:
+        """[Cours], [En cours], "(ancien)" or "(léger)": a claim of mastery on it is refused."""
+        return self.level.level in WEAK_LEVELS or self.level.faint
+
+
+def elements(text: str) -> list[Element]:
+    """The elements of a line, each with its level: "Développement : Python [Pro], Java [Cours] (ancien)"
+    gives Python [Pro] and Java [Cours] (ancien); what is before a ":" is a heading, not an element.
+    A line without a level tag is one element, marked only by "(ancien)" or "(léger)" if written."""
+    normal = _normal(text)
+    segments = [(m.group(1), m.group(2), m.group(3) or "") for m in _SEGMENT.finditer(normal)]
+    if not segments:
+        clean = normal.replace(_OLD, " ").replace(_LIGHT, " ").split(":")[-1]
+        return [Element(words=_words(clean), level=Level(old=_OLD in normal, light=_LIGHT in normal))]
+    return [Element(words=_words(part.split(":")[-1]),
+                    level=Level(level=next(name for name in LEVELS if name.casefold() == tag), old=_OLD in marks,
+                                light=_LIGHT in marks))
+            for part, tag, marks in segments]
+
+
 def language_level(text: str) -> int | None:
     """Level of a language, 1 (A1) to 6 (C2), 7 for a native language; None when not stated.
     A table row of the Langues section is read in its level column (the second one)."""

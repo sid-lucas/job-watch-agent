@@ -4,7 +4,9 @@ The logic of the letter (application/letter.py) never names a language: adding E
 entry here ("en": template "LETTER_en.typ", English months...), nothing else. The salutation is
 written in the template itself (always neutral: "Madame, Monsieur,").
 The language used is config.LETTER_LANGUAGE; another value than a key of LANGUAGES stops the program.
-The instructions and examples of the prompt come with the paragraphs written by the model.
+The rules of the prompt are in English (application/letter_texts.py); what depends on the language is
+here: the language to write in, style notes, and fictitious examples, checked by the tests against
+the same checks as the real texts.
 """
 from datetime import date
 from pathlib import Path
@@ -12,6 +14,14 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from job_watch import config
+
+
+class Example(BaseModel):
+    """A fictitious example of the prompt: what the model reads and the answer expected."""
+    ad: str
+    requirements: str           # as in the prompt: "r1 Linux | profile: L4"
+    profile: str                # numbered lines, as in the prompt
+    answer: dict
 
 
 class LetterLanguage(BaseModel):
@@ -23,6 +33,10 @@ class LetterLanguage(BaseModel):
     first_day: str                          # how the first day of a month is written ("1er")
     default_employer_phrase: str            # when COMPANIES gives none for the company
     reference_pattern: str                  # around the reference of the ad: {reference}
+    # Prompt of the texts written by the model
+    writing_language: str                   # "French"
+    style: str                              # style notes for that language
+    examples: tuple[Example, ...]
     # Checks of the paragraphs written by the model (whole words, case and accents ignored)
     forbidden_phrases: tuple[str, ...]      # empty formulas, flattery, negative wording on what is missing
     mastery_words: tuple[str, ...]          # refused when a paragraph relies on a weak line of the profile
@@ -42,6 +56,48 @@ LANGUAGES = {
         first_day="1er",
         default_employer_phrase="votre entreprise",
         reference_pattern="(réf. {reference})",
+        writing_language="French",
+        style=("natural French at C1 level, simple sentences, first person (je), vouvoiement for the company "
+               "(vous, votre). Concrete facts, no flattery, no empty formulas, no negative wording about what "
+               "the candidate lacks. Plain text: no Markdown, no lists, no line breaks."),
+        examples=(Example(
+            ad=("Clinique Exemple, Sion. Ingénieur système junior (80-100 %). Vous administrez nos serveurs Linux "
+                "et automatisez les déploiements avec Ansible. Vous participez au projet de migration vers le "
+                "cloud. Profil : formation en informatique, Linux, scripts Bash ou Python ; des notions de cloud "
+                "sont un atout. Réf. IS-2031"),
+            requirements="r1 Linux | profile: L4\nr2 Scripting (Bash | Python) | profile: L5\nr3 Computer science degree | profile: L2",
+            profile=("L1 [0. Résumé] Expérience totale : 1 an\n"
+                     "L2 [1. Formation] Bachelor en informatique, Haute école exemple (2024)\n"
+                     "L3 [2. Expérience professionnelle] ### Technicien système, Entreprise Exemple (2024-aujourd'hui)\n"
+                     "L4 [2. Expérience professionnelle] Administration de serveurs Linux [Pro]\n"
+                     "L5 [2. Expérience professionnelle] Scripts de sauvegarde en Bash [Pro]\n"
+                     "L6 [5. Compétences] Cloud : Azure [Cours]"),
+            answer={
+                "reference": {"quote": "Réf. IS-2031", "value": "IS-2031"},
+                "company_paragraph": {
+                    "ad_quotes": ["Vous administrez nos serveurs Linux et automatisez les déploiements avec Ansible",
+                                  "Vous participez au projet de migration vers le cloud"],
+                    "research_quotes": [],
+                    "text": ("Votre annonce décrit un poste concret : administrer des serveurs Linux, automatiser "
+                             "les déploiements avec Ansible et participer au projet de migration vers le cloud. Ce "
+                             "mélange d'exploitation et de projet correspond au travail que je recherche. Dans une "
+                             "clinique, des systèmes fiables comptent chaque jour, et cette responsabilité me motive.")},
+                "contribution_paragraph": {
+                    "requirements": ["r1", "r2", "r3"],
+                    "profile_lines": ["L2", "L3", "L4", "L5", "L6"],
+                    "text": ("Depuis 2024, j'administre des serveurs Linux comme technicien système, et j'écris des "
+                             "scripts de sauvegarde en Bash pour automatiser les tâches répétitives. Mon bachelor en "
+                             "informatique m'a donné les bases pour comprendre les systèmes au-delà des commandes. "
+                             "J'ai aussi suivi un cours sur Azure, une première approche du cloud. Je travaille avec "
+                             "méthode : je documente chaque changement et je vérifie le résultat avant de passer à la "
+                             "suite. Ces habitudes m'aideraient à prendre en charge rapidement une partie de "
+                             "l'exploitation.")},
+                "growth_sentence": {
+                    "ad_quotes": ["automatisez les déploiements avec Ansible",
+                                  "Vous participez au projet de migration vers le cloud"],
+                    "text": ("J'aimerais apprendre Ansible et progresser sur le cloud en participant à votre projet "
+                             "de migration.")},
+            }),),
         forbidden_phrases=("je n'ai pas", "je n'ai aucune", "malgré mon manque", "malgré mon peu", "bien que je n'aie",
                            "passionné", "passionnée", "passion", "dynamique", "n'hésitez pas", "je me permets",
                            "prestigieuse", "prestigieux", "leader", "motivé et rigoureux"),
