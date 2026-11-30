@@ -67,9 +67,9 @@ def check_catalog(catalog: Catalog) -> None:
     found = len(catalog.letter_entries())
     if found < config.LETTER_MIN_SENTENCES:
         raise LetterNotReady(
-            f"The letter needs at least {config.LETTER_MIN_SENTENCES} sentences in data/personal/cv_catalog.md, "
+            f"The letter needs at least {config.LETTER_MIN_SENTENCES} sentences in data/personal/catalog.md, "
             f"found {found}: add '- lettre: <one sentence>' under projects, or entries in a '## Lettre' section "
-            f"('### id', '- lettre: ...', '- mots-clés: ...') for a job or a degree (see tests/fixtures/cv_catalog_example.md)")
+            f"('### id', '- lettre: ...', '- mots-clés: ...') for a job or a degree (see tests/fixtures/catalog_example.md)")
 
 
 def shown_requirements(results: list[Matched]) -> dict[str, Matched]:

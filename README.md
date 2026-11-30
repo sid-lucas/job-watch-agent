@@ -40,7 +40,7 @@ Personal files go in `data/personal/` (not committed, never read by a cloud mode
 ```
 data/personal/
   profile.md              your profile (format: tests/fixtures/profile_example.md)
-  cv_catalog.md           projects and skills the CV can use (format below)
+  catalog.md              projects, skills and letter sentences the CV and the letter can use (format below)
   templates/CV.typ        your Typst CV with the tags {{PROJECTS}} and {{TECH_SKILLS}} (example: tests/fixtures/templates/)
   templates/LETTER.typ    your Typst cover letter, French (tags listed in the comment of tests/fixtures/templates/LETTER.typ)
   matching.db             written by scripts.match_offers
@@ -118,12 +118,12 @@ Matching (step 2): the requirements of an ad are extracted once (public data, `R
 Target companies (`COMPANIES`: tier, aliases, domains, context), your profile and your criteria (`PROFILE`, `CRITERIA`, `CODE_CRITERIA`) are set in `user_config.py`; see `user_config.example.py`. They are checked at startup: a problem stops the program with a message naming the criterion.
 `python -m scripts.rescore [--db PATH] [--dry-run]` applies changed settings to the stored answers, without any LLM call; `--ask` asks again the offers whose questions changed (with `--reask-unrecorded`, also those whose answering model was not recorded), `--open-details` opens the pages of listed offers kept again later (`--dry-run` counts pages and calls first).
 
-### CV catalog (`data/personal/cv_catalog.md`)
+### Catalog (`data/personal/catalog.md`)
 
 `scripts/apply.py` builds the CV from the template `data/personal/templates/CV.typ` and this catalog,
 and the contribution paragraph of the letter from its `lettre` sentences: the local model chooses
 entries by id, the code inserts their exact text. Example (fictitious, see
-`tests/fixtures/cv_catalog_example.md`):
+`tests/fixtures/catalog_example.md`; formerly `cv_catalog.md`, now refused with a message to rename it):
 
 ```markdown
 ## Projets

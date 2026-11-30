@@ -404,7 +404,7 @@ def _imports(path: Path) -> set[str]:
 
 
 def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
-    personal = ("MATCH_DB_PATH", "PROFILE_PATH", "CV_CATALOG_PATH", "CV_TEMPLATE_PATH", "TEMPLATES_DIR",
+    personal = ("MATCH_DB_PATH", "PROFILE_PATH", "CATALOG_PATH", "OLD_CATALOG_PATH", "CV_TEMPLATE_PATH", "TEMPLATES_DIR",
                 "APPLICATIONS_DIR", "PERSONAL_DIR")
     for path in [*ROOT.glob("job_watch/**/*.py"), *ROOT.glob("scripts/*.py"), *ROOT.glob("evals/*.py"), ROOT / "main.py"]:
         relative = path.relative_to(ROOT).as_posix()
