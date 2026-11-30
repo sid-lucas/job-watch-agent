@@ -19,6 +19,10 @@ data/personal/*
 data/personal/templates/*
 !data/personal/templates/.gitkeep
 
+!data/personal/applications/
+data/personal/applications/*
+!data/personal/applications/.gitkeep
+
 # Secrets (e-mail credentials later)
 .env
 logs/
