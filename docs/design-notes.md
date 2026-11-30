@@ -10,9 +10,9 @@ How things work and why they were built this way. Unordered notes, updated along
 
 ## Project layout
 
-- `job_watch/`: application code (package), split by feature: `offers/` (V1 pipeline), `registry/` (V1.1 career sites registry), `judges/` (LLM judges), `web/` (web access, browser, search). `config.py` and `llm.py` stay at the top level, shared by all.
+- `job_watch/`: application code (package), split by feature: `offers/` (V1 pipeline), `registry/` (V1.1 career sites registry), `list_agent/` (V1.2 list agent, extraction, detail), `matching/` (step 2, requirements and match against the profile), `application/` (step 3, CV), `judges/` (LLM judges), `web/` (web access, browser, search). Personal data is read and written only by `matching/` and `application/`, under `data/personal/`. `config.py` and `llm.py` stay at the top level, shared by all.
 - `main.py` and `scripts/`: entry points.
-- Rule: the logic lives in `job_watch/`; scripts only call it (load the registry, loop, ask for confirmation, print) and never import another script. `evals/` holds evaluations that call a real LLM and cost API calls, unlike future unit tests.
+- Rule: the logic lives in `job_watch/`; scripts only call it (load the registry, loop, ask for confirmation, print) and never import another script. `evals/` holds evaluations that call a real LLM and cost API calls, unlike the tests of `tests/`.
 - Everything runs from the project root (`python main.py`, `python -m scripts.<name>`, `python -m evals.<name>`), so imports work without `sys.path` changes.
 - `tests/`: unit and end-to-end tests run with pytest, without LLM or network (`python -m pytest`). `tests/trap_site/` is a local trap website used to prove the browser guardrails.
 
@@ -92,7 +92,7 @@ Found with a second company list (watchmakers, 41 companies: 14 ok, 1 blocked, 2
 - Tracking parameters (`?srsltid=...`) are kept in the saved URLs.
 - Results depend on the sector: rules and test set were tuned on banks and security companies.
 
-## Career sites: list agent, extraction, detail (V1.2, in progress)
+## Career sites: list agent, extraction, detail (V1.2)
 
 Goal: read every offer of a job list, whatever its pagination (numbered pages, "Next", "load more"), on any site.
 
@@ -145,7 +145,8 @@ Known limitations:
 - "The prompt guides, the code constrains": links proposed by the model must come from the page or the search results, otherwise they are dropped.
 - Structured output with Pydantic schemas: answers are typed and checked in code.
 - One judge: `page_judge` (is this page a job list?, V1.1). The judge of the verification agent (does this offer still exist?) comes with V1.3.
-- LLM chain (`MODEL_CHAIN` in `config.py`): one ordered list for every task (triage, list extraction, list agent, criteria, page judge), the first model is the preferred one; each entry can be disabled. Free tiers only: Gemini models first, local `qwen3:8b` (Ollama) as last resort. Mistral stays supported in code but is disabled (its free tier is not active: 402). A model is enabled only after `scripts/check_model.py` confirmed structured output and tool calling on it. `LLM_ONLY=ollama` runs a script with the local model only. Timeouts per request: 30 s Gemini, 60 s Mistral, 180 s Ollama (last model, slow on long pages).
+- Three chains, chosen by the data a task reads (details in the matching and application sections): `MODEL_CHAIN` for public data (below); `REQUIREMENTS_CHAIN` for the requirements of an ad (public data, larger models as fallback, longer timeout); `MATCH_CHAIN` for personal data (profile, matching, CV, letter), local models only, checked by `llm.local_models()` before any client is built or any personal file read. Local calls go through `llm.local_call` (streamed against a deadline, tokens capped, temperature 0 and a fixed seed `OLLAMA_SEED`).
+- LLM chain (`MODEL_CHAIN` in `config.py`): one ordered list for every task on public data (triage, list extraction, list agent, criteria, page judge), the first model is the preferred one; each entry can be disabled. Free tiers only: Gemini models first, local `qwen3:8b` (Ollama) as last resort. Mistral stays supported in code but is disabled (its free tier is not active: 402). A model is enabled only after `scripts/check_model.py` confirmed structured output and tool calling on it. `LLM_ONLY=ollama` runs a script with the local model only. Timeouts per request: 30 s Gemini, 60 s Mistral, 180 s Ollama (last model, slow on long pages).
 - Quotas are per model and per project on the Gemini API: a few hundred requests a day for the lite models, about twenty for the larger ones. A long run (a new database, many companies) can spend them all, and then only the local model is left.
 - Rate limits, read from the error (shared LangChain error classes; Google `quotaId` and `retryDelay`, HTTP `Retry-After`): a per-minute limit (requests or tokens) waits the given delay (at most 60 s) and retries the same model twice; a daily or monthly quota, a refused key (401, 403) or a payment required (402) skips the model for the rest of the run; a 429 that cannot be read is retried once after a short wait, then the model is skipped. Other errors only pass this call to the next model. Calls answered, failed, waited and skipped are counted per model and reported by the evals.
 - Overloaded models (503 UNAVAILABLE, 504 DEADLINE_EXCEEDED): the next model takes the call, and a model overloaded twice in a run is skipped for the rest of it, as a spent daily quota (every task). Each attempt can be reported to the caller (`llm.attempts_logged`): "trying gemini-3.8-flash...", "failed (504) after 90s, next model", "done in 4s"; the extraction of the requirements uses it, and makes one pass on its cloud models only (no second pass by `call_with_retry`) before its local fallback.
@@ -153,7 +154,7 @@ Known limitations:
 - When only local models are left for the run, at most `LOCAL_ONLY_MAX_CRITERIA` offers are still answered by the criteria; the others are deferred: not stored (RSS offers, listed offers, offer pages), so they stay new and are asked on the next run. The local model is slower and weaker on the criteria; mixing a few of its answers is accepted. Each offer asked prints one line (progress, model, duration).
 - Local model measured with the judge eval: 9/10, but it can wrongly answer `owner=no` (stops link following) and infer missing locations. Good enough for extraction, weaker as a judge.
 
-## Matching against the profile (step 2, in progress)
+## Matching against the profile (step 2, done: v2.0)
 
 - Question of step 1: does the offer suit me (criteria, score)? Question of step 2: does the offer want me? The score of step 1 is never changed by the matching.
 - Design decision, which data goes to which chain: public data (ads, pages) goes to `MODEL_CHAIN` (Gemini first, local fallback); personal data (profile, matching, CV, letters) goes to `MATCH_CHAIN`, local models only, with a guard in code. A task is placed by what it reads, not by the step it belongs to.
