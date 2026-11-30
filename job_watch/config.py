@@ -11,8 +11,13 @@ from user_config import (
 )
 from job_watch.offers.criteria import load_settings
 
+# Settings of the cover letter (step 3), optional: a user_config.py written before them still works
+LETTER_NO_MOBILITY_PLACES = getattr(user_config, "LETTER_NO_MOBILITY_PLACES", [])
+LETTER_MOBILITY_TEXT = getattr(user_config, "LETTER_MOBILITY_TEXT", {})
+
 # Criteria of the user, validated at startup (a problem stops the program with a clear message)
-SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEEDS, COMPANIES)
+SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEEDS, COMPANIES,
+                         LETTER_NO_MOBILITY_PLACES, LETTER_MOBILITY_TEXT)
 
 # Paths
 BASE_DIR = Path(__file__).parent.parent
@@ -108,8 +113,8 @@ MATCH_BLOCKING_YEARS_MARGIN = 1     # min_years above the total experience + thi
 
 # Application documents (step 3): personal data, local models only (MATCH_CHAIN). The model chooses
 # items of the catalog by id, the code inserts their exact text into the Typst template.
-CV_TEMPLATE_PATH = PERSONAL_DIR / "templates" / "CV.typ"
-LETTER_TEMPLATE_PATH = PERSONAL_DIR / "templates" / "LETTER.typ"
+TEMPLATES_DIR = PERSONAL_DIR / "templates"
+CV_TEMPLATE_PATH = TEMPLATES_DIR / "CV.typ"
 CV_CATALOG_PATH = PERSONAL_DIR / "cv_catalog.md"
 APPLICATIONS_DIR = PERSONAL_DIR / "applications"     # nothing of step 3 is written elsewhere
 CV_MAX_PROJECTS = 4
@@ -118,6 +123,10 @@ CV_MIN_SKILLS_PER_CATEGORY = 2  # a category shown with fewer is completed by th
 CV_MAX_PAGES = 1
 CV_CHOICE_TIMEOUT = 300
 CV_CHOICE_MAX_TOKENS = 8000
+# Cover letter (brick 2). Its language: everything that depends on it (template name in TEMPLATES_DIR,
+# date, default salutation, prompt, forbidden phrases) is in application/letter_lang.py, one entry per
+# language. Supported: "fr".
+LETTER_LANGUAGE = "fr"
 # Typst CLI (a snap install reads and writes only non-hidden folders of the home directory)
 TYPST_BIN = "typst"
 TYPST_TIMEOUT = 120

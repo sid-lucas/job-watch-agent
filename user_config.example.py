@@ -8,9 +8,12 @@ MAX_DISPLAY = 10
 #   "tier": a name used by the "company_tier" code criteria below (e.g. "top", "good");
 #   "aliases": other names of the same company (searched once, matched as the company);
 #   "domains": its domains that do not carry its name (e.g. "ge.ch" for the State of Geneva);
-#   "context": a few words for the page judge, when the name is shared with other organisations.
+#   "context": a few words for the page judge, when the name is shared with other organisations;
+#   "address": its postal address, one line each, under its name in the cover letter;
+#   "employer_phrase": how the cover letter names it, by letter language ("votre entreprise" if absent).
 COMPANIES = {
-    "Example Bank": {"tier": "top", "aliases": ["Example Bank SA"]},
+    "Example Bank": {"tier": "top", "aliases": ["Example Bank SA"], "address": ["Rue Exemple 1", "1204 Genève"],
+                     "employer_phrase": {"fr": "votre banque"}},
     "Example Security Company": {"tier": "top"},
     "Example Consulting": {"tier": "good", "domains": ["exco.ch"]},
     "Example Group": {"context": "Swiss holding of watch brands"},
@@ -61,3 +64,8 @@ CODE_CRITERIA = [
     {"type": "company_tier", "tier": "good", "points": 10, "group": "company"},
     {"type": "posted_older_than_days", "days": 30, "points": -5},
 ]
+
+# Cover letter (scripts/apply.py). The mobility sentence goes into the letter when the place of the
+# offer is known and none of these places (case and accents ignored); an unknown place: no sentence.
+LETTER_NO_MOBILITY_PLACES = ["Genève", "Geneva", "Lausanne", "Nyon"]
+LETTER_MOBILITY_TEXT = {"fr": ", et je suis prêt à m'installer dans la région"}

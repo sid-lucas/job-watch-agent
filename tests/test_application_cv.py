@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from job_watch import config, llm
-from job_watch.application import catalog as catalog_module, cv
+from job_watch.application import catalog as catalog_module, cv, document
 from job_watch.application.catalog import CatalogError, parse_catalog, read_catalog, read_template
 from job_watch.matching.compare import Matched
 
@@ -293,8 +293,8 @@ def test_folder_name_without_parentheses_cut_between_words():
     folder = cv.output_folder({"company": "Lombard Odier", "title": "Spécialiste Digital, IA & Excellence "
                                                                     "Opérationnelle – EAM (80-100%)"}, date(2026, 12, 1))
     assert folder.name == "2026-12-01_lombard-odier_specialiste-digital-ia-excellence-operationnelle"
-    assert cv._slug("Data Analyst (H/F)", 50) == "data-analyst"
-    assert cv._slug("abcdefghij klmnop", 12) == "abcdefghij" and cv._slug("abcdefghijklmnop", 5) == "abcde"
+    assert document.slug("Data Analyst (H/F)", 50) == "data-analyst"
+    assert document.slug("abcdefghij klmnop", 12) == "abcdefghij" and document.slug("abcdefghijklmnop", 5) == "abcde"
 
 
 @pytest.mark.allow_llm_client

@@ -19,19 +19,18 @@ from datetime import date
 import json
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from job_watch import config
+from job_watch.application import document
 from job_watch.application.catalog import Catalog, Project, Skill
+from job_watch.application.document import (Compiler, DocumentError, copy_assets, fill_tags, output_folder,
+                                             page_count)
 from job_watch.list_agent.tools import _untrusted
 from job_watch.llm import LocalCallFailed, local_call
 from job_watch.matching.compare import Matched
-
-CV_TAGS = ("PROJECTS", "TECH_SKILLS")
 
 RULES = """Role: you choose what goes on a one-page CV for one job offer, from the catalog of the
 candidate. You never write text: you answer ids of the catalog only.
@@ -79,8 +78,8 @@ class CvResult(BaseModel):
     failure: str = ""
 
 
-class CvError(Exception):
-    """The CV cannot be produced (template, Typst, one page): the message says why."""
+# The CV cannot be produced (template, Typst, one page): the message says why
+CvError = DocumentError
 
 
 # ---------- choice by the local model ----------
@@ -245,110 +244,13 @@ def tech_skills(skills: list[Skill], catalog: Catalog) -> str:
 def render(template: str, selection: Selection, catalog: Catalog) -> str:
     """The template with the exact text of the catalog at its tags; tags in comment lines ("//")
     are left as they are. A tag missing from the template, or another tag left: CvError."""
-    values = {"PROJECTS": "\n".join(p.line for p in selection.projects),
-              "TECH_SKILLS": tech_skills(selection.skills, catalog)}
-    lines, found = [], set()
-    for line in template.splitlines():
-        if line.lstrip().startswith("//"):
-            lines.append(line)
-            continue
-        for tag, value in values.items():
-            if "{{" + tag + "}}" in line:
-                found.add(tag)
-                line = line.replace("{{" + tag + "}}", value)
-        left = re.findall(r"\{\{([A-Z_]+)\}\}", line)
-        if left:
-            raise CvError(f"tag {{{{{left[0]}}}}} of the template is not a CV tag ({', '.join(CV_TAGS)})")
-        lines.append(line)
-    missing = [tag for tag in CV_TAGS if tag not in found]
-    if missing:
-        raise CvError(f"tag(s) missing in the template: {', '.join('{{' + t + '}}' for t in missing)}")
-    return "\n".join(lines) + "\n"
-
-
-# ---------- compiling, counting pages ----------
-
-Compiler = Callable[[Path, Path], None]
+    return fill_tags(template, {"PROJECTS": "\n".join(p.line for p in selection.projects),
+                                "TECH_SKILLS": tech_skills(selection.skills, catalog)}, "CV")
 
 
 def typst_compile(typ: Path, pdf: Path) -> None:
-    """Compile with the Typst CLI (config.TYPST_BIN); fonts of the templates folder are found too."""
-    binary = shutil.which(config.TYPST_BIN)
-    if binary is None:
-        raise CvError(f"Typst not found ({config.TYPST_BIN}): install the CLI, e.g. 'snap install typst'")
-    try:
-        done = subprocess.run([binary, "compile", "--font-path", str(config.CV_TEMPLATE_PATH.parent), str(typ),
-                               str(pdf)], capture_output=True, text=True, timeout=config.TYPST_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise CvError(f"Typst did not finish within {config.TYPST_TIMEOUT}s") from None
-    if done.returncode != 0 or not pdf.is_file():
-        detail = (done.stderr or done.stdout).strip()[:300] or "no message"
-        raise CvError(f"Typst failed: {detail} (a snap install reads only non-hidden folders of the home directory)")
-
-
-def page_count(pdf: Path) -> int:
-    """Pages of a PDF: the largest /Count of its page tree."""
-    counts = [int(n) for n in re.findall(rb"/Count\s+(\d+)", pdf.read_bytes())]
-    if not counts:
-        raise CvError(f"cannot read the number of pages of {pdf.name}")
-    return max(counts)
-
-
-# ---------- output folder ----------
-
-def _slug(text: str, size: int) -> str:
-    """Folder-safe name: what is between parentheses left out ("(80-100%)"), cut between two words."""
-    text = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text)
-    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
-    if len(slug) > size:
-        slug = slug[:size + 1].rsplit("-", 1)[0] if "-" in slug[:size + 1] else slug[:size]
-    return slug.strip("-") or "x"
-
-
-def output_folder(offer: dict, today: date | None = None) -> Path:
-    """data/personal/applications/<date>_<company>_<title>/, checked to be inside APPLICATIONS_DIR."""
-    name = f"{(today or date.today()).isoformat()}_{_slug(offer['company'], 30)}_{_slug(offer['title'], 50)}"
-    folder = (config.APPLICATIONS_DIR / name).resolve()
-    if config.APPLICATIONS_DIR.resolve() not in folder.parents:
-        raise CvError(f"output folder outside {config.APPLICATIONS_DIR}: {folder}")
-    return folder
-
-
-_PATH_LITERAL = re.compile(r'"([^"\n]+\.[A-Za-z0-9]{1,5})"')
-# Never copied: PDF files (former outputs), the empty files that keep the folders in the repository
-_NEVER_COPIED = (".pdf",)
-_KEEP_FILES = (".gitkeep", ".keep")
-
-
-def referenced_files(template: Path) -> list[Path]:
-    """Files of the templates folder that a template references in its code (image("photo.jpg"),
-    #import "x.typ", read(...)), and those its imported .typ files reference, in that folder only."""
-    base, found, todo = template.parent.resolve(), [], [template]
-    while todo:
-        source = todo.pop()
-        code = "\n".join(line for line in source.read_text(encoding="utf-8").splitlines()
-                         if not line.lstrip().startswith("//"))
-        for name in _PATH_LITERAL.findall(code):
-            path = (source.parent / name.lstrip("/")).resolve()
-            if (base not in path.parents or not path.is_file() or path in found or path == template.resolve()
-                    or path.suffix.lower() in _NEVER_COPIED or path.name in _KEEP_FILES):
-                continue
-            found.append(path)
-            if path.suffix == ".typ":
-                todo.append(path)
-    return found
-
-
-def _copy_assets(folder: Path, template: Path) -> list[str]:
-    """Copy the files the template needs to compile (and nothing else), keeping their relative path."""
-    base, copied = template.parent.resolve(), []
-    for path in referenced_files(template):
-        target = folder / path.relative_to(base)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, target)
-        copied.append(path.relative_to(base).as_posix())
-    return copied
+    """Compile with the Typst CLI; fonts of the templates folder are found too."""
+    document.typst_compile(typ, pdf, config.CV_TEMPLATE_PATH.parent)
 
 
 def _removable(skills: list[Skill]) -> Skill | None:
@@ -422,7 +324,7 @@ def make_cv(offer: dict, results: list[Matched], catalog: Catalog, template: str
         render(template, selection, catalog)                # template checked before anything is written
         folder = output_folder(offer, today)
         folder.mkdir(parents=True, exist_ok=True)
-        _copy_assets(folder, config.CV_TEMPLATE_PATH)
+        copy_assets(folder, config.CV_TEMPLATE_PATH)
         kept, pages, removed = fit_one_page(template, selection, catalog, folder, compile_pdf)
     except CvError as error:
         return result.model_copy(update={"failure": str(error)})

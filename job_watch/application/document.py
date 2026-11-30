@@ -1,0 +1,149 @@
+"""Shared by the documents of step 3 (CV, letter): the tags of a Typst template, text made safe for
+Typst, compiling with the Typst CLI, counting pages, the output folder of an offer and the files a
+template needs. No model call here; personal files are read by catalog.py only.
+"""
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import unicodedata
+
+from job_watch import config
+
+
+class DocumentError(Exception):
+    """A document cannot be produced (template, Typst, page count, folder): the message says why."""
+
+
+# ---------- tags of a template ----------
+
+def fill_tags(template: str, values: dict[str, str], kind: str) -> str:
+    """The template with each {{TAG}} replaced by its value, line by line; tags in comment lines
+    ("//") are left as they are. A tag of `values` missing from the template, or a tag left that is
+    not one of them: DocumentError naming it."""
+    lines, found = [], set()
+    for line in template.splitlines():
+        if line.lstrip().startswith("//"):
+            lines.append(line)
+            continue
+        for tag, value in values.items():
+            if "{{" + tag + "}}" in line:
+                found.add(tag)
+                line = line.replace("{{" + tag + "}}", value)
+        left = re.findall(r"\{\{([A-Z_]+)\}\}", line)
+        if left:
+            raise DocumentError(f"tag {{{{{left[0]}}}}} of the template is not a {kind} tag ({', '.join(values)})")
+        lines.append(line)
+    missing = [tag for tag in values if tag not in found]
+    if missing:
+        raise DocumentError(f"tag(s) missing in the template: {', '.join('{{' + t + '}}' for t in missing)}")
+    return "\n".join(lines) + "\n"
+
+
+# Characters with a meaning in Typst markup (code, math, emphasis, labels, references, comments, lists,
+# headings, non-breaking space, raw text): each one is escaped with a backslash and shown as it is.
+_TYPST_SPECIAL = re.compile(r"([\\#$*_`<>@\[\]~/=+\-])")
+
+
+def typst_text(text: str) -> str:
+    """Plain text (from the web or the model) made safe to insert into Typst markup: it can neither run
+    code (#...) nor change the layout. Whitespace is folded to single spaces (one kept at each end
+    when there was some); a leading "1." is not turned into a numbered list."""
+    folded = _TYPST_SPECIAL.sub(r"\\\1", " ".join(text.split()))
+    folded = re.sub(r"^(\d+)\.", r"\1\\.", folded)
+    if not folded:
+        return ""
+    return (" " if text[:1].isspace() else "") + folded + (" " if text[-1:].isspace() else "")
+
+
+def typst_lines(lines: list[str]) -> str:
+    """Lines of plain text, each made safe, joined by Typst line breaks."""
+    return " \\\n".join(typst_text(line) for line in lines if line.strip())
+
+
+# ---------- compiling, counting pages ----------
+
+Compiler = Callable[[Path, Path], None]
+
+
+def typst_compile(typ: Path, pdf: Path, font_dir: Path) -> None:
+    """Compile with the Typst CLI (config.TYPST_BIN); fonts of `font_dir` (the templates folder) are found too."""
+    binary = shutil.which(config.TYPST_BIN)
+    if binary is None:
+        raise DocumentError(f"Typst not found ({config.TYPST_BIN}): install the CLI, e.g. 'snap install typst'")
+    try:
+        done = subprocess.run([binary, "compile", "--font-path", str(font_dir), str(typ), str(pdf)],
+                              capture_output=True, text=True, timeout=config.TYPST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise DocumentError(f"Typst did not finish within {config.TYPST_TIMEOUT}s") from None
+    if done.returncode != 0 or not pdf.is_file():
+        detail = (done.stderr or done.stdout).strip()[:300] or "no message"
+        raise DocumentError(f"Typst failed: {detail} (a snap install reads only non-hidden folders of the home directory)")
+
+
+def page_count(pdf: Path) -> int:
+    """Pages of a PDF: the largest /Count of its page tree."""
+    counts = [int(n) for n in re.findall(rb"/Count\s+(\d+)", pdf.read_bytes())]
+    if not counts:
+        raise DocumentError(f"cannot read the number of pages of {pdf.name}")
+    return max(counts)
+
+
+# ---------- output folder ----------
+
+def slug(text: str, size: int) -> str:
+    """Folder-safe name: what is between parentheses left out ("(80-100%)"), cut between two words."""
+    text = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text)
+    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    name = re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
+    if len(name) > size:
+        name = name[:size + 1].rsplit("-", 1)[0] if "-" in name[:size + 1] else name[:size]
+    return name.strip("-") or "x"
+
+
+def output_folder(offer: dict, today: date | None = None) -> Path:
+    """data/personal/applications/<date>_<company>_<title>/, checked to be inside APPLICATIONS_DIR.
+    The CV and the letter of an offer written the same day share it."""
+    name = f"{(today or date.today()).isoformat()}_{slug(offer['company'], 30)}_{slug(offer['title'], 50)}"
+    folder = (config.APPLICATIONS_DIR / name).resolve()
+    if config.APPLICATIONS_DIR.resolve() not in folder.parents:
+        raise DocumentError(f"output folder outside {config.APPLICATIONS_DIR}: {folder}")
+    return folder
+
+
+_PATH_LITERAL = re.compile(r'"([^"\n]+\.[A-Za-z0-9]{1,5})"')
+# Never copied: PDF files (former outputs), the empty files that keep the folders in the repository
+_NEVER_COPIED = (".pdf",)
+_KEEP_FILES = (".gitkeep", ".keep")
+
+
+def referenced_files(template: Path) -> list[Path]:
+    """Files of the templates folder that a template references in its code (image("photo.jpg"),
+    #import "x.typ", read(...)), and those its imported .typ files reference, in that folder only."""
+    base, found, todo = template.parent.resolve(), [], [template]
+    while todo:
+        source = todo.pop()
+        code = "\n".join(line for line in source.read_text(encoding="utf-8").splitlines()
+                         if not line.lstrip().startswith("//"))
+        for name in _PATH_LITERAL.findall(code):
+            path = (source.parent / name.lstrip("/")).resolve()
+            if (base not in path.parents or not path.is_file() or path in found or path == template.resolve()
+                    or path.suffix.lower() in _NEVER_COPIED or path.name in _KEEP_FILES):
+                continue
+            found.append(path)
+            if path.suffix == ".typ":
+                todo.append(path)
+    return found
+
+
+def copy_assets(folder: Path, template: Path) -> list[str]:
+    """Copy the files the template needs to compile (and nothing else), keeping their relative path."""
+    base, copied = template.parent.resolve(), []
+    for path in referenced_files(template):
+        target = folder / path.relative_to(base)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+        copied.append(path.relative_to(base).as_posix())
+    return copied
