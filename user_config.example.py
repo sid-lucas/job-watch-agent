@@ -64,8 +64,3 @@ CODE_CRITERIA = [
     {"type": "company_tier", "tier": "good", "points": 10, "group": "company"},
     {"type": "posted_older_than_days", "days": 30, "points": -5},
 ]
-
-# Cover letter (scripts/apply.py). The mobility sentence goes into the letter when the place of the
-# offer is known and none of these places (case and accents ignored); an unknown place: no sentence.
-LETTER_NO_MOBILITY_PLACES = ["Genève", "Geneva", "Lausanne", "Nyon"]
-LETTER_MOBILITY_TEXT = {"fr": ", et je suis prêt à m'installer dans la région"}

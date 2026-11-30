@@ -11,13 +11,8 @@ from user_config import (
 )
 from job_watch.offers.criteria import load_settings
 
-# Settings of the cover letter (step 3), optional: a user_config.py written before them still works
-LETTER_NO_MOBILITY_PLACES = getattr(user_config, "LETTER_NO_MOBILITY_PLACES", [])
-LETTER_MOBILITY_TEXT = getattr(user_config, "LETTER_MOBILITY_TEXT", {})
-
 # Criteria of the user, validated at startup (a problem stops the program with a clear message)
-SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEEDS, COMPANIES,
-                         LETTER_NO_MOBILITY_PLACES, LETTER_MOBILITY_TEXT)
+SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEEDS, COMPANIES)
 
 # Paths
 BASE_DIR = Path(__file__).parent.parent
@@ -124,7 +119,7 @@ CV_MAX_PAGES = 1
 CV_CHOICE_TIMEOUT = 300
 CV_CHOICE_MAX_TOKENS = 8000
 # Cover letter (brick 2). Its language: everything that depends on it (template name in TEMPLATES_DIR,
-# date, default salutation, prompt, forbidden phrases) is in application/letter_lang.py, one entry per
+# date, prompt, forbidden phrases) is in application/letter_lang.py, one entry per
 # language. Supported: "fr".
 LETTER_LANGUAGE = "fr"
 # Typst CLI (a snap install reads and writes only non-hidden folders of the home directory)
