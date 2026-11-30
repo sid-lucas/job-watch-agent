@@ -15,11 +15,19 @@ Format of the catalog (see tests/fixtures/cv_catalog_example.md):
     - mots-clés: Python, scripts
     - toujours: oui
 
+    ## Lettre
+    ### soc-job
+    - lettre: Depuis 2025, je trie les alertes d'un SIEM dans une banque.
+    - mots-clés: SOC, SIEM, alertes
+
 Ids: lowercase letters, digits, "-" or "_", unique in the catalog. "ligne" is the exact Typst line of
 the project in the CV (a list item, "- ..."); "élément" the exact text of the skill in its category.
 "toujours: oui" (optional, skills only): the skill is on every CV, whatever the model chooses, and is
-never taken out to fit one page. English keys (line, keywords, category, item, always: yes) and
-section names (Projects, Skills) are accepted too.
+never taken out to fit one page.
+"lettre" (optional under a project; required in the section "## Lettre", for what is not a project:
+a job, a degree...): one sentence of the cover letter, plain text, inserted exactly as written (the
+local model only chooses and ranks the entries). English keys (line, keywords, category, item,
+always: yes, letter) and section names (Projects, Skills, Letter) are accepted too.
 """
 from pathlib import Path
 import re
@@ -33,13 +41,22 @@ from job_watch.llm import local_models
 
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _KEYS = {"ligne": "line", "line": "line", "mots-cles": "keywords", "keywords": "keywords", "categorie": "category",
-         "category": "category", "element": "item", "item": "item", "toujours": "always", "always": "always"}
+         "category": "category", "element": "item", "item": "item", "toujours": "always", "always": "always",
+         "lettre": "letter", "letter": "letter"}
 _YES, _NO = ("oui", "yes", "true"), ("non", "no", "false", "")
 
 
 class Project(BaseModel):
     id: str
     line: str               # exact Typst line, inserted as it is
+    keywords: list[str]
+    letter: str = ""        # one sentence of the cover letter, plain text, inserted as it is
+
+
+class LetterEntry(BaseModel):
+    """What the cover letter can say: a project with a "lettre" sentence, or an entry of "## Lettre"."""
+    id: str
+    letter: str             # one sentence, plain text, inserted as it is
     keywords: list[str]
 
 
@@ -54,6 +71,12 @@ class Skill(BaseModel):
 class Catalog(BaseModel):
     projects: list[Project]
     skills: list[Skill]
+    letters: list[LetterEntry] = []     # the entries of "## Lettre"
+
+    def letter_entries(self) -> list[LetterEntry]:
+        """Every sentence the letter can use: projects with "lettre" first, then the "## Lettre" entries."""
+        return [*(LetterEntry(id=p.id, letter=p.letter, keywords=p.keywords) for p in self.projects if p.letter),
+                *self.letters]
 
     def project(self, item_id: str) -> Project | None:
         return next((p for p in self.projects if p.id == item_id), None)
@@ -76,13 +99,14 @@ def _fold(text: str) -> str:
 
 
 def parse_catalog(text: str) -> Catalog:
-    section, entries, current = None, {"projects": [], "skills": []}, None
+    section, entries, current = None, {"projects": [], "skills": [], "letters": []}, None
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.rstrip()
         if line.startswith("## "):
             name = _fold(line[3:])
             section = "projects" if name.startswith(("projet", "project")) else \
-                "skills" if name.startswith(("competence", "skill")) else None
+                "skills" if name.startswith(("competence", "skill")) else \
+                "letters" if name.startswith(("lettre", "letter")) else None
             current = None
             continue
         if line.startswith("### ") and section:
@@ -95,8 +119,8 @@ def parse_catalog(text: str) -> Catalog:
         field = re.match(r"^-\s*([^:]+?)\s*:\s?(.*)$", line)
         if field and current is not None and _fold(field.group(1)) in _KEYS:
             current[_KEYS[_fold(field.group(1))]] = field.group(2).strip()
-    projects, skills, seen = [], [], set()
-    for kind, required in (("projects", ("line",)), ("skills", ("category", "item"))):
+    projects, skills, letters, seen = [], [], [], set()
+    for kind, required in (("projects", ("line",)), ("skills", ("category", "item")), ("letters", ("letter",))):
         for entry in entries[kind]:
             if entry["id"] in seen:
                 raise CatalogError(f"line {entry['line_number']}: id {entry['id']!r} used twice")
@@ -105,12 +129,17 @@ def parse_catalog(text: str) -> Catalog:
             if missing:
                 raise CatalogError(f"{entry['id']} (line {entry['line_number']}): missing {', '.join(missing)}")
             keywords = [k.strip() for k in entry.get("keywords", "").split(",") if k.strip()]
-            if kind == "projects" and "always" in entry:
+            if kind != "skills" and "always" in entry:
                 raise CatalogError(f"{entry['id']}: 'toujours' is for skills only")
-            if kind == "projects":
+            if kind == "skills" and "letter" in entry:
+                raise CatalogError(f"{entry['id']}: 'lettre' is for projects and the '## Lettre' section only")
+            if kind == "letters":
+                letters.append(LetterEntry(id=entry["id"], letter=entry["letter"], keywords=keywords))
+            elif kind == "projects":
                 if not entry["line"].startswith("- "):
                     raise CatalogError(f"{entry['id']}: the line must be a Typst list item starting with '- '")
-                projects.append(Project(id=entry["id"], line=entry["line"], keywords=keywords))
+                projects.append(Project(id=entry["id"], line=entry["line"], keywords=keywords,
+                                        letter=entry.get("letter", "")))
             else:
                 always = _fold(entry.get("always", ""))
                 if always not in _YES + _NO:
@@ -119,7 +148,7 @@ def parse_catalog(text: str) -> Catalog:
                                     always=always in _YES))
     if not projects:
         raise CatalogError("no project: a section '## Projets' with '### id' entries is needed")
-    return Catalog(projects=projects, skills=skills)
+    return Catalog(projects=projects, skills=skills, letters=letters)
 
 
 def _read(path: Path, what: str) -> str:

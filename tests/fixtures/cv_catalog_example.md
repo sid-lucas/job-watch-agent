@@ -1,17 +1,20 @@
 # Catalogue du CV (exemple fictif, pour les tests)
 
 Chaque entrée commence par "### id" (lettres minuscules, chiffres, - ou _). Le texte de "ligne" et
-d'"élément" est inséré tel quel dans le modèle Typst.
+d'"élément" est inséré tel quel dans le modèle Typst. "lettre" : une phrase de la lettre de motivation,
+insérée telle quelle (sous un projet, ou dans "## Lettre" pour ce qui n'est pas un projet).
 
 ## Projets
 
 ### detection-lab
 - ligne: - *Laboratoire de détection* (projet personnel) : Wazuh et Suricata sur Docker, règles de détection testées sur des attaques simulées
 - mots-clés: SIEM, Wazuh, Suricata, Docker, détection, SOC
+- lettre: Dans un laboratoire personnel, j'ai installé Wazuh et Suricata sur Docker et testé des règles de détection sur des attaques simulées.
 
 ### log-tool
 - ligne: - *Outil d'analyse de logs* (projet personnel) : scripts Python et Elasticsearch pour repérer des connexions suspectes
 - mots-clés: Python, Elasticsearch, logs, automatisation
+- lettre: J'ai écrit en Python un outil qui repère des connexions suspectes dans des journaux indexés par Elasticsearch.
 
 ### ctf-team
 - ligne: - *Équipe CTF* (compétitions universitaires) : épreuves web et forensic, 3 podiums régionaux
@@ -20,6 +23,16 @@ d'"élément" est inséré tel quel dans le modèle Typst.
 ### bachelor-thesis
 - ligne: - *Travail de bachelor* (Haute école fictive) : détection d'intrusions par apprentissage automatique
 - mots-clés: machine learning, IDS, détection, Python
+
+## Lettre
+
+### soc-job
+- lettre: Depuis 2025, je trie les alertes du SIEM Splunk d'une banque et je rédige des règles de détection.
+- mots-clés: SOC, SIEM, Splunk, alertes, détection
+
+### bachelor
+- lettre: Mon Bachelor en informatique, orientation sécurité, m'a donné des bases solides en réseau et en développement.
+- mots-clés: informatique, sécurité, réseau
 
 ## Compétences
 

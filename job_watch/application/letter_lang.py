@@ -22,12 +22,11 @@ class PublicExample(BaseModel):
     answer: dict
 
 
-class LocalExample(BaseModel):
-    """A fictitious example of the local prompt (the profile): what the model reads, the answer expected."""
-    job: str                    # title and company, as in the prompt
-    requirements: str           # as in the prompt: "r1 Linux | profile: L4"
-    degrees: str                # as in the prompt, one per line
-    profile: str                # numbered lines, as in the prompt
+class BridgeExample(BaseModel):
+    """A fictitious example of the bridge sentence: the sentences chosen, the job, the answer expected."""
+    job: str
+    requirements: str
+    sentences: str
     answer: dict
 
 
@@ -47,11 +46,15 @@ class LetterLanguage(BaseModel):
     writing_language: str                   # "French"
     style: str                              # style notes for that language
     public_examples: tuple[PublicExample, ...]
-    local_examples: tuple[LocalExample, ...]
+    bridge_examples: tuple[BridgeExample, ...]
     # Checks of the texts written by the models (whole words, case and accents ignored)
     forbidden_phrases: tuple[str, ...]      # empty formulas, flattery, negative wording on what is missing
-    mastery_words: tuple[str, ...]          # refused in a sentence about a weak element of a cited line
-    contribution_forbidden: tuple[str, ...]  # claims refused anywhere in the contribution (the candidate is junior)
+    mastery_words: tuple[str, ...]          # refused in the bridge sentence (it states no level)
+    contribution_forbidden: tuple[str, ...]  # claims refused in the bridge sentence (the candidate is junior)
+    # Bridge sentence: administrative facts (they are in the fixed part of the letter) and words of a
+    # current situation the model cannot know, refused by the code
+    administrative_words: tuple[str, ...]
+    bridge_forbidden: tuple[str, ...]
     # Public texts (the ad only): the model knows nothing of the candidate, so these never talk about
     # the candidate; they are written in the language of the letter, the quotes stay in the sources
     public_forbidden: tuple[str, ...]
@@ -80,7 +83,7 @@ LANGUAGES = {
         default_employer_phrase="votre entreprise",
         reference_pattern="(réf. {reference})",
         missing_text="[À RÉDIGER : {name}]",
-        text_names={"COMPANY_PARAGRAPH": "paragraphe entreprise", "CONTRIBUTION_PARAGRAPH": "paragraphe contribution",
+        text_names={"COMPANY_PARAGRAPH": "paragraphe entreprise", "BRIDGE_SENTENCE": "phrase de liaison",
                     "GROWTH_SENTENCE": "phrase envie d'apprendre"},
         writing_language="French",
         style=("natural French at C1 level, simple sentences, first person (je), vouvoiement for the company "
@@ -104,27 +107,13 @@ LANGUAGES = {
                     "text": ("J'aimerais apprendre Ansible et progresser sur le cloud en participant à votre projet "
                              "de migration.")},
             }),),
-        local_examples=(LocalExample(
+        bridge_examples=(BridgeExample(
             job="Ingénieur système junior (80-100 %) @ Clinique Exemple",
-            requirements="r1 Linux | profile: L4\nr2 Scripting (Bash | Python) | profile: L5\nr3 Computer science degree | profile: L2",
-            degrees="Bachelor en informatique",
-            profile=("L1 [0. Résumé] Expérience totale : 1 an\n"
-                     "L2 [1. Formation] Bachelor en informatique, Haute école exemple (2024)\n"
-                     "L3 [2. Expérience professionnelle] ### Technicien système, Entreprise Exemple (2024-aujourd'hui)\n"
-                     "L4 [2. Expérience professionnelle] Administration de serveurs Linux [Pro]\n"
-                     "L5 [2. Expérience professionnelle] Scripts de sauvegarde en Bash [Pro]\n"
-                     "L6 [5. Compétences] Cloud : Azure [Cours]"),
-            answer={
-                "requirements": ["r1", "r2", "r3"],
-                "profile_lines": ["L2", "L3", "L4", "L5", "L6"],
-                "text": ("Depuis 2024, j'administre des serveurs Linux comme technicien système, et j'écris des "
-                         "scripts de sauvegarde en Bash pour automatiser les tâches répétitives. Mon Bachelor en "
-                         "informatique m'a donné les bases pour comprendre les systèmes au-delà des commandes. "
-                         "J'ai aussi suivi un cours sur Azure, une première approche du cloud. Je travaille avec "
-                         "méthode : je documente chaque changement et je vérifie le résultat avant de passer à la "
-                         "suite. Ces habitudes m'aideraient à prendre en charge rapidement une partie de "
-                         "l'exploitation.")},
-            ),),
+            requirements="Linux\nScripting (Bash | Python)",
+            sentences=("Depuis 2024, j'administre des serveurs Linux comme technicien système.\n"
+                       "J'écris des scripts de sauvegarde en Bash pour automatiser les tâches répétitives."),
+            answer={"text": ("Cette pratique de l'exploitation Linux et de l'automatisation me permettrait de "
+                             "prendre en charge rapidement une partie de vos serveurs.")}),),
         forbidden_phrases=("je n'ai pas", "je n'ai aucune", "malgré mon manque", "malgré mon peu", "bien que je n'aie",
                            "passionné", "passionnée", "passion", "dynamique", "n'hésitez pas", "je me permets",
                            "prestigieuse", "prestigieux", "leader", "motivé et rigoureux"),
@@ -132,6 +121,9 @@ LANGUAGES = {
                        "spécialiste", "solide expérience", "solides connaissances", "excellente connaissance",
                        "parfaitement", "chevronné", "confirmé", "confirmée"),
         contribution_forbidden=("expertise", "expert", "experte", "spécialiste"),
+        administrative_words=("permis", "nationalité", "nationalite", "autorisation de travail", "disponible",
+                              "disponibilité", "taux", "salaire", "prétentions", "temps partiel", "plein temps"),
+        bridge_forbidden=("actuellement", "en ce moment", "aujourd'hui"),
         public_forbidden=("mes compétences", "mon expérience", "mon profil", "correspond exactement",
                           "mes connaissances", "mon parcours", "mes acquis"),
         # Common English words that are not French words too ("on", "a", "an", "as", "in" are left out)

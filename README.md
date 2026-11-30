@@ -111,7 +111,7 @@ python -m scripts.show_registry        # overview of the registry (read only)
 python -m scripts.add_registry_entry "COMPANY" URL   # add a known job list (robots.txt + page judge, no Serper)
 ```
 
-Matching (step 2): the requirements of an ad are extracted once (public data, `REQUIREMENTS_CHAIN`, cloud first) and stored with the offer; each one is then compared with `data/personal/profile.md` by the local model, which answers a verdict and the ids of the profile lines that prove it; the code checks the lines, the levels and the languages, and computes the match % and the blocking gaps. CV (step 3): the local model chooses projects and skills of the catalog by id, the code inserts their exact text into the Typst template and keeps the CV on one page. Cover letter (step 3): the code fills the address, date, title and reference. Two calls, placed by the data they read: the company paragraph and the growth sentence are written from the ad only (public data, cloud first, `LETTER_PUBLIC_CHAIN`); the contribution paragraph from the profile on local models only (`LETTER_LOCAL_CHAIN`). Each text comes with its sources (quotes of the ad, lines of the profile); the code checks it (sources exist, no named tool outside its sources, no id in the text, word budget, forbidden phrases, no claim of mastery on a weak element) and asks again with the reasons, at a higher temperature; a text still refused is left as a red mark "[À RÉDIGER : ...]" to write by hand, with the reasons in `notes.md`. One page; the language is `LETTER_LANGUAGE` (French only so far).
+Matching (step 2): the requirements of an ad are extracted once (public data, `REQUIREMENTS_CHAIN`, cloud first) and stored with the offer; each one is then compared with `data/personal/profile.md` by the local model, which answers a verdict and the ids of the profile lines that prove it; the code checks the lines, the levels and the languages, and computes the match % and the blocking gaps. CV (step 3): the local model chooses projects and skills of the catalog by id, the code inserts their exact text into the Typst template and keeps the CV on one page. Cover letter (step 3): the code fills the address, date, title and reference. The company paragraph and the growth sentence are written from the ad only (public data, cloud first, `LETTER_PUBLIC_CHAIN`). The contribution paragraph is not written freely: the local model (`LETTER_LOCAL_CHAIN`, gemma4:12b by default) ranks the `lettre` sentences of the catalog for the offer, the code inserts 2 to 3 of them exactly, and the model writes one bridge sentence (30 words at most) that links them to the job. The code checks every written text (sources, no named tool outside its sources, no number or administrative fact in the bridge, word budget, forbidden phrases) and asks again with the reasons, at a higher temperature; a text still refused is left as a red mark "[À RÉDIGER : ...]" to write by hand, with the reasons in `notes.md`. One page; the language is `LETTER_LANGUAGE` (French only so far).
 
 `python -m evals.check_page_judge` runs the judge on pages verified by hand; `python -u -m evals.check_list_agent [--quick]` runs the list agent on 12 job lists checked by hand; `python -u -m evals.check_requirements` measures the extraction of the requirements against frozen outputs (run it when its instructions change).
 
@@ -120,8 +120,9 @@ Target companies (`COMPANIES`: tier, aliases, domains, context), your profile an
 
 ### CV catalog (`data/personal/cv_catalog.md`)
 
-`scripts/apply.py` builds the CV from the template `data/personal/templates/CV.typ` and this catalog:
-the local model chooses entries by id, the code inserts their exact text. Example (fictitious, see
+`scripts/apply.py` builds the CV from the template `data/personal/templates/CV.typ` and this catalog,
+and the contribution paragraph of the letter from its `lettre` sentences: the local model chooses
+entries by id, the code inserts their exact text. Example (fictitious, see
 `tests/fixtures/cv_catalog_example.md`):
 
 ```markdown
@@ -130,6 +131,13 @@ the local model chooses entries by id, the code inserts their exact text. Exampl
 ### job-watch
 - ligne: - *job-watch* (projet personnel) : surveillance d'offres IT avec un agent LLM
 - mots-clés: Python, LangGraph, LLM, agents
+- lettre: J'ai construit en Python un agent LLM qui surveille des offres d'emploi, avec des garde-fous écrits en code.
+
+## Lettre
+
+### soc-job
+- lettre: Depuis 2025, je trie les alertes d'un SIEM dans une banque et je rédige des règles de détection.
+- mots-clés: SOC, SIEM, détection
 
 ## Compétences
 
@@ -150,7 +158,8 @@ the local model chooses entries by id, the code inserts their exact text. Exampl
 - `mots-clés:` matched against the offer (title, requirements) to rank projects and complete thin categories.
 - `toujours: oui` (optional, skills only): on every CV, never taken out to fit one page.
 - A category shown with fewer than `CV_MIN_SKILLS_PER_CATEGORY` skills is completed by the code with the skills of that category that match the offer best, or left out.
-- English keys are accepted too: `line`, `keywords`, `category`, `item`, `always: yes`.
+- `lettre:` (optional under a project) one sentence of the cover letter, plain text, inserted exactly as written. The section `## Lettre` holds what is not a project (a job, a degree): `### id`, `lettre:`, `mots-clés:`. The letter needs at least `LETTER_MIN_SENTENCES` (2) of them; it uses 2 to 3, ranked by the local model for the offer.
+- English keys are accepted too: `line`, `keywords`, `category`, `item`, `always: yes`, `letter` (section `## Letter`).
 
 ## Ideas
 
@@ -212,4 +221,4 @@ Step 3, application documents (local only):
 - The job list of some companies is not found automatically (empty lists, pages that need a search action, unusual domains). See the design notes for details.
 - Requirements extraction: about 88 % of the must requirements of the frozen eval found by the first model (3.1-flash-lite); the reference is a model's output, not a human one.
 - An offer stored without its ad text (detail page not opened) cannot be matched, nor get a letter.
-- Cover letter: the check against invention only sees named tools (a list in `config.py`, words shaped like a tool name); an invented generic claim passes. One quote not copied exactly refuses its whole text. The models may leave texts to write by hand.
+- Cover letter: the facts of the contribution are the user's own sentences (no free writing on personal data); the written texts are checked for named tools only, so an invented generic claim in a public text or the bridge sentence passes. One quote not copied exactly refuses its whole text. The models may leave texts to write by hand.
