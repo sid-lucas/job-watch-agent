@@ -136,7 +136,7 @@ def ask(messages: list, number: int, log: Callable[[str], None]) -> tuple[dict, 
         before = model_calls()
         try:
             with attempts_logged(log):
-                reply = structured_llm(PublicDraft, cloud, config.LETTER_CLOUD_TIMEOUT,
+                reply = structured_llm(PublicDraft, cloud, config.LETTER_PUBLIC_TIMEOUT,
                                        options.get("temperature")).invoke(messages)
         except Exception as error:          # any provider error, after every cloud model was tried
             log(f"every cloud model failed ({type(error).__name__}): local fallback")

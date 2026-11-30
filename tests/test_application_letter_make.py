@@ -1,20 +1,17 @@
-"""Step 3, brick 2: the whole letter (simulated local model, fake Typst) and scripts/apply.py."""
+"""Step 3, brick 2: the whole letter (simulated models, fake Typst) and scripts/apply.py."""
 from datetime import date
-import json
 
 import pytest
 
 from job_watch import config, llm
 from job_watch.application import cv, letter, letter_public, letter_texts
-from job_watch.application.catalog import read_catalog
-from job_watch.application.catalog import read_cv_template, read_letter_template
+from job_watch.application.catalog import parse_catalog, read_cv_template, read_letter_template
 from job_watch.application.letter import make_letter
-from job_watch.application.letter_texts import COMPANY, CONTRIBUTION, GROWTH
+from job_watch.application.letter_texts import BRIDGE, COMPANY, GROWTH
 
 import test_application_letter_texts as t
 
-CATALOG = read_catalog()                                    # fictitious (conftest), for the CV only
-
+CATALOG = t.CATALOG
 TODAY = date(2026, 12, 1)
 FOLDER_NAME = "2026-12-01_banque-fictive_analyste-soc"
 
@@ -38,7 +35,7 @@ def out(monkeypatch, tmp_path):
 
 
 def make(typst, dry_run=False):
-    return make_letter(t.OFFER, t.RESULTS, t.PROFILE, read_letter_template(), t.FR, dry_run=dry_run,
+    return make_letter(t.OFFER, t.RESULTS, CATALOG, read_letter_template(), t.FR, dry_run=dry_run,
                        compile_pdf=typst, today=TODAY)
 
 
@@ -48,32 +45,42 @@ def test_a_complete_letter_on_one_page(monkeypatch, out):
     t.fake_models(monkeypatch)
     typst = FakeTypst(1)
     result = make(typst)
-    assert result.failure == "" and result.pages == 1 and result.calls == 2 and result.folder == out
+    assert result.failure == "" and result.pages == 1 and result.calls == 3 and result.folder == out
     assert sorted(p.name for p in out.iterdir()) == ["LETTER.pdf", "LETTER.typ", "notes.md"]
     typ = (out / "LETTER.typ").read_text(encoding="utf-8")
     assert typ == typst.sources[0]
     assert "*Candidature : Analyste SOC* (réf. SOC\\-2026\\-14)" in typ and "Genève, le 1er décembre 2026" in typ
-    assert "Je trie les alertes dans le SIEM Splunk" in typ and "À RÉDIGER" not in typ
+    # the sentences of the catalog, exactly (escaped for Typst), in their order, then the bridge sentence
+    contribution = " ".join(letter.typst_text(x) for x in (t.SENTENCES["soc-job"], t.SENTENCES["log-tool"], t.BRIDGE_TEXT))
+    assert contribution in typ and "À RÉDIGER" not in typ
     notes = (out / "notes.md").read_text(encoding="utf-8")
     assert notes.startswith("# Letter: Analyste SOC @ Banque Fictive") and "Reference: SOC-2026-14" in notes
-    assert "### CONTRIBUTION_PARAGRAPH: accepted\nSources: r1, r2, L10, L11, L12, L13" in notes
+    assert f"- soc-job: {t.SENTENCES['soc-job']}" in notes and f"Bridge sentence: {t.BRIDGE_TEXT}" in notes
     assert "Call 1 public (ollama:fake), last version:\n- COMPANY_PARAGRAPH: ok" in notes
-    assert "Call 1 local (ollama:fake), last version:\n- CONTRIBUTION_PARAGRAPH: ok" in notes
+    assert "Call 1 local (ollama:fake), last version:\n- BRIDGE_SENTENCE: ok" in notes
 
 
-def test_a_text_still_refused_is_a_visible_hole_and_the_pdf_is_produced(monkeypatch, out):
+def test_a_public_text_still_refused_is_a_visible_hole_and_the_pdf_is_produced(monkeypatch, out):
     invented = t.COMPANY_TEXT.replace("un projet concret", "un projet concret avec PyTorch")
     t.fake_models(monkeypatch, public=[t.public_answer(company=invented)] * 3)
     result = make(FakeTypst(1))
-    assert result.failure == "" and [h.tag for h in result.texts.holes] == [COMPANY] and result.calls == 4
+    assert result.failure == "" and [h.tag for h in result.texts.holes] == [COMPANY]
     typ = (out / "LETTER.typ").read_text(encoding="utf-8")
     assert '#text(fill: red, weight: "bold")[\\[À RÉDIGER : paragraphe entreprise\\]]' in typ
-    assert "PyTorch" not in typ                                             # the refused text is never kept
-    assert (out / "LETTER.pdf").is_file()
+    assert "PyTorch" not in typ and (out / "LETTER.pdf").is_file()
     notes = (out / "notes.md").read_text(encoding="utf-8")
     assert "INCOMPLETE: 1 text(s) to write" in notes and "### COMPANY_PARAGRAPH: TO WRITE" in notes
     hole = notes.split("## Holes (texts to write)")[1]
     assert "'PyTorch' is not in the quotes given" in hole and "Last refused version:\n\n" + invented in hole
+
+
+def test_a_bridge_still_refused_is_a_hole_after_the_sentences(monkeypatch, out):
+    t.fake_models(monkeypatch, local=[t.choice("soc-job", "log-tool"), *[t.bridge("Actuellement, je contribue.")] * 3])
+    result = make(FakeTypst(1))
+    assert result.failure == "" and [h.tag for h in result.texts.holes] == [BRIDGE]
+    typ = (out / "LETTER.typ").read_text(encoding="utf-8")
+    assert (letter.typst_text(t.SENTENCES["log-tool"]) + ' #text(fill: red, weight: "bold")'
+            '[\\[À RÉDIGER : phrase de liaison\\]]') in typ
 
 
 def test_the_hole_mark_follows_the_language(monkeypatch):
@@ -84,22 +91,27 @@ def test_the_hole_mark_follows_the_language(monkeypatch):
 
 # ---------- one page ----------
 
-def test_too_long_the_texts_are_asked_again_with_shorter_budgets(monkeypatch, out):
-    monkeypatch.setattr(config, "LETTER_WORDS", {COMPANY: (20, 100), CONTRIBUTION: (20, 120), GROWTH: (6, 30)})
-    calls, _ = t.fake_models(monkeypatch, public=[t.public_answer()] * 2, local=[t.local_answer()] * 2)
-    result = make(FakeTypst(2, 1))
-    assert result.failure == "" and result.pages == 1 and len(result.tries) == 2
-    assert [p.pages for p in result.tries] == [2, 1]
-    assert result.tries[1].budgets == {COMPANY: (17, 85), CONTRIBUTION: (17, 102), GROWTH: (5, 26)}
-    assert "17 to 85 words" in calls[1]["messages"][0][1]
-    assert "Version 2: budgets COMPANY_PARAGRAPH 17-85" in (out / "notes.md").read_text(encoding="utf-8")
+def test_too_long_the_sentence_ranked_last_goes_first_then_shorter_public_texts(monkeypatch, out):
+    monkeypatch.setattr(config, "LETTER_WORDS", {COMPANY: (20, 100), GROWTH: (6, 30)})
+    public, local = t.fake_models(monkeypatch, public=[t.public_answer()] * 2,
+                                  local=[t.choice("soc-job", "log-tool", "detection-lab"), t.bridge()])
+    typst = FakeTypst(2, 2, 1)
+    result = make(typst)
+    assert result.failure == "" and result.pages == 1 and len(typst.sources) == 3
+    assert result.steps == ["sentence detection-lab taken out (2 pages)",
+                            "public texts asked again, shorter: COMPANY_PARAGRAPH 17-85, GROWTH_SENTENCE 5-26 (2 pages)"]
+    assert [e.id for e in result.texts.chosen] == ["soc-job", "log-tool"] and len(local) == 2   # the bridge still passes
+    assert "17 to 85 words" in public[1]["messages"][0][1]
+    notes = (out / "notes.md").read_text(encoding="utf-8")
+    assert "## To fit one page\n- sentence detection-lab taken out (2 pages)" in notes
+    assert t.SENTENCES["detection-lab"].split(",")[0] not in typst.sources[-1]
 
 
-def test_still_too_long_after_two_shorter_versions_the_letter_fails(monkeypatch, out):
-    monkeypatch.setattr(config, "LETTER_WORDS", {COMPANY: (10, 100), CONTRIBUTION: (10, 120), GROWTH: (3, 30)})
-    t.fake_models(monkeypatch, public=[t.public_answer()] * 3, local=[t.local_answer()] * 3)
+def test_still_too_long_the_letter_fails(monkeypatch, out):
+    monkeypatch.setattr(config, "LETTER_WORDS", {COMPANY: (10, 100), GROWTH: (3, 30)})
+    t.fake_models(monkeypatch, public=[t.public_answer()] * 3)
     result = make(FakeTypst(2))
-    assert result.failure == "still 2 pages after 2 shorter versions of the texts" and len(result.tries) == 3
+    assert result.failure == "still 2 pages with 2 sentences and 2 shorter versions of the public texts"
     assert sorted(p.name for p in out.iterdir()) == ["notes.md"]               # no letter longer than one page
     assert "FAILED: still 2 pages" in (out / "notes.md").read_text(encoding="utf-8")
 
@@ -118,8 +130,8 @@ def test_dry_run_writes_and_compiles_nothing(monkeypatch, out):
 
 
 def test_a_wrong_template_fails_before_any_call(monkeypatch, out):
-    monkeypatch.setattr(letter_texts, "write_texts", lambda *a, **k: pytest.fail("a model was called"))
-    result = make_letter(t.OFFER, t.RESULTS, t.PROFILE, "{{DATE}}\n{{SALUTATION}}\n", t.FR,
+    monkeypatch.setattr(letter, "public_texts", lambda *a, **k: pytest.fail("a model was called"))
+    result = make_letter(t.OFFER, t.RESULTS, CATALOG, "{{DATE}}\n{{SALUTATION}}\n", t.FR,
                          compile_pdf=FakeTypst(1), today=TODAY)
     assert "{{SALUTATION}} of the template is not a letter tag" in result.failure
 
@@ -128,7 +140,8 @@ def test_cv_and_letter_share_notes_md_each_in_its_own_section(monkeypatch, out):
     import test_application_cv as tcv
     tcv.fake_choice(monkeypatch, tcv.choice(["log-tool", "ctf-team"], []))
     cv.make_cv(t.OFFER, tcv.RESULTS, CATALOG, read_cv_template(), compile_pdf=tcv.FakeTypst(10), today=TODAY)
-    t.fake_models(monkeypatch, public=[t.public_answer()] * 2, local=[t.local_answer()] * 2)
+    t.fake_models(monkeypatch, public=[t.public_answer()] * 2,
+                  local=[t.choice("soc-job", "log-tool"), t.bridge(), t.choice("soc-job", "log-tool"), t.bridge()])
     make(FakeTypst(1))
     make(FakeTypst(1))                                                        # the letter again: its section replaced
     notes = (out / "notes.md").read_text(encoding="utf-8")
@@ -148,17 +161,18 @@ def apply_offer(monkeypatch):
     return apply
 
 
-def test_apply_dry_run_shows_texts_sources_checks_and_calls(monkeypatch, apply_offer, capsys):
+def test_apply_dry_run_shows_texts_sentences_checks_and_calls(monkeypatch, apply_offer, capsys):
     monkeypatch.setattr(apply_offer, "make_cv", lambda *a, **k: pytest.fail("the CV was started"))
-    invented = t.CONTRIBUTION_TEXT.replace("le SIEM Splunk", "le SIEM Splunk et sur Kubernetes")
-    t.fake_models(monkeypatch, local=[t.local_answer(invented), t.local_answer()])
+    invented = "Je pourrais déployer vos services sur Kubernetes."
+    t.fake_models(monkeypatch, local=[t.choice("soc-job", "log-tool"), t.bridge(invented), t.bridge()])
     apply_offer.main(["--offer-id", "7", "--letter-only", "--dry-run"])
     shown = capsys.readouterr().out
     assert "(dry run: nothing written)" in shown and "reference: SOC-2026-14" in shown
-    assert "CONTRIBUTION_PARAGRAPH   REFUSED" in shown and "- 'Kubernetes' is not in the profile lines cited" in shown
-    assert "sources: r1 | r2 | L10 | L11 | L12 | L13" in shown and "3 call(s) in all" in shown
-    assert "public call 1 (ollama:fake)" in shown and "local call 2 (ollama:fake)" in shown
-    assert "Je trie les alertes dans le SIEM Splunk et je" in shown and shown.rstrip().endswith("dry run: nothing written")
+    assert "sentences chosen: soc-job, log-tool" in shown
+    assert "BRIDGE_SENTENCE          REFUSED" in shown and "- 'Kubernetes' is not in the sentences" in shown
+    assert "4 call(s) in all" in shown and "public call 1 (ollama:fake)" in shown and "local call 2 (ollama:fake)" in shown
+    assert f"CONTRIBUTION_PARAGRAPH (sentences of the catalog, then the bridge):\n      {t.SENTENCES['soc-job']}" in shown
+    assert shown.rstrip().endswith("dry run: nothing written")
 
 
 def test_apply_announces_an_incomplete_letter(monkeypatch, apply_offer, capsys):
@@ -168,6 +182,13 @@ def test_apply_announces_an_incomplete_letter(monkeypatch, apply_offer, capsys):
     shown = capsys.readouterr().out
     assert "[À RÉDIGER : phrase envie d'apprendre] (last refused version):" in shown
     assert "LETTER INCOMPLETE: 1 text(s) to write by hand" in shown
+
+
+def test_apply_stops_when_the_catalog_has_too_few_letter_sentences(monkeypatch, apply_offer):
+    monkeypatch.setattr(apply_offer, "read_catalog", lambda: parse_catalog("## Projets\n### a\n- ligne: - *A*\n"))
+    monkeypatch.setattr(apply_offer.storage, "offer_by_id", lambda *a: pytest.fail("the offer was read"))
+    with pytest.raises(SystemExit, match="The letter needs at least 2 sentences .* found 0"):
+        apply_offer.main(["--offer-id", "7", "--letter-only", "--dry-run"])
 
 
 def test_apply_makes_both_by_default_and_fails_clearly(monkeypatch, apply_offer, capsys):
@@ -191,8 +212,9 @@ def test_apply_stops_on_an_unsupported_language_before_reading_the_offer(monkeyp
 
 
 @pytest.mark.parametrize("argv", [["--offer-id", "1"], ["--offer-id", "1", "--letter-only", "--dry-run"]])
-def test_apply_with_a_letter_stops_before_anything_with_a_cloud_model(monkeypatch, apply_offer, argv):
-    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True), ("gemini", "gemini-3.1-flash-lite", False)])
+@pytest.mark.parametrize("name", ["MATCH_CHAIN", "LETTER_LOCAL_CHAIN"])
+def test_apply_with_a_letter_stops_before_anything_with_a_cloud_model(monkeypatch, apply_offer, argv, name):
+    monkeypatch.setattr(config, name, [("ollama", "qwen3:8b", True), ("gemini", "gemini-3.1-flash-lite", False)])
     monkeypatch.setattr(llm, "_client", lambda *a, **k: pytest.fail("a model client was built"))
     monkeypatch.setattr(apply_offer.storage, "offer_by_id", lambda *a: pytest.fail("the offer was read"))
     monkeypatch.setattr(apply_offer, "make_letter", lambda *a, **k: pytest.fail("the letter was started"))
@@ -210,7 +232,7 @@ def test_the_letter_stops_before_any_call_with_a_cloud_model(monkeypatch, out, n
         if name == "MATCH_CHAIN":
             make(lambda *a: pytest.fail("compiled"))            # the template is not even read
         else:
-            make_letter(t.OFFER, t.RESULTS, t.PROFILE, template, t.FR, compile_pdf=lambda *a: pytest.fail("compiled"))
+            make_letter(t.OFFER, t.RESULTS, CATALOG, template, t.FR, compile_pdf=lambda *a: pytest.fail("compiled"))
     assert not out.parent.exists()
 
 

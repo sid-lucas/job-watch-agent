@@ -123,10 +123,10 @@ CV_CHOICE_MAX_TOKENS = 8000
 # language. Supported: "fr".
 LETTER_LANGUAGE = "fr"
 # Which data goes where: the company paragraph and the growth sentence read the ad only (public
-# data): cloud first, local fallback. The contribution paragraph reads the profile (personal data):
-# local models only, checked by llm.local_models() as MATCH_CHAIN (a cloud model stops the program).
+# data): cloud first, local fallback. The contribution reads the catalog (personal data): local models
+# only, checked by llm.local_models() as MATCH_CHAIN (a cloud model stops the program).
 # Public texts: the larger models first (one call per letter, their small daily quota is enough), then
-# the lite ones, then the local fallback.
+# the lite ones, then the local fallback; LETTER_PUBLIC_TIMEOUT seconds per cloud model, then the next.
 LETTER_PUBLIC_CHAIN = [
     ("gemini", "gemini-3.8-flash", True),
     ("gemini", "gemini-3.6-flash", True),
@@ -136,28 +136,34 @@ LETTER_PUBLIC_CHAIN = [
     ("gemini", "gemini-3.5-flash-lite", True),
     ("ollama", "qwen3:8b", True),
 ]
-LETTER_LOCAL_CHAIN = MATCH_CHAIN
-# Words of each text (min, max), accepted LETTER_WORDS_TOLERANCE words outside; the growth text is one sentence
-LETTER_WORDS = {"COMPANY_PARAGRAPH": (40, 60), "CONTRIBUTION_PARAGRAPH": (70, 100), "GROWTH_SENTENCE": (6, 30)}
+LETTER_PUBLIC_TIMEOUT = 30
+# The contribution: the local model chooses and ranks the "lettre" sentences of the catalog (their
+# exact text is inserted by the code), then writes one bridge sentence. Its reasoning failed every
+# time on gemma4: off.
+LETTER_LOCAL_CHAIN = [("ollama", "gemma4:12b", True)]
+LETTER_LOCAL_THINK = False
+LETTER_MIN_SENTENCES = 2        # fewer "lettre" entries in the catalog: the program stops and says what to fill
+LETTER_MAX_SENTENCES = 3
+LETTER_BRIDGE_MAX_WORDS = 30
+# Words of each public text (min, max), accepted LETTER_WORDS_TOLERANCE words outside; the growth text is one sentence
+LETTER_WORDS = {"COMPANY_PARAGRAPH": (40, 60), "GROWTH_SENTENCE": (6, 30)}
 LETTER_WORDS_TOLERANCE = 5
 LETTER_MAX_SENTENCE_WORDS = 35  # public texts: a longer sentence is refused
 LETTER_MAX_RETRIES = 2      # new calls after texts refused by the checks; then a visible hole in the letter
 LETTER_RETRY_TEMPERATURE = 0.5  # temperature of those new calls (a new seed each), else the same answer comes back
+# One page: more than LETTER_MAX_PAGES, the chosen sentence ranked last is taken out (down to
+# LETTER_MIN_SENTENCES), then the public texts are asked again with budgets times LETTER_SHRINK, at
+# most LETTER_PAGE_RETRIES times; then the letter fails.
 LETTER_MAX_PAGES = 1
-LETTER_PAGE_RETRIES = 2     # longer than LETTER_MAX_PAGES: the texts are asked again, shorter, this many times
-LETTER_SHRINK = 0.85        # factor of the word budgets at each of those tries
+LETTER_PAGE_RETRIES = 2
+LETTER_SHRINK = 0.85
 LETTER_TIMEOUT = 300        # local calls
-# The local call of the contribution: its own context size (11 GB of VRAM; the matching keeps
-# OLLAMA_NUM_CTX). The prompt and the tokens generated (reasoning included) must fit in it: Ollama
-# would silently drop the start of a longer prompt. Checked before the call from an estimate of the
-# prompt (LETTER_TOKEN_CHARS characters per token, on the safe side for French). Only part of the
-# profile is sent: the lines the matching linked to the requirements covered or partial, the
-# education and the projects sections.
+# Local calls of the letter (choice, bridge sentence, fallback of the public texts): their own context
+# size (11 GB of VRAM; the matching keeps OLLAMA_NUM_CTX), and the tokens they may generate.
 LETTER_LOCAL_NUM_CTX = 8192
 LETTER_LOCAL_MAX_TOKENS = 3000          # generated at most by a call with reasoning
-LETTER_LOCAL_MAX_TOKENS_NO_THINK = 800  # by a call without reasoning (MATCH_THINK off, or its fallback)
-LETTER_TOKEN_CHARS = 3
-LETTER_CLOUD_TIMEOUT = 90   # cloud calls of the public texts
+LETTER_LOCAL_MAX_TOKENS_NO_THINK = 800  # by a call without reasoning
+LETTER_TOKEN_CHARS = 3      # estimate of the size of a prompt, on the safe side for French
 LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the models
 # No invention: a named tool or technology in a text must be in the sources of that text. Named:
 # the names of this list, and every word shaped like a tool name (a capital inside the word, 2+
