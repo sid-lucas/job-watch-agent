@@ -119,26 +119,37 @@ CV_MAX_PAGES = 1
 CV_CHOICE_TIMEOUT = 300
 CV_CHOICE_MAX_TOKENS = 8000
 # Cover letter (brick 2). Its language: everything that depends on it (template name in TEMPLATES_DIR,
-# date, prompt, forbidden phrases) is in application/letter_lang.py, one entry per
+# date, prompt, forbidden phrases, equivalent terms) is in application/letter_lang.py, one entry per
 # language. Supported: "fr".
 LETTER_LANGUAGE = "fr"
-# Words of each text written by the local model (min, max); the growth text is one sentence
+# Which data goes where: the company paragraph and the growth sentence read the ad only (public
+# data): cloud first, local fallback. The contribution paragraph reads the profile (personal data):
+# local models only, checked by llm.local_models() as MATCH_CHAIN (a cloud model stops the program).
+LETTER_PUBLIC_CHAIN = MODEL_CHAIN
+LETTER_LOCAL_CHAIN = MATCH_CHAIN
+# Words of each text (min, max), accepted LETTER_WORDS_TOLERANCE words outside; the growth text is one sentence
 LETTER_WORDS = {"COMPANY_PARAGRAPH": (40, 60), "CONTRIBUTION_PARAGRAPH": (70, 100), "GROWTH_SENTENCE": (6, 30)}
+LETTER_WORDS_TOLERANCE = 5
 LETTER_MAX_RETRIES = 2      # new calls after texts refused by the checks; then a visible hole in the letter
+LETTER_RETRY_TEMPERATURE = 0.5  # temperature of those new calls (a new seed each), else the same answer comes back
 LETTER_MAX_PAGES = 1
 LETTER_PAGE_RETRIES = 2     # longer than LETTER_MAX_PAGES: the texts are asked again, shorter, this many times
 LETTER_SHRINK = 0.85        # factor of the word budgets at each of those tries
-LETTER_TIMEOUT = 300
+LETTER_TIMEOUT = 300        # local calls
+LETTER_CLOUD_TIMEOUT = 90   # cloud calls of the public texts
 LETTER_MAX_TOKENS = 8000
-LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the local model (its context is limited)
-# No invention: a technical term of a text must be in the sources of that text. Terms: the keywords
-# of the whole catalog, this list, and every word shaped like a tool name (capital inside the word,
-# 2+ capitals, letters and digits mixed: PyTorch, AWS, S3), except LETTER_TERM_EXCEPTIONS.
-LETTER_TECH_TERMS = ["Python", "Java", "JavaScript", "TypeScript", "Rust", "Kotlin", "Scala", "Bash", "Linux",
-                     "Windows", "Docker", "Kubernetes", "Terraform", "Ansible", "Jenkins", "Git", "Kafka", "Spark",
-                     "React", "Angular", "Django", "Flask", "Splunk", "Wazuh", "Suricata", "Elasticsearch", "Grafana",
-                     "Prometheus", "Azure", "Oracle", "Salesforce", "Jira", "cloud", "blockchain"]
-LETTER_TERM_EXCEPTIONS = ["IA", "IT", "CV", "RH", "SA", "AG", "CH", "PME"]
+LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the models
+# No invention: a named tool or technology in a text must be in the sources of that text. Named:
+# the names of this list, and every word shaped like a tool name (a capital inside the word, 2+
+# capitals, a letter then a digit: PyTorch, AWS, S3), except LETTER_TERM_EXCEPTIONS. Generic words
+# (security, network, detection) are not checked. Plurals and the equivalences of the language
+# (IA = AI) count as the same term.
+LETTER_TECH_TERMS = ["Python", "Java", "JavaScript", "TypeScript", "Rust", "Kotlin", "Scala", "Bash", "PowerShell",
+                     "Linux", "Windows", "Docker", "Kubernetes", "Terraform", "Ansible", "Jenkins", "Git", "Kafka",
+                     "Spark", "React", "Angular", "Django", "Flask", "Splunk", "Wazuh", "Suricata", "Elasticsearch",
+                     "Grafana", "Prometheus", "Azure", "Oracle", "Salesforce", "Jira", "Wireshark", "Nmap", "Pandas",
+                     "TensorFlow", "PyTorch"]
+LETTER_TERM_EXCEPTIONS = ["IA", "AI", "IT", "CV", "RH", "HR", "SA", "AG", "CH", "PME"]
 # Typst CLI (a snap install reads and writes only non-hidden folders of the home directory)
 TYPST_BIN = "typst"
 TYPST_TIMEOUT = 120

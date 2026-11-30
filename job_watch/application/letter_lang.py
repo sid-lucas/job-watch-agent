@@ -4,9 +4,9 @@ The logic of the letter (application/letter.py) never names a language: adding E
 entry here ("en": template "LETTER_en.typ", English months...), nothing else. The salutation is
 written in the template itself (always neutral: "Madame, Monsieur,").
 The language used is config.LETTER_LANGUAGE; another value than a key of LANGUAGES stops the program.
-The rules of the prompt are in English (application/letter_texts.py); what depends on the language is
-here: the language to write in, style notes, and fictitious examples, checked by the tests against
-the same checks as the real texts.
+The rules of the prompts are in English (letter_public.py, letter_texts.py); what depends on the
+language is here: the language to write in, style notes, fictitious examples (checked by the tests
+against the same checks as the real texts), the words the checks look for.
 """
 from datetime import date
 from pathlib import Path
@@ -16,10 +16,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from job_watch import config
 
 
-class Example(BaseModel):
-    """A fictitious example of the prompt: what the model reads and the answer expected."""
+class PublicExample(BaseModel):
+    """A fictitious example of the public prompt (the ad only): the ad and the answer expected."""
     ad: str
+    answer: dict
+
+
+class LocalExample(BaseModel):
+    """A fictitious example of the local prompt (the profile): what the model reads, the answer expected."""
+    job: str                    # title and company, as in the prompt
     requirements: str           # as in the prompt: "r1 Linux | profile: L4"
+    degrees: str                # as in the prompt, one per line
     profile: str                # numbered lines, as in the prompt
     answer: dict
 
@@ -36,18 +43,27 @@ class LetterLanguage(BaseModel):
     # A text still refused after the new calls: this mark, bold and red, in its place ({name})
     missing_text: str
     text_names: dict[str, str]              # tag -> name of the text in the mark
-    # Prompt of the texts written by the model
+    # Prompts of the texts written by the models
     writing_language: str                   # "French"
     style: str                              # style notes for that language
-    examples: tuple[Example, ...]
-    # Checks of the paragraphs written by the model (whole words, case and accents ignored)
+    public_examples: tuple[PublicExample, ...]
+    local_examples: tuple[LocalExample, ...]
+    # Checks of the texts written by the models (whole words, case and accents ignored)
     forbidden_phrases: tuple[str, ...]      # empty formulas, flattery, negative wording on what is missing
-    mastery_words: tuple[str, ...]          # refused when a paragraph relies on a weak line of the profile
+    mastery_words: tuple[str, ...]          # refused in a sentence about a weak element of a cited line
+    contribution_forbidden: tuple[str, ...]  # claims refused anywhere in the contribution (the candidate is junior)
+    # Terms counted as the same tool or technology by the check against invention
+    equivalent_terms: tuple[tuple[str, ...], ...]
 
     def format_date(self, day: date) -> str:
         number = self.first_day if day.day == 1 else str(day.day)
         return self.date_pattern.format(day=number, month=self.months[day.month - 1], year=day.year)
 
+
+_FR_AD = ("Clinique Exemple, Sion. Ingénieur système junior (80-100 %). Vous administrez nos serveurs Linux et "
+          "automatisez les déploiements avec Ansible. Vous participez au projet de migration vers le cloud. "
+          "Profil : formation en informatique, Linux, scripts Bash ou Python ; des notions de cloud sont un atout. "
+          "Réf. IS-2031")
 
 LANGUAGES = {
     "fr": LetterLanguage(
@@ -66,18 +82,8 @@ LANGUAGES = {
         style=("natural French at C1 level, simple sentences, first person (je), vouvoiement for the company "
                "(vous, votre). Concrete facts, no flattery, no empty formulas, no negative wording about what "
                "the candidate lacks. Plain text: no Markdown, no lists, no line breaks."),
-        examples=(Example(
-            ad=("Clinique Exemple, Sion. Ingénieur système junior (80-100 %). Vous administrez nos serveurs Linux "
-                "et automatisez les déploiements avec Ansible. Vous participez au projet de migration vers le "
-                "cloud. Profil : formation en informatique, Linux, scripts Bash ou Python ; des notions de cloud "
-                "sont un atout. Réf. IS-2031"),
-            requirements="r1 Linux | profile: L4\nr2 Scripting (Bash | Python) | profile: L5\nr3 Computer science degree | profile: L2",
-            profile=("L1 [0. Résumé] Expérience totale : 1 an\n"
-                     "L2 [1. Formation] Bachelor en informatique, Haute école exemple (2024)\n"
-                     "L3 [2. Expérience professionnelle] ### Technicien système, Entreprise Exemple (2024-aujourd'hui)\n"
-                     "L4 [2. Expérience professionnelle] Administration de serveurs Linux [Pro]\n"
-                     "L5 [2. Expérience professionnelle] Scripts de sauvegarde en Bash [Pro]\n"
-                     "L6 [5. Compétences] Cloud : Azure [Cours]"),
+        public_examples=(PublicExample(
+            ad=_FR_AD,
             answer={
                 "reference": {"quote": "Réf. IS-2031", "value": "IS-2031"},
                 "company_paragraph": {
@@ -88,28 +94,43 @@ LANGUAGES = {
                              "les déploiements avec Ansible et participer au projet de migration vers le cloud. Ce "
                              "mélange d'exploitation et de projet correspond au travail que je recherche. Dans une "
                              "clinique, des systèmes fiables comptent chaque jour, et cette responsabilité me motive.")},
-                "contribution_paragraph": {
-                    "requirements": ["r1", "r2", "r3"],
-                    "profile_lines": ["L2", "L3", "L4", "L5", "L6"],
-                    "text": ("Depuis 2024, j'administre des serveurs Linux comme technicien système, et j'écris des "
-                             "scripts de sauvegarde en Bash pour automatiser les tâches répétitives. Mon bachelor en "
-                             "informatique m'a donné les bases pour comprendre les systèmes au-delà des commandes. "
-                             "J'ai aussi suivi un cours sur Azure, une première approche du cloud. Je travaille avec "
-                             "méthode : je documente chaque changement et je vérifie le résultat avant de passer à la "
-                             "suite. Ces habitudes m'aideraient à prendre en charge rapidement une partie de "
-                             "l'exploitation.")},
                 "growth_sentence": {
                     "ad_quotes": ["automatisez les déploiements avec Ansible",
                                   "Vous participez au projet de migration vers le cloud"],
                     "text": ("J'aimerais apprendre Ansible et progresser sur le cloud en participant à votre projet "
                              "de migration.")},
             }),),
+        local_examples=(LocalExample(
+            job="Ingénieur système junior (80-100 %) @ Clinique Exemple",
+            requirements="r1 Linux | profile: L4\nr2 Scripting (Bash | Python) | profile: L5\nr3 Computer science degree | profile: L2",
+            degrees="Bachelor en informatique",
+            profile=("L1 [0. Résumé] Expérience totale : 1 an\n"
+                     "L2 [1. Formation] Bachelor en informatique, Haute école exemple (2024)\n"
+                     "L3 [2. Expérience professionnelle] ### Technicien système, Entreprise Exemple (2024-aujourd'hui)\n"
+                     "L4 [2. Expérience professionnelle] Administration de serveurs Linux [Pro]\n"
+                     "L5 [2. Expérience professionnelle] Scripts de sauvegarde en Bash [Pro]\n"
+                     "L6 [5. Compétences] Cloud : Azure [Cours]"),
+            answer={
+                "requirements": ["r1", "r2", "r3"],
+                "profile_lines": ["L2", "L3", "L4", "L5", "L6"],
+                "text": ("Depuis 2024, j'administre des serveurs Linux comme technicien système, et j'écris des "
+                         "scripts de sauvegarde en Bash pour automatiser les tâches répétitives. Mon Bachelor en "
+                         "informatique m'a donné les bases pour comprendre les systèmes au-delà des commandes. "
+                         "J'ai aussi suivi un cours sur Azure, une première approche du cloud. Je travaille avec "
+                         "méthode : je documente chaque changement et je vérifie le résultat avant de passer à la "
+                         "suite. Ces habitudes m'aideraient à prendre en charge rapidement une partie de "
+                         "l'exploitation.")},
+            ),),
         forbidden_phrases=("je n'ai pas", "je n'ai aucune", "malgré mon manque", "malgré mon peu", "bien que je n'aie",
                            "passionné", "passionnée", "passion", "dynamique", "n'hésitez pas", "je me permets",
                            "prestigieuse", "prestigieux", "leader", "motivé et rigoureux"),
         mastery_words=("maîtrise", "maîtriser", "maîtrisé", "maîtrisée", "expert", "experte", "expertise",
-                       "solide expérience", "solides connaissances", "excellente connaissance", "parfaitement",
-                       "chevronné", "confirmé", "confirmée"),
+                       "spécialiste", "solide expérience", "solides connaissances", "excellente connaissance",
+                       "parfaitement", "chevronné", "confirmé", "confirmée"),
+        contribution_forbidden=("expertise", "expert", "experte", "spécialiste"),
+        equivalent_terms=(("IA", "AI", "intelligence artificielle", "artificial intelligence"),
+                          ("ML", "machine learning", "apprentissage automatique"),
+                          ("LLM", "large language model", "grand modèle de langage")),
     ),
 }
 

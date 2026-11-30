@@ -251,22 +251,26 @@ def calls_since(before: dict[str, int]) -> dict[str, int]:
 
 
 def _client(provider: str, model: str, think: bool | None = None, max_tokens: int | None = None,
-            timeout: float | None = None):
+            timeout: float | None = None, temperature: float | None = None, seed: int | None = None):
     """think: reasoning of a local model (None: config.OLLAMA_THINK). max_tokens: limit of the
     generated tokens of a local model, reasoning included (None: no limit). timeout: seconds per
-    request of a cloud model (None: the provider's default)."""
+    request of a cloud model (None: the provider's default). temperature, seed: sampling of the
+    answer (None: the defaults, 0 and config.OLLAMA_SEED for a local model); a new attempt after a
+    refused answer raises the temperature and changes the seed, else it gives the same answer."""
     counter = [_CallCounter(f"{provider}:{model}")]
     if provider == "gemini":
+        extra = {} if temperature is None else {"temperature": temperature}
         return ChatGoogleGenerativeAI(model=model, google_api_key=os.environ["GEMINI_API_KEY"],
-                                      timeout=timeout or GEMINI_TIMEOUT, max_retries=1, callbacks=counter)
+                                      timeout=timeout or GEMINI_TIMEOUT, max_retries=1, callbacks=counter, **extra)
     if provider == "mistral":
         return ChatMistralAI(model=model, mistral_api_key=os.environ["MISTRAL_API_KEY"], timeout=timeout or MISTRAL_TIMEOUT,
-                             max_retries=1, temperature=0, callbacks=counter)
+                             max_retries=1, temperature=temperature or 0, callbacks=counter)
     if provider == "ollama":
         # Reasoning off by default (config.OLLAMA_THINK): slower, and not always compatible with structured output
         think = config.OLLAMA_THINK if think is None else think
         # Temperature 0 and a fixed seed: the same prompt gives the same answer as far as the GPU allows
-        return ChatOllama(model=model, num_ctx=config.OLLAMA_NUM_CTX, temperature=0, seed=config.OLLAMA_SEED,
+        return ChatOllama(model=model, num_ctx=config.OLLAMA_NUM_CTX, temperature=temperature or 0,
+                          seed=config.OLLAMA_SEED if seed is None else seed,
                           reasoning=think, num_predict=max_tokens, client_kwargs={"timeout": OLLAMA_TIMEOUT},
                           callbacks=counter)
     raise ValueError(f"Unknown LLM provider: {provider}")
@@ -298,11 +302,15 @@ def only_local_left(chain: list[tuple[str, str, bool]] | None = None) -> bool:
 
 
 @cache
-def structured_llm(schema, models: tuple[tuple[str, str], ...] | None = None, timeout: float | None = None):
+def structured_llm(schema, models: tuple[tuple[str, str], ...] | None = None, timeout: float | None = None,
+                   temperature: float | None = None):
     """Models of the chain (or the given models), each returning the Pydantic schema, tried in
-    order with the rate-limit policy. timeout: seconds per request of the cloud models (None: default)."""
-    return _chain([(f"{provider}:{model}", (_client(provider, model, timeout=timeout) if timeout
-                                            else _client(provider, model)).with_structured_output(schema))
+    order with the rate-limit policy. timeout: seconds per request of the cloud models (None: default).
+    temperature: None for the default of each provider."""
+    def client(provider, model):
+        options = {k: v for k, v in (("timeout", timeout), ("temperature", temperature)) if v is not None}
+        return _client(provider, model, **options)
+    return _chain([(f"{provider}:{model}", client(provider, model).with_structured_output(schema))
                    for provider, model in (models or llm_chain())])
 
 
@@ -328,11 +336,11 @@ def local_models(chain: list[tuple[str, str, bool]]) -> tuple[tuple[str, str], .
     program: personal data never goes to a cloud model, not even by a fallback or a later toggle."""
     cloud = [f"{p}:{m}" for p, m, _ in chain if p not in config.LOCAL_PROVIDERS]
     if cloud:
-        raise CloudModelRefused(f"MATCH_CHAIN may only hold local models ({', '.join(sorted(config.LOCAL_PROVIDERS))}),"
+        raise CloudModelRefused(f"MATCH_CHAIN and LETTER_LOCAL_CHAIN may only hold local models ({', '.join(sorted(config.LOCAL_PROVIDERS))}),"
                                 f" found: {', '.join(cloud)}. Personal data never goes to a cloud model.")
     models = tuple((p, m) for p, m, enabled in chain if enabled)
     if not models:
-        raise CloudModelRefused("MATCH_CHAIN has no enabled local model")
+        raise CloudModelRefused("this chain for personal data has no enabled local model")
     return models
 
 
@@ -348,7 +356,8 @@ _monotonic = time.monotonic     # replaced in tests
 
 
 def local_call(messages: list, max_tokens: int, timeout: float, think: bool = False,
-               schema: type | None = None, chain: list[tuple[str, str, bool]] | None = None) -> tuple[str, str]:
+               schema: type | None = None, chain: list[tuple[str, str, bool]] | None = None,
+               temperature: float | None = None, seed: int | None = None) -> tuple[str, str]:
     """Text of the answer of the first local model of the chain that answers, and its name.
 
     chain: config.MATCH_CHAIN by default (personal data); a task on public data passes the local
@@ -360,6 +369,7 @@ def local_call(messages: list, max_tokens: int, timeout: float, think: bool = Fa
     "timeout"; an answer cut by max_tokens (reasoning included) fails with "too long". Both end the
     call: the next model would take as long. Other errors pass to the next model of the chain.
     schema: a Pydantic model whose JSON schema constrains the answer (the caller validates it).
+    temperature, seed: None for 0 and config.OLLAMA_SEED (the same prompt gives the same answer).
     """
     failure = LocalCallFailed("error (no model)")
     for provider, model in local_models(config.MATCH_CHAIN if chain is None else chain):
@@ -368,7 +378,8 @@ def local_call(messages: list, max_tokens: int, timeout: float, think: bool = Fa
         deadline = _monotonic() + timeout
         parts, done_reason, stream = [], None, None
         try:
-            stream = _client(provider, model, think, max_tokens).stream(messages, **options)
+            sampling = {k: v for k, v in (("temperature", temperature), ("seed", seed)) if v is not None}
+            stream = _client(provider, model, think, max_tokens, **sampling).stream(messages, **options)
             for chunk in stream:
                 if isinstance(chunk.content, str):
                     parts.append(chunk.content)

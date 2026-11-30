@@ -1,18 +1,21 @@
-"""Step 3, brick 2: the texts of the letter written by a simulated local model, checked by the code."""
+"""Step 3, brick 2: the texts of the letter, written by simulated models and checked by the code.
+
+Two calls: the public texts (company paragraph, growth sentence, reference) from the ad only, and the
+contribution from the profile on local models only."""
 import json
+import re
 
 import pytest
 
 from job_watch import config, llm
-from job_watch.application import letter_checks as checks, letter_texts
-from job_watch.application.catalog import read_catalog
+from job_watch.application import letter_checks as checks, letter_public, letter_texts
 from job_watch.application.letter_lang import letter_language
-from job_watch.application.letter_texts import COMPANY, CONTRIBUTION, GROWTH, write_texts
+from job_watch.application.letter_public import COMPANY, GROWTH
+from job_watch.application.letter_texts import CONTRIBUTION, write_texts
 from job_watch.matching.compare import Matched
-from job_watch.matching.profile import profile_lines, read_profile
+from job_watch.matching.profile import ProfileLine, profile_lines, read_profile
 
 FR = letter_language("fr")
-CATALOG = read_catalog()                                    # fictitious (conftest)
 PROFILE = read_profile()                                    # fictitious (conftest)
 LINES = {line.id: line for line in profile_lines(PROFILE)}
 AD = ("Banque Fictive, Genève. Analyste SOC (80-100 %). Vous surveillez les alertes de notre SIEM et améliorez "
@@ -35,182 +38,255 @@ CONTRIBUTION_TEXT = ("Depuis 2025, je suis analyste SOC junior dans une banque. 
                      "face au volume d'alertes et à documenter chaque décision. Je peux donc contribuer rapidement "
                      "à la surveillance et à l'amélioration de vos règles.")
 GROWTH_TEXT = "J'aimerais apprendre à construire une plateforme cloud sur AWS en participant à votre projet."
+LOCAL_ONLY = [("ollama", "qwen3:8b", True)]
 
 
-def answer(company=COMPANY_TEXT, contribution=CONTRIBUTION_TEXT, growth=GROWTH_TEXT, lines=("L10", "L11", "L12", "L13"),
-           reference=("Réf. SOC-2026-14", "SOC-2026-14")):
+def public_answer(company=COMPANY_TEXT, growth=GROWTH_TEXT, reference=("Réf. SOC-2026-14", "SOC-2026-14")):
     return {"reference": {"quote": reference[0], "value": reference[1]},
             "company_paragraph": {"ad_quotes": ["Vous surveillez les alertes de notre SIEM et améliorez les règles de détection",
                                                 "Vous participerez à la mise en place de notre plateforme cloud sur AWS"],
                                   "research_quotes": [], "text": company},
-            "contribution_paragraph": {"requirements": ["r1", "r2"], "profile_lines": list(lines), "text": contribution},
             "growth_sentence": {"ad_quotes": ["Vous participerez à la mise en place de notre plateforme cloud sur AWS"],
                                 "text": growth}}
 
 
-def fake_model(monkeypatch, *answers):
-    """The local model answers these, one per call; every call is recorded."""
+def local_answer(text=CONTRIBUTION_TEXT, lines=("L10", "L11", "L12", "L13"), requirements=("r1", "r2")):
+    return {"requirements": list(requirements), "profile_lines": list(lines), "text": text}
+
+
+def _fake(module, monkeypatch, answers):
     calls, queue = [], list(answers)
-    def local(messages, max_tokens, timeout, think=False, schema=None, chain=None):
-        calls.append({"messages": messages, "chain": chain, "schema": schema})
+    def local(messages, max_tokens, timeout, think=False, schema=None, chain=None, **sampling):
+        calls.append({"messages": messages, "chain": chain, "schema": schema, "sampling": sampling})
         return json.dumps(queue.pop(0), ensure_ascii=False), "ollama:fake"
-    monkeypatch.setattr(letter_texts, "local_call", local)
+    monkeypatch.setattr(module, "local_call", local)
     return calls
 
 
+def fake_public(monkeypatch, *answers):
+    """The public texts on a local-only LETTER_PUBLIC_CHAIN, answered by these."""
+    monkeypatch.setattr(config, "LETTER_PUBLIC_CHAIN", LOCAL_ONLY)
+    return _fake(letter_public, monkeypatch, answers)
+
+
+def fake_local(monkeypatch, *answers):
+    return _fake(letter_texts, monkeypatch, answers)
+
+
+def fake_models(monkeypatch, public=None, local=None):
+    """Both calls answered; one good answer each by default."""
+    return fake_public(monkeypatch, *(public or [public_answer()])), fake_local(monkeypatch, *(local or [local_answer()]))
+
+
 def write(**kwargs):
-    return write_texts(OFFER, RESULTS, PROFILE, CATALOG, FR, **kwargs)
+    return write_texts(OFFER, RESULTS, PROFILE, FR, **kwargs)
 
 
-# ---------- a good answer ----------
+def problems_of(result, tag, attempt=0):
+    return {c.tag: c.problems for c in [a for a in result.attempts if tag in [c.tag for c in a.checks]][attempt].checks}[tag]
 
-def test_a_good_answer_is_accepted_in_one_call(monkeypatch):
-    calls = fake_model(monkeypatch, answer())
+
+# ---------- good answers ----------
+
+def test_good_answers_are_accepted_one_call_each(monkeypatch):
+    public, local = fake_models(monkeypatch)
     result = write()
-    assert result.failure == "" and len(calls) == 1 and calls[0]["chain"] is None       # MATCH_CHAIN
-    assert result.texts == {COMPANY: COMPANY_TEXT, CONTRIBUTION: CONTRIBUTION_TEXT, GROWTH: GROWTH_TEXT}
-    assert result.reference == "SOC-2026-14" and calls[0]["schema"] is letter_texts.LetterDraft
+    assert result.failure == "" and result.calls == 2 and len(public) == 1 and len(local) == 1
+    assert result.texts == {COMPANY: COMPANY_TEXT, GROWTH: GROWTH_TEXT, CONTRIBUTION: CONTRIBUTION_TEXT}
+    assert result.reference == "SOC-2026-14" and [a.part for a in result.attempts] == ["public", "local"]
+    assert local[0]["chain"] is config.LETTER_LOCAL_CHAIN and local[0]["schema"] is letter_texts.ContributionText
+    assert public[0]["chain"] == LOCAL_ONLY and public[0]["schema"] is letter_public.PublicDraft
+    assert public[0]["sampling"] == {} and local[0]["sampling"] == {}       # first call: default sampling
 
 
-def test_the_prompt_shows_the_sources_but_never_the_missing_requirements(monkeypatch):
-    calls = fake_model(monkeypatch, answer())
+def test_the_prompts(monkeypatch):
+    public, local = fake_models(monkeypatch)
     write()
-    system, user = calls[0]["messages"][0][1], calls[0]["messages"][1][1]
-    assert "40 to 60 words" in system and "70 to 100 words" in system and "in French" in system
-    assert "Example 1 (fictitious)" in system and "Clinique Exemple" in system
-    assert "<company_research>\n\n</company_research>" in user                   # empty for now
-    assert "r1 SIEM | profile: L11" in user and "r2 Python | profile: L13" in user
-    assert "Kubernetes" not in user.split("<requirements>")[1].split("</requirements>")[0]     # missing: never shown
-    assert "AWS" not in user.split("<requirements>")[1].split("</requirements>")[0]            # nice: not shown
-    assert "L25 [5. Compétences par domaine]" in user and "Réf. SOC-2026-14" in user
+    system, user = public[0]["messages"][0][1], public[0]["messages"][1][1]
+    assert "40 to 60 words" in system and "in French" in system and "Clinique Exemple" in system
+    assert "Never write administrative facts" in system
+    assert user == letter_public.public_prompt(AD, []) and "<company_research>\n\n</company_research>" in user
+    system, user = local[0]["messages"][0][1], local[0]["messages"][1][1]
+    assert "70 to 100 words" in system and "Never write administrative facts" in system
+    assert "never in the text" in system and "Write a degree exactly as here" in system
+    requirements = user.split("<requirements>")[1].split("</requirements>")[0]
+    assert "r1 SIEM | profile: L11" in requirements and "r2 Python | profile: L13" in requirements
+    assert "Kubernetes" not in requirements and "AWS" not in requirements        # missing, nice: never shown
+    assert "<degrees>\nBachelor en informatique, orientation sécurité\nCFC d'informaticien\n</degrees>" in user
+    assert "<job>\nAnalyste SOC @ Banque Fictive\n</job>" in user
+
+
+def test_nothing_personal_reaches_the_cloud(monkeypatch):
+    """The public call goes to a (fake) cloud model: no line of the profile, no line id, no verdict,
+    no name of the candidate in what is sent."""
+    sent = []
+
+    class FakeCloud:
+        def invoke(self, messages):
+            sent.append("\n".join(text for _, text in messages))
+            return letter_public.PublicDraft.model_validate(public_answer())
+
+    monkeypatch.setattr(config, "LETTER_PUBLIC_CHAIN", [("gemini", "gemini-fake", True), ("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(letter_public, "structured_llm", lambda *a, **k: FakeCloud())
+    monkeypatch.setattr(letter_public, "local_call", lambda *a, **k: pytest.fail("public local fallback used"))
+    local = fake_local(monkeypatch, local_answer())
+    result = write()
+    assert result.failure == "" and len(sent) == 1 and AD.split(".")[0] in sent[0]
+    cloud = sent[0]
+    for line in LINES.values():
+        text = line.text.strip("-| #")
+        assert len(text) < 12 or text not in cloud, f"profile line {line.id} sent to the cloud"
+    assert not re.search(r"(?<!\w)L\d+(?!\w)", cloud) and not re.search(r"(?<!\w)r\d+ ", cloud)
+    assert not any(word in cloud for word in ("covered", "partial", "| profile:", "Camille", "Exemple Camille"))
+    assert LINES["L10"].text in local[0]["messages"][1][1]                         # the local call has the profile
+
+
+def test_the_public_prompt_can_only_receive_the_ad():
+    import inspect
+    assert list(inspect.signature(letter_public.public_prompt).parameters) == ["ad", "research"]
+    assert list(inspect.signature(letter_public.public_texts).parameters) == ["ad", "research", "language", "budgets", "log"]
 
 
 def test_research_quotes_are_checked_against_the_research_block(monkeypatch):
-    good = answer()
+    good = public_answer()
     good["company_paragraph"]["research_quotes"] = ["fondée en 1890"]
-    fake_model(monkeypatch, good, answer())
+    public, _ = fake_models(monkeypatch, public=[good])
     result = write(research=["La Banque Fictive a été fondée en 1890 à Genève."])
-    assert result.failure == "" and len(result.attempts) == 1
-    assert "<company_research>\nLa Banque Fictive a été fondée en 1890" in \
-        letter_texts.user_prompt(AD, letter_texts.shown_requirements(RESULTS), list(LINES.values()),
-                                 ["La Banque Fictive a été fondée en 1890 à Genève."])
+    assert result.failure == "" and result.calls == 2
+    assert "<company_research>\nLa Banque Fictive a été fondée en 1890" in public[0]["messages"][1][1]
 
 
 def test_the_examples_of_the_language_pass_the_checks():
-    for example in FR.examples:
-        ad, lines = example.ad, {}
+    for example in FR.public_examples:
+        found = letter_public.check(example.answer, [COMPANY, GROWTH], example.ad, [], FR, config.LETTER_WORDS)
+        assert [c.problems for c in found] == [[], []], [c.problems for c in found]
+        ref = example.answer["reference"]
+        assert checks.reference_problem(ref["value"], ref["quote"], example.ad) == ""
+    for example in FR.local_examples:
+        lines = {}
         for row in example.profile.splitlines():
             line_id, rest = row.split(" ", 1)
             section, text = rest[1:].split("] ", 1)
-            lines[line_id] = letter_texts.ProfileLine(id=line_id, section=section, text=text)
+            lines[line_id] = ProfileLine(id=line_id, section=section, text=text)
         requirements = {row.split()[0]: Matched(label=row.split()[1], kind="must", category="skill", verdict="covered")
                         for row in example.requirements.splitlines()}
-        draft = letter_texts.LetterDraft.model_validate(example.answer)
-        found = letter_texts.check_draft(draft, list(letter_texts.TEXTS), ad, [], requirements, lines, FR,
-                                         config.LETTER_WORDS, letter_texts.known_terms(CATALOG))
-        assert [c.problems for c in found] == [[], [], []], [c.problems for c in found]
-        assert checks.reference_problem(draft.reference.value, draft.reference.quote, ad) == ""
+        found = letter_texts.check_contribution(example.answer, requirements, lines, FR, config.LETTER_WORDS)
+        assert found.problems == [], found.problems
 
 
-# ---------- refused, then written again ----------
+# ---------- refused, then asked again ----------
 
-def test_an_invented_term_is_refused_then_written_again_with_the_reason(monkeypatch):
-    invented = CONTRIBUTION_TEXT.replace("Je trie les alertes dans le SIEM Splunk",
-                                         "Je trie les alertes dans le SIEM Splunk et je déploie sur Kubernetes")
+def test_a_refused_text_is_asked_again_with_its_reasons_another_temperature_and_seed(monkeypatch):
+    invented = CONTRIBUTION_TEXT.replace("le SIEM Splunk", "le SIEM Splunk et sur Kubernetes")
+    _, local = fake_models(monkeypatch, local=[local_answer(invented), local_answer(invented), local_answer()])
+    result = write()
+    assert result.failure == "" and len(local) == 3 and result.texts[CONTRIBUTION] == CONTRIBUTION_TEXT
+    reason = "'Kubernetes' is not in the profile lines cited: remove it or cite a line that names it"
+    assert problems_of(result, CONTRIBUTION) == [reason]
+    for call in local[1:]:
+        retry = call["messages"][-1][1]
+        assert invented in retry and reason in retry and "a new wording, not the same text" in retry
+        assert call["messages"][2] == ("assistant", json.dumps(local_answer(invented), ensure_ascii=False))
+    assert [c["sampling"] for c in local] == [{}, {"temperature": 0.5, "seed": config.OLLAMA_SEED + 1},
+                                              {"temperature": 0.5, "seed": config.OLLAMA_SEED + 2}]
+
+
+def test_accepted_public_text_is_kept_while_the_other_is_asked_again(monkeypatch):
+    invented = GROWTH_TEXT.replace("sur AWS", "sur AWS et GCP")
     other_company = COMPANY_TEXT.replace("Votre annonce", "Cette annonce")
-    calls = fake_model(monkeypatch, answer(contribution=invented), answer(company=other_company))
+    public, _ = fake_models(monkeypatch, public=[public_answer(growth=invented), public_answer(company=other_company)])
     result = write()
-    assert result.failure == "" and len(calls) == 2
-    first = {c.tag: c.problems for c in result.attempts[0].checks}
-    assert first[COMPANY] == [] and first[GROWTH] == []
-    assert first[CONTRIBUTION] == ["'Kubernetes' is not in the profile lines cited: remove it or cite a source that names it"]
-    retry = calls[1]["messages"][-1][1]
-    assert "'Kubernetes' is not in the profile lines cited" in retry and "Keep these accepted texts" in retry
-    assert calls[1]["messages"][2][0] == "assistant"
-    assert [c.tag for c in result.attempts[1].checks] == [CONTRIBUTION]           # only the refused text asked
-    assert result.texts[COMPANY] == COMPANY_TEXT                                   # the accepted one is kept
+    assert result.failure == "" and len(public) == 2 and result.texts[COMPANY] == COMPANY_TEXT
+    assert public[1]["sampling"] == {"temperature": 0.5, "seed": config.OLLAMA_SEED + 1}
+    assert [c.tag for c in result.attempts[1].checks] == [GROWTH]
 
 
-def test_a_term_shaped_like_a_tool_must_be_in_the_sources(monkeypatch):
+def test_still_refused_is_a_hole_with_its_last_version(monkeypatch):
     text = COMPANY_TEXT.replace("ajoute un projet concret", "ajoute un projet concret avec PyTorch et S3")
-    fake_model(monkeypatch, answer(company=text), answer(company=text), answer(company=text))
+    fake_models(monkeypatch, public=[public_answer(company=text)] * 3)
     result = write()
-    assert result.failure == "" and result.calls == 3 and [h.tag for h in result.holes] == [COMPANY]
-    problems = result.holes[0].problems
-    assert any("'PyTorch' is not in the quotes given" in p for p in problems) and any("'S3' is not in" in p for p in problems)
-    assert COMPANY not in result.texts and result.holes[0].text == text          # a hole: never kept, last version given
-    assert set(result.texts) == {CONTRIBUTION, GROWTH}
+    assert result.failure == "" and result.calls == 4 and [h.tag for h in result.holes] == [COMPANY]
+    assert any("'PyTorch' is not in the quotes given" in p for p in result.holes[0].problems)
+    assert any("'S3' is not in" in p for p in result.holes[0].problems)
+    assert COMPANY not in result.texts and result.holes[0].text == text and set(result.texts) == {GROWTH, CONTRIBUTION}
 
 
-def test_shapes_and_exceptions_of_technical_terms():
-    found = checks.technical_terms("L'IA, le CV, PyTorch, AWS, OWASP, S3, EC2 et GitLab dès le 1er mars, en 2026.", [])
-    assert found == ["PyTorch", "AWS", "OWASP", "S3", "EC2", "GitLab"]
-    assert checks.technical_terms("des scripts Python et la détection", ["python", "Détection", "SIEM"]) == \
-        ["python", "Détection"]
-    assert checks.invented_terms("En PYTHON et en détection.", ["python", "detection"], ["Python", "détection"]) == []
+# ---------- what the check against invention looks at ----------
+
+def test_named_tools_only_with_plurals_and_equivalences():
+    assert checks.technical_terms("L'IA, le CV, PyTorch, AWS, OWASP, S3, EC2 et GitLab dès le 1er mars, en 2026.", []) == \
+        ["PyTorch", "AWS", "OWASP", "S3", "EC2", "GitLab"]
+    # generic words are not checked: security, network, detection, privacy, real time
+    assert checks.technical_terms("la sécurité réseau, la détection, la vie privée, le temps réel", config.LETTER_TECH_TERMS) == []
+    eq = FR.equivalent_terms
+    assert checks.invented_terms("des LLMs", ["un LLM local"], [], eq) == []
+    assert checks.invented_terms("du ML", ["apprentissage automatique"], [], eq) == []
+    assert checks.invented_terms("du machine learning", ["ML"], ["machine learning"], eq) == []
+    assert checks.invented_terms("en Python et Kubernetes", ["python"], config.LETTER_TECH_TERMS, eq) == ["Kubernetes"]
 
 
-def test_a_forbidden_phrase_is_refused(monkeypatch):
+def test_ids_in_a_text_are_refused_and_never_taken_for_tools(monkeypatch):
+    with_ids = CONTRIBUTION_TEXT.replace("des règles de détection.", "des règles de détection (L12, r1).")
+    fake_models(monkeypatch, local=[local_answer(with_ids), local_answer()])
+    result = write()
+    assert problems_of(result, CONTRIBUTION) == ["ids in the text (L12, r1): ids go in the source fields only, "
+                                                 "never in the text"]
+    assert checks.technical_terms("voir L12 et r1", []) == []
+
+
+def test_a_forbidden_phrase_and_a_junior_claim_are_refused(monkeypatch):
     flattering = COMPANY_TEXT.replace("Dans une banque", "Passionné de sécurité, je sais que dans une banque")
-    fake_model(monkeypatch, answer(company=flattering), answer())
+    claim = CONTRIBUTION_TEXT.replace("Je peux donc", "Mon expertise en statistiques m'aide. Je peux donc")
+    fake_models(monkeypatch, public=[public_answer(company=flattering), public_answer()],
+                local=[local_answer(claim), local_answer()])
     result = write()
-    assert any("forbidden phrase 'passionné'" in p for p in result.attempts[0].checks[0].problems)
-    assert result.failure == "" and result.texts[COMPANY] == COMPANY_TEXT
+    assert any("forbidden phrase 'passionné'" in p for p in problems_of(result, COMPANY))
+    assert any("claim 'expertise'" in p for p in problems_of(result, CONTRIBUTION))
+    assert result.failure == "" and not result.holes
 
 
-@pytest.mark.parametrize("tag, text, problem", [
-    (COMPANY, "Votre annonce sur le SIEM et les règles de détection m'intéresse.", "words, 40 to 60 expected"),
-    (CONTRIBUTION, CONTRIBUTION_TEXT + " " + CONTRIBUTION_TEXT, "words, 70 to 100 expected"),
-    (GROWTH, GROWTH_TEXT + " Le cloud sur AWS m'intéresse.", "2 sentences, exactly one expected"),
-    (GROWTH, "J'aimerais apprendre le cloud sur AWS", "1 sentences, exactly one expected (ending with a period)")])
-def test_word_budgets_and_one_sentence(monkeypatch, tag, text, problem):
-    key = {COMPANY: "company", CONTRIBUTION: "contribution", GROWTH: "growth"}[tag]
-    fake_model(monkeypatch, answer(**{key: text}), answer())
-    result = write()
-    refused = {c.tag: c.problems for c in result.attempts[0].checks}[tag]
-    assert any(problem in p for p in refused), refused
+@pytest.mark.parametrize("count, refused", [(69, False), (65, False), (64, True), (105, False), (106, True)])
+def test_budgets_accept_five_words_on_either_side(count, refused):
+    words = (CONTRIBUTION_TEXT + " " + CONTRIBUTION_TEXT).split()[:count]
+    text = " ".join(words)
+    assert checks.word_count(text) == count
+    assert bool(checks.length_problems(text, (70, 100))) is refused
 
 
-def test_smaller_budgets_are_used_by_the_prompt_and_the_checks(monkeypatch):
-    calls = fake_model(monkeypatch, answer(), answer(), answer())
-    budgets = {COMPANY: (30, 45), CONTRIBUTION: (50, 70), GROWTH: (6, 20)}
-    result = write(budgets=budgets)
-    assert "30 to 45 words" in calls[0]["messages"][0][1]
-    assert any("words, 30 to 45 expected" in p for h in result.holes for p in h.problems)
+def test_the_growth_text_is_one_sentence(monkeypatch):
+    fake_models(monkeypatch, public=[public_answer(growth=GROWTH_TEXT + " Le cloud sur AWS m'intéresse."), public_answer()])
+    assert any("2 sentences, exactly one expected" in p for p in problems_of(write(), GROWTH))
 
 
 # ---------- restraint, element by element ----------
 
 def test_mastery_is_refused_only_on_a_weak_element_of_the_line():
     line = [LINES["L25"]]                       # Python [Pro], Bash [Projet], Java [Cours] (ancien)
-    assert checks.mastery_problems("Je maîtrise Python et Bash.", line, FR.mastery_words) == []
-    refused = checks.mastery_problems("Je maîtrise Java.", line, FR.mastery_words)
-    assert refused == ["'maîtrise' about java, shown as [Cours] (ancien) in L25: say it modestly "
-                       "(a course, first steps, used a little)"]
-    assert checks.mastery_problems("Je maîtrise Python. J'ai suivi un cours de Java.", line, FR.mastery_words) == []
-    assert checks.mastery_problems("J'ai une solide expérience de Docker.", [LINES["L17"]], FR.mastery_words) != []
-    assert checks.mastery_problems("J'ai une solide expérience de Wazuh.", [LINES["L17"]], FR.mastery_words) == []
+    mastery = letter_texts.mastery_problems
+    assert mastery("Je maîtrise Python et Bash.", line, FR.mastery_words) == []
+    assert mastery("Je maîtrise Java.", line, FR.mastery_words) == [
+        "'maîtrise' about java, shown as [Cours] (ancien) in L25: say it modestly (a course, first steps, used a little)"]
+    assert mastery("Je maîtrise Python. J'ai suivi un cours de Java.", line, FR.mastery_words) == []
+    assert mastery("J'ai une solide expérience de Docker.", [LINES["L17"]], FR.mastery_words) != []
+    assert mastery("J'ai une solide expérience de Wazuh.", [LINES["L17"]], FR.mastery_words) == []
 
 
 def test_mastery_on_a_weak_line_cited_refuses_the_contribution(monkeypatch):
     text = CONTRIBUTION_TEXT.replace("Je peux donc", "Je maîtrise aussi Java. Je peux donc")
-    fake_model(monkeypatch, answer(contribution=text, lines=("L10", "L11", "L12", "L13", "L25")), answer())
-    result = write()
-    refused = {c.tag: c.problems for c in result.attempts[0].checks}[CONTRIBUTION]
-    assert any("'maîtrise' about java" in p for p in refused) and result.failure == ""
+    fake_models(monkeypatch, local=[local_answer(text, lines=("L10", "L11", "L12", "L13", "L25")), local_answer()])
+    assert any("'maîtrise' about java" in p for p in problems_of(write(), CONTRIBUTION))
 
 
 # ---------- sources and reference ----------
 
 def test_quotes_and_ids_that_do_not_exist_are_refused(monkeypatch):
-    bad = answer(lines=("L10", "L11", "L12", "L13", "L99"))
-    bad["company_paragraph"]["ad_quotes"].append("une culture d'excellence")
-    bad["contribution_paragraph"]["requirements"] = ["r1", "r7"]
-    fake_model(monkeypatch, bad, answer())
+    bad_public = public_answer()
+    bad_public["company_paragraph"]["ad_quotes"].append("une culture d'excellence")
+    fake_models(monkeypatch, public=[bad_public, public_answer()],
+                local=[local_answer(lines=("L10", "L11", "L12", "L13", "L99"), requirements=("r1", "r7")), local_answer()])
     result = write()
-    problems = {c.tag: c.problems for c in result.attempts[0].checks}
-    assert problems[COMPANY] == ["quote not found in the ad: \"une culture d'excellence\""]
-    assert problems[CONTRIBUTION] == ["'r7' is not a requirement id", "'L99' is not a profile line id"]
+    assert problems_of(result, COMPANY) == ["quote not found in the ad: \"une culture d'excellence\""]
+    assert problems_of(result, CONTRIBUTION) == ["'r7' is not a requirement id", "'L99' is not a profile line id"]
 
 
 @pytest.mark.parametrize("reference, kept, note", [
@@ -220,33 +296,49 @@ def test_quotes_and_ids_that_do_not_exist_are_refused(monkeypatch):
     (("Réf. SOC-2026-14", "SOC-2026-15"), "", "is not in its quote"),
     (("Analyste SOC", "Analyste SOC"), "", "does not look like a reference")])
 def test_the_reference_is_kept_only_when_checked(monkeypatch, reference, kept, note):
-    fake_model(monkeypatch, answer(reference=reference))
+    fake_models(monkeypatch, public=[public_answer(reference=reference)])
     result = write()
     assert result.failure == "" and result.reference == kept and note in result.reference_note
 
 
-# ---------- failures ----------
+# ---------- failures and guard ----------
 
-def test_a_failed_call_or_no_ad_text_fails_the_letter(monkeypatch):
+def test_failures(monkeypatch):
     def failing(*args, **kwargs):
         raise llm.LocalCallFailed("timeout")
-    monkeypatch.setattr(letter_texts, "local_call", failing)
-    assert write().failure == "call 1 failed (timeout)"
-    assert write_texts({**OFFER, "description": ""}, RESULTS, PROFILE, CATALOG, FR).failure == \
-        "no ad text stored for this offer"
-    assert "nothing to write about" in write_texts(OFFER, RESULTS[2:], PROFILE, CATALOG, FR).failure
+    monkeypatch.setattr(config, "LETTER_PUBLIC_CHAIN", LOCAL_ONLY)
+    monkeypatch.setattr(letter_public, "local_call", failing)
+    monkeypatch.setattr(letter_texts, "local_call", lambda *a, **k: pytest.fail("contribution asked after a failure"))
+    assert write().failure == "public call 1 failed (timeout)"
+    assert write_texts({**OFFER, "description": ""}, RESULTS, PROFILE, FR).failure == "no ad text stored for this offer"
+    assert "nothing to write about" in write_texts(OFFER, RESULTS[2:], PROFILE, FR).failure
+
+
+def test_every_cloud_model_failing_falls_back_to_the_local_ones(monkeypatch):
+    class Failing:
+        def invoke(self, messages):
+            raise RuntimeError("503")
+    monkeypatch.setattr(letter_public, "structured_llm", lambda *a, **k: Failing())
+    calls = _fake(letter_public, monkeypatch, [public_answer()])
+    fake_local(monkeypatch, local_answer())
+    monkeypatch.setattr(config, "LETTER_PUBLIC_CHAIN", [("gemini", "gemini-fake", True), ("ollama", "qwen3:8b", True)])
+    assert write().failure == "" and calls[0]["chain"] == [("ollama", "qwen3:8b", True)]
+    monkeypatch.setattr(config, "LETTER_PUBLIC_CHAIN", [("gemini", "gemini-fake", True)])
+    assert write().failure == "public call 1 failed (no local fallback in LETTER_PUBLIC_CHAIN)"
 
 
 def test_an_answer_outside_the_schema_is_asked_again(monkeypatch):
-    fake_model(monkeypatch, {"text": "Madame, Monsieur"}, answer())
+    fake_models(monkeypatch, local=[{"text": "Madame, Monsieur"}, local_answer()])
     result = write()
-    assert result.attempts[0].checks[0].problems == ["answer outside the schema"] and result.failure == ""
+    assert problems_of(result, CONTRIBUTION) == ["answer outside the schema"] and result.failure == ""
 
 
-def test_the_texts_stop_before_any_call_with_a_cloud_model_in_the_match_chain(monkeypatch):
+@pytest.mark.parametrize("chain", [[("ollama", "qwen3:8b", True), ("gemini", "gemini-3.1-flash-lite", True)],
+                                   [("gemini", "gemini-3.1-flash-lite", False), ("ollama", "qwen3:8b", True)]])
+def test_a_cloud_model_in_the_letter_local_chain_stops_before_any_call(monkeypatch, chain):
+    monkeypatch.setattr(config, "LETTER_LOCAL_CHAIN", chain)
     monkeypatch.setattr(llm, "_client", lambda *a, **k: pytest.fail("a client was built"))
-    for chain in ([("ollama", "qwen3:8b", True), ("gemini", "gemini-3.1-flash-lite", True)],
-                  [("gemini", "gemini-3.1-flash-lite", False), ("ollama", "qwen3:8b", True)]):
-        monkeypatch.setattr(config, "MATCH_CHAIN", chain)
-        with pytest.raises(llm.CloudModelRefused):
-            write()
+    monkeypatch.setattr(letter_public, "public_texts", lambda *a, **k: pytest.fail("the public call was made"))
+    monkeypatch.setattr(letter_texts, "public_texts", lambda *a, **k: pytest.fail("the public call was made"))
+    with pytest.raises(llm.CloudModelRefused, match="LETTER_LOCAL_CHAIN may only hold local models"):
+        write()

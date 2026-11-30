@@ -1,13 +1,15 @@
 """Application documents for one stored offer (step 3): the CV and the cover letter, local models only.
 
-The offer needs its stored requirements and its matching (scripts/match_offers.py). Everything runs
-on the local models of MATCH_CHAIN; a cloud model in that chain stops the program before anything.
+The offer needs its stored requirements and its matching (scripts/match_offers.py). Everything that
+reads personal data runs on local models (MATCH_CHAIN, LETTER_LOCAL_CHAIN); a cloud model in one of
+them stops the program before anything.
 - CV: the local model chooses projects and skills of data/personal/cv_catalog.md by id; the code
   inserts their exact text into data/personal/templates/CV.typ and keeps it on one page.
-- Letter: the code fills the address, date, title, reference; the local model writes three short
-  texts from the ad and the profile, each checked by the code (sources, no invented term, length,
-  forbidden phrases, restraint), asked again with the reasons when refused; a text still refused is
-  a visible hole "[À RÉDIGER : ...]" to write by hand. One page.
+- Letter: the code fills the address, date, title, reference. The company paragraph and the growth
+  sentence are written from the ad only (public data: LETTER_PUBLIC_CHAIN, cloud first); the
+  contribution paragraph from the profile on LETTER_LOCAL_CHAIN (local only). Each text is checked by
+  the code (sources, no invented tool, length, forbidden phrases, restraint) and asked again with the
+  reasons when refused; a text still refused is a visible hole "[À RÉDIGER : ...]". One page.
 Output: data/personal/applications/<date>_<company>_<title>/ (CV.typ, CV.pdf, LETTER.typ, LETTER.pdf, notes.md).
 
     python -u -m scripts.apply --offer-id 42 --dry-run          # choices and texts only, nothing written
@@ -23,6 +25,7 @@ from job_watch.application.catalog import read_catalog, read_cv_template, read_l
 from job_watch.application.cv import make_cv
 from job_watch.application.letter import make_letter
 from job_watch.application.letter_lang import letter_language
+from job_watch.llm import local_models
 from job_watch.matching.compare import stored_results
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import stored_requirements
@@ -56,18 +59,18 @@ def run_cv(offer, results, catalog, dry_run: bool) -> str:
     return result.failure
 
 
-def run_letter(offer, results, profile, catalog, dry_run: bool) -> tuple[str, int]:
+def run_letter(offer, results, profile, dry_run: bool) -> tuple[str, int]:
     """Make and show the letter; (the failure or empty, number of holes)."""
     print("\n  Letter")
     language = letter_language()
-    result = make_letter(offer, results, profile, catalog, read_letter_template(), language, dry_run=dry_run, log=log)
+    result = make_letter(offer, results, profile, read_letter_template(), language, dry_run=dry_run, log=log)
     texts = result.texts
     print(f"    reference: {texts.reference or '- (' + (texts.reference_note or 'none') + ')'}")
     for number, page_try in enumerate(result.tries, 1):
         budgets = ", ".join(f"{tag} {low}-{high}" for tag, (low, high) in page_try.budgets.items())
         print(f"    version {number}: budgets {budgets} | {page_try.calls} call(s) | pages {page_try.pages or '-'}")
     for attempt in texts.attempts:
-        print(f"    call {attempt.number} ({attempt.model}):")
+        print(f"    {attempt.part} call {attempt.number} ({attempt.model}):")
         for check in attempt.checks:
             print(f"      {check.tag:24} {'ok' if not check.problems else 'REFUSED'}")
             print(f"        sources: {' | '.join(check.sources) or '-'}")
@@ -107,6 +110,7 @@ def main(argv: list[str] | None = None) -> None:
 
     profile = read_profile()                    # stops here if MATCH_CHAIN holds a cloud model
     if not args.cv_only:
+        local_models(config.LETTER_LOCAL_CHAIN)  # the contribution of the letter: local models only
         letter_language()                       # an unsupported LETTER_LANGUAGE stops here, before any call
     offer = storage.offer_by_id(args.offer_id)
     if offer is None:
@@ -117,15 +121,13 @@ def main(argv: list[str] | None = None) -> None:
     results, why = stored_results(offer, requirements, profile)
     if results is None:
         raise SystemExit(f"No usable matching for this offer: {why}")
-    catalog = read_catalog()
-
     print(f"#{offer['id']}  {offer['title']} @ {offer['company']}{'  (dry run: nothing written)' if args.dry_run else ''}")
     failures, holes = [], 0
     if not args.letter_only:
-        failure = run_cv(offer, results, catalog, args.dry_run)
+        failure = run_cv(offer, results, read_catalog(), args.dry_run)
         failures += [f"CV: {failure}"] if failure else []
     if not args.cv_only:
-        failure, holes = run_letter(offer, results, profile, catalog, args.dry_run)
+        failure, holes = run_letter(offer, results, profile, args.dry_run)
         failures += [f"letter: {failure}"] if failure else []
 
     print()

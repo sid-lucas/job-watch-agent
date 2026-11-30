@@ -334,19 +334,32 @@ def test_the_cv_choice_stops_before_any_call_with_a_cloud_model(monkeypatch, tmp
 
 
 def test_step_3_code_has_no_way_to_a_cloud_model():
+    """Only letter_public.py (the ad only) may reach a cloud model, and it imports nothing that reads
+    personal data; every other model call of step 3 is local_call on MATCH_CHAIN or LETTER_LOCAL_CHAIN."""
     import ast
     root = config.BASE_DIR
     cloud = {"structured_llm", "tool_llm", "call_with_retry", "_client", "llm_chain", "_chain", "attempts_logged"}
+    personal = ("job_watch.matching", "job_watch.application.catalog", "job_watch.application.cv",
+                "job_watch.application.letter_texts", "job_watch.application.letter")
     for path in [*sorted((root / "job_watch" / "application").glob("*.py")), root / "scripts" / "apply.py"]:
+        public = path.name == "letter_public.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "job_watch.llm":
+            if isinstance(node, ast.ImportFrom) and node.module == "job_watch.llm" and not public:
                 assert not {a.name for a in node.names} & cloud, f"{path.name} imports cloud access"
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 names = [a.name for a in node.names] + [node.module or ""] if isinstance(node, ast.ImportFrom) \
                     else [a.name for a in node.names]
                 assert not any(n.startswith(("langchain_google", "langchain_mistral", "google", "mistral"))
                                for n in names), f"{path.name} imports a cloud client"
+                if public:
+                    full = [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else names
+                    assert not any(n == p or n.startswith(p + ".") for n in [*names, *full] for p in personal), \
+                        f"letter_public.py imports personal data access: {names}"
             if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "local_call":
-                # always the default chain, MATCH_CHAIN: never another chain passed in
-                assert not any(k.arg == "chain" for k in node.keywords), f"{path.name} passes a chain to local_call"
+                chains = [k.value for k in node.keywords if k.arg == "chain"]
+                if public:
+                    continue                    # the local fallback of the public chain, the ad only
+                # the default chain (MATCH_CHAIN) or the letter's local chain, never another one
+                assert all(isinstance(c, ast.Attribute) and c.attr == "LETTER_LOCAL_CHAIN" for c in chains), \
+                    f"{path.name} passes another chain to local_call"

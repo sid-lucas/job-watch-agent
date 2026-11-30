@@ -13,8 +13,9 @@ The salutation is written in the template, always neutral; no contact of the ad 
 Every value is plain text made safe for Typst (document.typst_text): text from the web cannot run
 Typst code nor change the layout.
 
-Tags written by the local model, checked by the code (letter_texts.py): {{COMPANY_PARAGRAPH}},
-{{CONTRIBUTION_PARAGRAPH}}, {{GROWTH_SENTENCE}}. A text still refused is a hole: the mark of the
+Tags written by the models, checked by the code (letter_texts.py): {{COMPANY_PARAGRAPH}} and
+{{GROWTH_SENTENCE}} from the ad only (cloud allowed), {{CONTRIBUTION_PARAGRAPH}} from the profile
+(local models only). A text still refused is a hole: the mark of the
 language ("[À RÉDIGER : ...]"), bold and red, in its place; the PDF is produced and notes.md gives the
 reasons and the last refused version. One page: while the PDF has more than LETTER_MAX_PAGES pages,
 the texts are asked again with budgets times LETTER_SHRINK, LETTER_PAGE_RETRIES times at most; then
@@ -31,7 +32,6 @@ from pydantic import BaseModel
 
 from job_watch import config
 from job_watch.application import document
-from job_watch.application.catalog import Catalog
 from job_watch.application.document import (Compiler, DocumentError, copy_assets, fill_tags, output_folder, page_count,
                                              typst_lines, typst_text, update_notes)
 from job_watch.application.letter_lang import LetterLanguage, letter_template_path
@@ -125,7 +125,7 @@ def letter_compiler(typ: Path, pdf: Path) -> None:
     document.typst_compile(typ, pdf, config.TEMPLATES_DIR)
 
 
-def make_letter(offer: dict, results: list[Matched], profile: str, catalog: Catalog, template: str,
+def make_letter(offer: dict, results: list[Matched], profile: str, template: str,
                 language: LetterLanguage, dry_run: bool = False, compile_pdf: Compiler = letter_compiler,
                 log: Callable[[str], None] = lambda line: None, today: date | None = None) -> LetterResult:
     """Write (local model) and check the texts, then (unless dry_run) fill the template, compile and
@@ -141,7 +141,7 @@ def make_letter(offer: dict, results: list[Matched], profile: str, catalog: Cata
             budgets = shrink(budgets)
             log(f"{result.pages} pages: texts asked again with shorter budgets "
                 + ", ".join(f"{tag} {low}-{high}" for tag, (low, high) in budgets.items()))
-        texts = write_texts(offer, results, profile, catalog, language, budgets=budgets, log=log)
+        texts = write_texts(offer, results, profile, language, budgets=budgets, log=log)
         result = result.model_copy(update={"texts": texts, "tries": [*result.tries, PageTry(budgets=budgets,
                                                                                                calls=texts.calls)]})
         if texts.failure:
@@ -175,7 +175,7 @@ def make_letter(offer: dict, results: list[Matched], profile: str, catalog: Cata
 
 def notes(offer: dict, result: LetterResult, language: LetterLanguage) -> str:
     texts = result.texts
-    lines = [f"# Letter: {offer['title']} @ {offer['company']}", "", f"Model: {texts.model or '-'}",
+    lines = [f"# Letter: {offer['title']} @ {offer['company']}", "", f"Models: {', '.join(texts.models) or '-'}",
              f"Calls: {result.calls}", f"Pages: {result.pages}",
              f"Reference: {texts.reference or '- (' + (texts.reference_note or 'none') + ')'}"]
     if result.failure:
@@ -201,7 +201,7 @@ def notes(offer: dict, result: LetterResult, language: LetterLanguage) -> str:
         budgets = ", ".join(f"{tag} {low}-{high}" for tag, (low, high) in page_try.budgets.items())
         lines += ["", f"Version {number}: budgets {budgets}; {page_try.calls} call(s); pages {page_try.pages or '-'}"]
     for attempt in texts.attempts:
-        lines += ["", f"Call {attempt.number} ({attempt.model}), last version:"]
+        lines += ["", f"Call {attempt.number} {attempt.part} ({attempt.model}), last version:"]
         lines += [f"- {c.tag}: " + ("ok" if not c.problems else "refused: " + "; ".join(c.problems))
                   for c in attempt.checks]
     return "\n".join(lines) + "\n"
