@@ -404,25 +404,27 @@ def _imports(path: Path) -> set[str]:
 
 
 def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
-    personal = ("MATCH_DB_PATH", "PROFILE_PATH")
+    personal = ("MATCH_DB_PATH", "PROFILE_PATH", "CV_CATALOG_PATH", "CV_TEMPLATE_PATH", "LETTER_TEMPLATE_PATH",
+                "APPLICATIONS_DIR", "PERSONAL_DIR")
     for path in [*ROOT.glob("job_watch/**/*.py"), *ROOT.glob("scripts/*.py"), *ROOT.glob("evals/*.py"), ROOT / "main.py"]:
         relative = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8")
-        if relative.startswith("job_watch/matching/") or relative == "job_watch/config.py":
+        if relative.startswith(("job_watch/matching/", "job_watch/application/")) or relative == "job_watch/config.py":
             continue
         assert not any(name in text for name in personal), relative
         imports = _imports(path)
-        if relative == "scripts/match_offers.py":
+        if relative in ("scripts/match_offers.py", "scripts/apply.py"):
             continue
         if relative == "scripts/show_offers.py":             # the match percent only, for --by-match
             imports -= {"job_watch.matching.store", "job_watch.matching.store.scores"}
         assert not any(i.startswith(("job_watch.matching.store", "job_watch.matching.compare",
-                                     "job_watch.matching.profile")) for i in imports), relative
+                                     "job_watch.matching.profile", "job_watch.application")) for i in imports), relative
 
 
 def test_the_modules_that_read_personal_data_have_no_cloud_access():
     cloud = {"job_watch.llm.structured_llm", "job_watch.llm.tool_llm", "job_watch.llm.call_with_retry",
              "job_watch.llm._client", "job_watch.llm.llm_chain"}
-    for name in ("compare", "store", "profile"):
-        imports = _imports(ROOT / "job_watch" / "matching" / f"{name}.py")
-        assert not imports & cloud, name
+    for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "application/catalog.py",
+                 "application/cv.py"):
+        imports = _imports(ROOT / "job_watch" / path)
+        assert not imports & cloud, path

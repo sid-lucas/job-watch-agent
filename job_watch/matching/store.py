@@ -56,7 +56,7 @@ def all_stored() -> list[dict]:
 
 
 def stored(company: str, key: str) -> dict | None:
-    """Stored answers of one offer: {"answers", "model", "prompt"}, or None."""
+    """Stored answers of one offer: {"answers", "model", "prompt", "basis"}, or None."""
     conn = connect()
     try:
         row = conn.execute("SELECT * FROM matches WHERE company = ? AND key = ?", (company, key)).fetchone()
@@ -64,7 +64,8 @@ def stored(company: str, key: str) -> dict | None:
         conn.close()
     if row is None:
         return None
-    return {"answers": json.loads(row["match_answers"]), "model": row["match_model"], "prompt": row["match_prompt"]}
+    return {"answers": json.loads(row["match_answers"]), "model": row["match_model"], "prompt": row["match_prompt"],
+            "basis": row["match_basis"]}
 
 
 def save(company: str, key: str, answers: dict, model: str, prompt_id: str, score: float,

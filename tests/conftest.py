@@ -17,12 +17,18 @@ config.DB_PATH = _SESSION_DIR / "offers.db"
 config.REGISTRY_PATH = _SESSION_DIR / "career_sites.json"
 config.MATCH_DB_PATH = _SESSION_DIR / "personal" / "matching.db"
 config.PROFILE_PATH = config.BASE_DIR / "tests" / "fixtures" / "profile_example.md"     # fictitious
+_FIXTURES = config.BASE_DIR / "tests" / "fixtures"
+config.CV_TEMPLATE_PATH = _FIXTURES / "templates" / "CV.typ"                             # fictitious
+config.LETTER_TEMPLATE_PATH = _FIXTURES / "templates" / "LETTER.typ"
+config.CV_CATALOG_PATH = _FIXTURES / "cv_catalog_example.md"
+config.APPLICATIONS_DIR = _SESSION_DIR / "personal" / "applications"
 
 
 @pytest.fixture(autouse=True)
 def data_stays_out_of_reach():
     yield
-    for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.PROFILE_PATH):
+    for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.PROFILE_PATH,
+                 config.CV_TEMPLATE_PATH, config.LETTER_TEMPLATE_PATH, config.CV_CATALOG_PATH, config.APPLICATIONS_DIR):
         assert _REAL_DATA not in Path(path).resolve().parents, f"a test left a path in data/: {path}"
 
 
