@@ -69,7 +69,8 @@ OLLAMA_NUM_CTX = 24576   # context size in tokens; fits a 30000-character page i
 
 # Matching against the profile (step 2): personal data, local models only. llm.local_models() stops
 # the program if this chain holds a cloud model. The profile is read only at run time, on this computer.
-PROFILE_PATH = BASE_DIR / "data" / "personal" / "profile.md"
+PERSONAL_DIR = BASE_DIR / "data" / "personal"
+PROFILE_PATH = PERSONAL_DIR / "profile.md"
 # Answers of the matching (quotes of the profile: personal data), never in offers.db
 MATCH_DB_PATH = BASE_DIR / "data" / "personal" / "matching.db"
 MATCH_CHAIN = [
@@ -103,6 +104,21 @@ MATCH_VALUES = {"covered": 1, "partial": 0.5, "missing": 0, "unknown": 0.25}
 # proved by [Cours], [En cours], "(ancien)" or "(léger)" is capped at partial; a nice one counts as Labo.
 MATCH_LEVEL_VALUES = {"Pro": 1.0, "Projet": 0.8, "Labo": 0.6}
 MATCH_BLOCKING_YEARS_MARGIN = 1     # min_years above the total experience + this: a blocking gap
+
+# Application documents (step 3): personal data, local models only (MATCH_CHAIN). The model chooses
+# items of the catalog by id, the code inserts their exact text into the Typst template.
+CV_TEMPLATE_PATH = PERSONAL_DIR / "templates" / "CV.typ"
+LETTER_TEMPLATE_PATH = PERSONAL_DIR / "templates" / "LETTER.typ"
+CV_CATALOG_PATH = PERSONAL_DIR / "cv_catalog.md"
+APPLICATIONS_DIR = PERSONAL_DIR / "applications"     # nothing of step 3 is written elsewhere
+CV_MAX_PROJECTS = 4
+CV_MIN_PROJECTS = 2         # fewer to fit one page: the CV fails with its reason
+CV_MAX_PAGES = 1
+CV_CHOICE_TIMEOUT = 300
+CV_CHOICE_MAX_TOKENS = 8000
+# Typst CLI (a snap install reads and writes only non-hidden folders of the home directory)
+TYPST_BIN = "typst"
+TYPST_TIMEOUT = 120
 
 # Web access
 USER_AGENT = "job-watch/0.1 (personal job search project)"

@@ -332,6 +332,26 @@ def match_offer(offer: dict, requirements: list[Requirement], profile: str, refr
     return Matching(results=results, score=result_score, model=model, reused=reused)
 
 
+def unusable(match: dict, requirements: list[Requirement], profile: str) -> str:
+    """Why stored answers cannot be judged again with these requirements and this profile ("" when
+    they can): another basis, or, stored before the basis was recorded, other answer ids."""
+    if match.get("basis") is not None and match["basis"] != basis_id(requirements, profile):
+        return "requirements or profile changed (run match_offers)"
+    ids = {i for group in answer_ids(requirements) for i in group}
+    if match.get("basis") is None and set(match["answers"]) != ids:
+        return "answers do not fit the stored requirements (run match_offers)"
+    return ""
+
+
+def stored_results(offer: dict, requirements: list[Requirement], profile: str) -> tuple[list[Matched] | None, str]:
+    """(results judged from the stored answers, "") or (None, why), without any call."""
+    found = store.stored(offer["company"], offer["key"])
+    if found is None:
+        return None, "not matched yet (run match_offers)"
+    reason = unusable(found, requirements, profile)
+    return (None, reason) if reason else (judge_all(requirements, found["answers"], profile), "")
+
+
 class RescoreReport(BaseModel):
     rescored: int = 0
     changes: list[str] = []             # "company | title: 72% -> 65%"
@@ -353,12 +373,9 @@ def rescore_all(profile: str, write: bool = True) -> RescoreReport:
         if not requirements:
             report.not_rescored.append(f"{name}: no stored requirements")
             continue
-        ids = {i for group in answer_ids(requirements) for i in group}
-        if match["basis"] is not None and match["basis"] != basis_id(requirements, profile):
-            report.not_rescored.append(f"{name}: requirements or profile changed (run match_offers)")
-            continue
-        if match["basis"] is None and set(match["answers"]) != ids:
-            report.not_rescored.append(f"{name}: answers do not fit the stored requirements (run match_offers)")
+        reason = unusable(match, requirements, profile)
+        if reason:
+            report.not_rescored.append(f"{name}: {reason}")
             continue
         new = score(requirements, judge_all(requirements, match["answers"], profile), profile)
         report.rescored += 1

@@ -1,0 +1,201 @@
+"""Step 3, brick 1: the CV from the fictitious catalog and template (no LLM, no Typst: fakes)."""
+import json
+from datetime import date
+
+import pytest
+
+from job_watch import config, llm
+from job_watch.application import catalog as catalog_module, cv
+from job_watch.application.catalog import CatalogError, parse_catalog, read_catalog, read_template
+from job_watch.matching.compare import Matched
+
+CATALOG = read_catalog()                                    # the fictitious one (conftest)
+TEMPLATE = read_template(config.CV_TEMPLATE_PATH)
+OFFER = {"id": 7, "company": "Banque Fictive", "title": "SOC Analyst (80-100%)"}
+RESULTS = [Matched(label="SIEM", kind="must", category="tool", verdict="covered"),
+           Matched(label="Python", kind="must", category="skill", verdict="partial")]
+
+
+def choice(projects, skills):
+    return {"projects": projects, "skills": [{"category": c, "ids": ids} for c, ids in skills]}
+
+
+def fake_choice(monkeypatch, raw):
+    calls = []
+    def local(messages, max_tokens, timeout, think=False, schema=None, chain=None):
+        calls.append({"messages": messages, "think": think, "chain": chain})
+        return json.dumps(raw), "ollama:fake"
+    monkeypatch.setattr(cv, "local_call", local)
+    return calls
+
+
+class FakeTypst:
+    """Writes a fake PDF whose number of pages grows with the number of list items of the file."""
+
+    def __init__(self, items_per_page):
+        self.items_per_page, self.calls = items_per_page, []
+
+    def __call__(self, typ, pdf):
+        items = sum(1 for line in typ.read_text(encoding="utf-8").splitlines() if line.startswith("- "))
+        pages = 1 + max(0, items - 1) // self.items_per_page
+        self.calls.append(items)
+        pdf.write_bytes(b"%PDF-1.7\n<< /Type /Pages /Count " + str(pages).encode() + b" >>\n")
+
+
+# ---------- catalog ----------
+
+def test_the_catalog_example_follows_the_format():
+    assert [p.id for p in CATALOG.projects] == ["detection-lab", "log-tool", "ctf-team", "bachelor-thesis"]
+    assert CATALOG.categories() == ["Langages", "Sécurité", "Outils"]
+    assert CATALOG.project("log-tool").line.startswith("- *Outil d'analyse de logs* (projet personnel) : ")
+    assert CATALOG.skill("burp").item == "Burp Suite" and "SIEM" in CATALOG.skill("splunk").keywords
+
+
+@pytest.mark.parametrize("text, message", [
+    ("## Projets\n### Bad Id\n- ligne: - x", "lowercase letters"),
+    ("## Projets\n### a\n- ligne: - x\n### a\n- ligne: - y", "used twice"),
+    ("## Projets\n### a\n- mots-clés: x", "missing line"),
+    ("## Projets\n### a\n- ligne: *x*", "list item"),
+    ("## Projets\n### a\n- ligne: - x\n## Compétences\n### s\n- élément: Python", "missing category"),
+    ("## Compétences\n### s\n- catégorie: A\n- élément: B", "no project"),
+])
+def test_a_catalog_outside_the_format_names_the_entry(text, message):
+    with pytest.raises(CatalogError, match=message):
+        parse_catalog(text)
+
+
+def test_english_keys_are_accepted():
+    found = parse_catalog("## Projects\n### a\n- line: - *A* (x) : y\n- keywords: k1, k2\n"
+                          "## Skills\n### s\n- category: Tools\n- item: Git")
+    assert found.projects[0].keywords == ["k1", "k2"] and found.skills[0].item == "Git"
+
+
+# ---------- choice checked by the code ----------
+
+def test_unknown_ids_are_ignored_with_the_reason():
+    selection = cv.check_choice(choice(["log-tool", "nope", "python", "log-tool", "detection-lab"],
+                                       [("Langages", ["python", "ghost", "ctf-team"]), ("Langages", ["splunk"])]),
+                                CATALOG)
+    assert [p.id for p in selection.projects] == ["log-tool", "detection-lab"]
+    assert [s.id for s in selection.skills] == ["python", "splunk"]       # a refused id stays usable
+    assert selection.ignored == ["nope: not a project of the catalog", "python: a skill, not a project",
+                                 "log-tool: chosen twice", "ghost: not a skill of the catalog",
+                                 "ctf-team: a project, not a skill",
+                                 "splunk: given under 'Langages', kept in 'Sécurité'"]
+
+
+def test_at_most_cv_max_projects(monkeypatch):
+    monkeypatch.setattr(config, "CV_MAX_PROJECTS", 2)
+    selection = cv.check_choice(choice(["log-tool", "detection-lab", "ctf-team"], []), CATALOG)
+    assert len(selection.projects) == 2 and selection.ignored == ["ctf-team: over CV_MAX_PROJECTS (2)"]
+
+
+def test_an_answer_outside_the_schema_chooses_nothing():
+    selection = cv.check_choice({"projects": "all"}, CATALOG)
+    assert selection.projects == [] and selection.ignored == ["answer outside the schema: nothing chosen"]
+
+
+# ---------- the Typst file ----------
+
+def test_the_exact_text_of_the_catalog_is_inserted_at_the_tags_not_in_comments():
+    selection = cv.check_choice(choice(["ctf-team", "log-tool"], [("Outils", ["docker"]), ("Langages", ["bash", "python"])]),
+                                CATALOG)
+    text = cv.render(TEMPLATE, selection, CATALOG)
+    assert (f"== Projets\n{CATALOG.project('ctf-team').line}\n{CATALOG.project('log-tool').line}\n\n"
+            "== Compétences techniques\n- *Langages :* Bash, Python\n- *Outils :* Docker\n") in text
+    assert "// {{PROJECTS}} : éléments de liste" in text                   # the comment is left as it is
+    assert text.count("{{") == 2                                             # only the two in comments
+
+
+def test_a_template_without_its_tags_or_with_another_tag_is_refused():
+    selection = cv.check_choice(choice(["log-tool", "ctf-team"], []), CATALOG)
+    with pytest.raises(cv.CvError, match="missing in the template"):
+        cv.render("= CV\n{{PROJECTS}}\n", selection, CATALOG)
+    with pytest.raises(cv.CvError, match=r"\{\{DATE\}\} of the template is not a CV tag"):
+        cv.render("{{PROJECTS}}\n{{TECH_SKILLS}}\n{{DATE}}\n", selection, CATALOG)
+
+
+def test_page_count_reads_the_page_tree(tmp_path):
+    pdf = tmp_path / "x.pdf"
+    pdf.write_bytes(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >> << /Type /Pages /Count 3 >>")
+    assert cv.page_count(pdf) == 3
+
+
+# ---------- one page ----------
+
+def test_items_ranked_last_are_taken_out_until_one_page(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    fake_choice(monkeypatch, choice(["detection-lab", "log-tool", "ctf-team", "bachelor-thesis"],
+                                    [("Sécurité", ["splunk", "wazuh"]), ("Langages", ["python"])]))
+    typst = FakeTypst(items_per_page=4)          # 4 projects + 2 skill lines = 6 items: 2 pages
+    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=typst, today=date(2026, 12, 1))
+    assert result.failure == "" and result.pages == 1
+    assert result.removed == ["project bachelor-thesis (2 pages)", "project ctf-team (2 pages)"]
+    assert [p.id for p in result.selection.projects] == ["detection-lab", "log-tool"] and typst.calls == [6, 5, 4]
+    folder = tmp_path / "applications" / "2026-12-01_banque-fictive_soc-analyst-80-100"
+    assert result.folder == folder and sorted(p.name for p in folder.iterdir()) == ["CV.pdf", "CV.typ", "notes.md"]
+    notes = (folder / "notes.md").read_text(encoding="utf-8")
+    assert "1. detection-lab" in notes and "- project ctf-team (2 pages)" in notes
+
+
+def test_then_skills_and_a_clear_failure_under_the_minimum(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    fake_choice(monkeypatch, choice(["detection-lab", "log-tool"], [("Sécurité", ["splunk"]), ("Outils", ["docker"])]))
+    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(items_per_page=3))
+    assert result.failure == "" and result.removed == ["skill docker (2 pages)"]
+    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(items_per_page=1))
+    assert result.failure == "still 2 pages with 2 projects and no skill left"
+
+
+def test_fewer_projects_than_the_minimum_fail_before_anything_is_written(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    fake_choice(monkeypatch, choice(["log-tool", "ghost"], []))
+    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(10))
+    assert result.failure == "1 valid project(s) chosen, at least CV_MIN_PROJECTS (2) are needed"
+    assert not (tmp_path / "applications").exists()
+
+
+def test_dry_run_writes_nothing(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    calls = fake_choice(monkeypatch, choice(["log-tool", "ctf-team"], []))
+    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, dry_run=True, compile_pdf=lambda *a: pytest.fail("compiled"))
+    assert [p.id for p in result.selection.projects] == ["log-tool", "ctf-team"] and result.pages is None
+    assert not (tmp_path / "applications").exists()
+    assert calls[0]["chain"] is None                                         # MATCH_CHAIN, local only
+    assert "detection-lab: - *Laboratoire de détection*" in calls[0]["messages"][1][1]
+
+
+def test_nothing_is_written_outside_the_applications_folder(monkeypatch, tmp_path):
+    applications = tmp_path / "personal" / "applications"
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", applications)
+    fake_choice(monkeypatch, choice(["log-tool", "ctf-team"], [("Langages", ["python"])]))
+    before = set(tmp_path.rglob("*"))
+    cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(10))
+    written = set(tmp_path.rglob("*")) - before
+    files = [p for p in written if p.is_file()]
+    assert files and all(applications in p.parents for p in files)
+    assert all(p == applications or p in applications.parents or applications in p.parents for p in written)
+    sneaky = cv.output_folder({"company": "../..", "title": "../../../etc/passwd"}, date(2026, 12, 1))
+    assert sneaky.parent == applications.resolve() and sneaky.name == "2026-12-01_x_etc-passwd"
+
+
+def test_reasoning_too_long_or_timeout_gives_one_call_without_reasoning(monkeypatch):
+    monkeypatch.setattr(config, "MATCH_THINK", True)
+    thinks = []
+    def local(messages, max_tokens, timeout, think=False, schema=None, chain=None):
+        thinks.append(think)
+        if think:
+            raise llm.LocalCallFailed("timeout")
+        return json.dumps(choice(["log-tool", "ctf-team"], [])), "ollama:fake"
+    monkeypatch.setattr(cv, "local_call", local)
+    assert cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, dry_run=True).failure == "" and thinks == [True, False]
+
+
+def test_the_catalog_and_templates_are_refused_with_a_cloud_model_in_the_match_chain(monkeypatch):
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True), ("gemini", "g", False)])
+    for read in (read_catalog, lambda: read_template(config.CV_TEMPLATE_PATH)):
+        with pytest.raises(SystemExit, match="only hold local models"):
+            read()
+    monkeypatch.setattr(llm, "_client", lambda *a, **k: pytest.fail("a client was built"))
+    with pytest.raises(SystemExit, match="only hold local models"):
+        cv.ask_choice(OFFER, RESULTS, CATALOG)

@@ -65,6 +65,7 @@ python -m scripts.show_offers [--top N] [--company NAME] [--min-score S] [--sour
 python -u -m scripts.match_offers --top 3   # match % and gaps of the best offers vs the profile (local only; --details, --refresh)
 python -m scripts.match_offers --rescore [--dry-run]   # match scores again from the stored answers, no LLM call
 python -m scripts.show_offers --by-match   # kept offers, best match first
+python -u -m scripts.apply --offer-id N --cv-only [--dry-run]   # one-page CV for one offer (local model chooses, Typst)
 python -u -m scripts.check_model gemini:MODEL   # structured output and tool calling of one model, before enabling it
 ```
 
