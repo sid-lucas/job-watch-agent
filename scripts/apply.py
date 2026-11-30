@@ -1,38 +1,113 @@
-"""Application documents for one stored offer (step 3). Brick 1 only for now: the CV.
+"""Application documents for one stored offer (step 3): the CV and the cover letter, local models only.
 
-The offer needs its stored requirements and its matching (scripts/match_offers.py). The local model
-of MATCH_CHAIN chooses projects and skills of data/personal/cv_catalog.md by id; the code inserts
-their exact text into data/personal/templates/CV.typ, compiles it with Typst on one page, and writes
-data/personal/applications/<date>_<company>_<title>/ (CV.typ, CV.pdf, notes.md).
+The offer needs its stored requirements and its matching (scripts/match_offers.py). Everything runs
+on the local models of MATCH_CHAIN; a cloud model in that chain stops the program before anything.
+- CV: the local model chooses projects and skills of data/personal/cv_catalog.md by id; the code
+  inserts their exact text into data/personal/templates/CV.typ and keeps it on one page.
+- Letter: the code fills the address, date, title, reference; the local model writes three short
+  texts from the ad and the profile, each checked by the code (sources, no invented term, length,
+  forbidden phrases, restraint), asked again with the reasons when refused; a text still refused is
+  a visible hole "[À RÉDIGER : ...]" to write by hand. One page.
+Output: data/personal/applications/<date>_<company>_<title>/ (CV.typ, CV.pdf, LETTER.typ, LETTER.pdf, notes.md).
 
-    python -u -m scripts.apply --offer-id 42 --cv-only --dry-run      # the choice only, nothing written
+    python -u -m scripts.apply --offer-id 42 --dry-run          # choices and texts only, nothing written
+    python -u -m scripts.apply --offer-id 42                    # CV and letter
     python -u -m scripts.apply --offer-id 42 --cv-only
+    python -u -m scripts.apply --offer-id 42 --letter-only
 """
 import argparse
 from pathlib import Path
 
 from job_watch import config
-from job_watch.application.catalog import read_catalog, read_cv_template
+from job_watch.application.catalog import read_catalog, read_cv_template, read_letter_template
 from job_watch.application.cv import make_cv
+from job_watch.application.letter import make_letter
+from job_watch.application.letter_lang import letter_language
 from job_watch.matching.compare import stored_results
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import stored_requirements
 from job_watch.offers import storage
 
 
+def log(line: str) -> None:
+    print(f"      {line}", flush=True)
+
+
+def run_cv(offer, results, catalog, dry_run: bool) -> str:
+    """Make and show the CV; the failure, or empty."""
+    print("\n  CV")
+    result = make_cv(offer, results, catalog, read_cv_template(), dry_run=dry_run, log=log)
+    s = result.selection
+    print(f"    projects: {', '.join(p.id for p in s.projects) or '-'}")
+    for category in catalog.categories():
+        items = [sk.id for sk in s.skills if sk.category == category]
+        if items:
+            print(f"    {category}: {', '.join(items)}")
+    for line in s.ignored:
+        print(f"    ignored: {line}")
+    for line in s.changes:
+        print(f"    completed by the code: {line}")
+    for line in result.removed:
+        print(f"    taken out to fit one page: {line}")
+    if result.failure:
+        print(f"    CV FAILED: {result.failure}")
+    elif not dry_run:
+        print(f"    {result.pages} page(s): {result.folder / 'CV.pdf'}")
+    return result.failure
+
+
+def run_letter(offer, results, profile, catalog, dry_run: bool) -> tuple[str, int]:
+    """Make and show the letter; (the failure or empty, number of holes)."""
+    print("\n  Letter")
+    language = letter_language()
+    result = make_letter(offer, results, profile, catalog, read_letter_template(), language, dry_run=dry_run, log=log)
+    texts = result.texts
+    print(f"    reference: {texts.reference or '- (' + (texts.reference_note or 'none') + ')'}")
+    for number, page_try in enumerate(result.tries, 1):
+        budgets = ", ".join(f"{tag} {low}-{high}" for tag, (low, high) in page_try.budgets.items())
+        print(f"    version {number}: budgets {budgets} | {page_try.calls} call(s) | pages {page_try.pages or '-'}")
+    for attempt in texts.attempts:
+        print(f"    call {attempt.number} ({attempt.model}):")
+        for check in attempt.checks:
+            print(f"      {check.tag:24} {'ok' if not check.problems else 'REFUSED'}")
+            print(f"        sources: {' | '.join(check.sources) or '-'}")
+            for problem in check.problems:
+                print(f"        - {problem}")
+    for tag, text in texts.texts.items():
+        print(f"\n    {tag}:\n      {text}")
+    for check in texts.holes:
+        print(f"\n    {tag_mark(check.tag, language)} (last refused version):\n      {check.text or '(empty)'}")
+    print(f"\n    {result.calls} call(s) in all")
+    if result.failure:
+        print(f"    LETTER FAILED: {result.failure}")
+    elif not dry_run:
+        print(f"    {result.pages} page(s): {result.folder / letter_pdf(language)}")
+    return result.failure, len(texts.holes)
+
+
+def tag_mark(tag: str, language) -> str:
+    return language.missing_text.format(name=language.text_names[tag])
+
+
+def letter_pdf(language) -> str:
+    return Path(language.template).with_suffix(".pdf").name
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--offer-id", type=int, required=True, help="stored offer (id shown by match_offers)")
-    parser.add_argument("--cv-only", action="store_true", help="the CV only (the letter comes next)")
-    parser.add_argument("--dry-run", action="store_true", help="show the choice, write and compile nothing")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--cv-only", action="store_true", help="the CV only")
+    only.add_argument("--letter-only", action="store_true", help="the letter only")
+    parser.add_argument("--dry-run", action="store_true", help="show the choices, texts and checks; write nothing")
     parser.add_argument("--db", type=Path, help=f"database file (default: {config.DB_PATH})")
     args = parser.parse_args(argv)
-    if not args.cv_only:
-        parser.error("only --cv-only exists for now (the letter comes next)")
     if args.db:
         config.DB_PATH = args.db
 
     profile = read_profile()                    # stops here if MATCH_CHAIN holds a cloud model
+    if not args.cv_only:
+        letter_language()                       # an unsupported LETTER_LANGUAGE stops here, before any call
     offer = storage.offer_by_id(args.offer_id)
     if offer is None:
         raise SystemExit(f"No offer with id {args.offer_id} in {config.DB_PATH}")
@@ -42,29 +117,24 @@ def main(argv: list[str] | None = None) -> None:
     results, why = stored_results(offer, requirements, profile)
     if results is None:
         raise SystemExit(f"No usable matching for this offer: {why}")
-    catalog, template = read_catalog(), read_cv_template()
+    catalog = read_catalog()
 
-    print(f"#{offer['id']}  {offer['title']} @ {offer['company']}")
-    result = make_cv(offer, results, catalog, template, dry_run=args.dry_run,
-                     log=lambda line: print(f"      {line}", flush=True))
-    s = result.selection
-    print(f"  projects: {', '.join(p.id for p in s.projects) or '-'}")
-    for category in catalog.categories():
-        items = [sk.id for sk in s.skills if sk.category == category]
-        if items:
-            print(f"  {category}: {', '.join(items)}")
-    for line in s.ignored:
-        print(f"  ignored: {line}")
-    for line in s.changes:
-        print(f"  completed by the code: {line}")
-    for line in result.removed:
-        print(f"  taken out to fit one page: {line}")
-    if result.failure:
-        raise SystemExit(f"CV failed: {result.failure}")
-    if args.dry_run:
-        print("  dry run: nothing written")
-    else:
-        print(f"  {result.pages} page(s): {result.folder} ({', '.join(sorted(p.name for p in result.folder.iterdir()))})")
+    print(f"#{offer['id']}  {offer['title']} @ {offer['company']}{'  (dry run: nothing written)' if args.dry_run else ''}")
+    failures, holes = [], 0
+    if not args.letter_only:
+        failure = run_cv(offer, results, catalog, args.dry_run)
+        failures += [f"CV: {failure}"] if failure else []
+    if not args.cv_only:
+        failure, holes = run_letter(offer, results, profile, catalog, args.dry_run)
+        failures += [f"letter: {failure}"] if failure else []
+
+    print()
+    if holes and not any(f.startswith("letter") for f in failures):
+        print(f"LETTER INCOMPLETE: {holes} text(s) to write by hand"
+              + ("" if args.dry_run else " (marked in red in the PDF, reasons and last versions in notes.md)"))
+    if failures:
+        raise SystemExit("FAILED: " + "; ".join(failures))
+    print("dry run: nothing written" if args.dry_run else "done")
 
 
 if __name__ == "__main__":

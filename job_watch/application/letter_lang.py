@@ -33,6 +33,9 @@ class LetterLanguage(BaseModel):
     first_day: str                          # how the first day of a month is written ("1er")
     default_employer_phrase: str            # when COMPANIES gives none for the company
     reference_pattern: str                  # around the reference of the ad: {reference}
+    # A text still refused after the new calls: this mark, bold and red, in its place ({name})
+    missing_text: str
+    text_names: dict[str, str]              # tag -> name of the text in the mark
     # Prompt of the texts written by the model
     writing_language: str                   # "French"
     style: str                              # style notes for that language
@@ -56,6 +59,9 @@ LANGUAGES = {
         first_day="1er",
         default_employer_phrase="votre entreprise",
         reference_pattern="(réf. {reference})",
+        missing_text="[À RÉDIGER : {name}]",
+        text_names={"COMPANY_PARAGRAPH": "paragraphe entreprise", "CONTRIBUTION_PARAGRAPH": "paragraphe contribution",
+                    "GROWTH_SENTENCE": "phrase envie d'apprendre"},
         writing_language="French",
         style=("natural French at C1 level, simple sentences, first person (je), vouvoiement for the company "
                "(vous, votre). Concrete facts, no flattery, no empty formulas, no negative wording about what "

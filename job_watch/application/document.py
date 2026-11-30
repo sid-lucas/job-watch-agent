@@ -147,3 +147,17 @@ def copy_assets(folder: Path, template: Path) -> list[str]:
         shutil.copy2(path, target)
         copied.append(path.relative_to(base).as_posix())
     return copied
+
+
+# ---------- notes.md, shared by the documents of an offer ----------
+
+NOTES_FILE = "notes.md"
+
+
+def update_notes(folder: Path, section: str) -> None:
+    """Write one section of notes.md (it starts with "# <Kind>:"), keeping the sections of the other
+    documents: running the CV again leaves the notes of the letter, and the other way round."""
+    path, kind = folder / NOTES_FILE, section.split(":", 1)[0]
+    parts = re.split(r"(?m)^(?=# )", path.read_text(encoding="utf-8")) if path.is_file() else []
+    kept = [part.rstrip("\n") for part in parts if part.strip() and part.split(":", 1)[0] != kind]
+    path.write_text("\n\n".join([*kept, section.rstrip("\n")]) + "\n", encoding="utf-8")

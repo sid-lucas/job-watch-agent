@@ -42,6 +42,7 @@ data/personal/
   profile.md              your profile (format: tests/fixtures/profile_example.md)
   cv_catalog.md           projects and skills the CV can use (format below)
   templates/CV.typ        your Typst CV with the tags {{PROJECTS}} and {{TECH_SKILLS}} (example: tests/fixtures/templates/)
+  templates/LETTER.typ    your Typst cover letter, French (tags listed in the comment of tests/fixtures/templates/LETTER.typ)
   matching.db             written by scripts.match_offers
   applications/           written by scripts.apply, one folder per offer
 ```
@@ -54,7 +55,7 @@ job_watch/              application code (package)
   list_agent/           V1.2 career sites: list agent (LangGraph), offer extraction, detail phase
   registry/             V1.1 career sites registry (storage, resolution rules, verification)
   matching/             step 2: requirements of an offer, match against the profile (profile: local models only)
-  application/          step 3: application documents, the CV for now (local models only)
+  application/          step 3: application documents, CV and cover letter (local models only)
   judges/               LLM judge of career pages
   web/                  web access (robots.txt, fetching), headless browser, web search
   config.py, llm.py     technical settings, LLM chains and calls (cloud, and local-only for personal data)
@@ -84,7 +85,8 @@ python -u -m scripts.match_offers --top 3   # match % and gaps of the best offer
 python -u -m scripts.match_offers --requirements-only --offer-id N   # requirements of one ad only (public data, cloud first)
 python -m scripts.match_offers --rescore [--dry-run]   # match scores again from the stored answers, no LLM call
 python -m scripts.show_offers --by-match   # kept offers, best match first
-python -u -m scripts.apply --offer-id N --cv-only [--dry-run]   # one-page CV for one offer (local model chooses, Typst)
+python -u -m scripts.apply --offer-id N [--dry-run]   # one-page CV and cover letter for one offer (local only, Typst)
+python -u -m scripts.apply --offer-id N --cv-only | --letter-only   # one of them
 python -u -m scripts.check_model gemini:MODEL   # structured output and tool calling of one model, before enabling it
 ```
 
@@ -108,7 +110,7 @@ python -m scripts.show_registry        # overview of the registry (read only)
 python -m scripts.add_registry_entry "COMPANY" URL   # add a known job list (robots.txt + page judge, no Serper)
 ```
 
-Matching (step 2): the requirements of an ad are extracted once (public data, `REQUIREMENTS_CHAIN`, cloud first) and stored with the offer; each one is then compared with `data/personal/profile.md` by the local model, which answers a verdict and the ids of the profile lines that prove it; the code checks the lines, the levels and the languages, and computes the match % and the blocking gaps. CV (step 3): the local model chooses projects and skills of the catalog by id, the code inserts their exact text into the Typst template and keeps the CV on one page.
+Matching (step 2): the requirements of an ad are extracted once (public data, `REQUIREMENTS_CHAIN`, cloud first) and stored with the offer; each one is then compared with `data/personal/profile.md` by the local model, which answers a verdict and the ids of the profile lines that prove it; the code checks the lines, the levels and the languages, and computes the match % and the blocking gaps. CV (step 3): the local model chooses projects and skills of the catalog by id, the code inserts their exact text into the Typst template and keeps the CV on one page. Cover letter (step 3): the code fills the address, date, title and reference; the local model writes three short texts (why this company, what I bring, what I want to learn) and gives their sources (quotes of the ad, lines of the profile); the code checks each text (sources exist, no technical term outside its sources, word budget, forbidden phrases, no claim of mastery on a weak element) and asks again with the reasons; a text still refused is left as a red mark "[À RÉDIGER : ...]" to write by hand, with the reasons in `notes.md`. One page; the language is `LETTER_LANGUAGE` (French only so far).
 
 `python -m evals.check_page_judge` runs the judge on pages verified by hand; `python -u -m evals.check_list_agent [--quick]` runs the list agent on 12 job lists checked by hand; `python -u -m evals.check_requirements` measures the extraction of the requirements against frozen outputs (run it when its instructions change).
 
@@ -196,7 +198,7 @@ Step 2, matching:
 - **V2 (done):** requirements of the ad (cloud, stored, frozen eval), compared with the profile by a local model only (proofs by line id, levels and languages checked in code), match % and blocking gaps, rescore without LLM
 
 Step 3, application documents (local only):
-- **V3 (in progress):** one-page CV from the user's catalog and Typst template (done); cover letter next
+- **V3 (in progress):** one-page CV from the user's catalog and Typst template, cover letter written by the local model and checked by the code (done, real test pending); next: a web search on the company for the letter
 - **Then:** notification of the best offers; security hardening (Docker, prompt injection tests)
 - **Later:** an agent (search, open page, follow link) for companies whose job list was not found; dedicated readers for common recruiting platforms (Workday, SmartRecruiters, Greenhouse...), faster and more reliable than the headless browser
 
@@ -208,4 +210,5 @@ Step 3, application documents (local only):
 - Some career sites block automated access in their robots.txt (e.g. all SuccessFactors sites seen so far); their offers are not read.
 - The job list of some companies is not found automatically (empty lists, pages that need a search action, unusual domains). See the design notes for details.
 - Requirements extraction: about 88 % of the must requirements of the frozen eval found by the first model (3.1-flash-lite); the reference is a model's output, not a human one.
-- An offer stored without its ad text (detail page not opened) cannot be matched.
+- An offer stored without its ad text (detail page not opened) cannot be matched, nor get a letter.
+- Cover letter: the check against invention sees only the terms it knows (keywords of the catalog, a list in `config.py`, words shaped like a tool name); another invented word passes. Generic keywords of the catalog ("logs", "web") count as technical terms and can refuse a correct text. One quote not copied exactly refuses its whole text. The local model may leave texts to write by hand.

@@ -27,7 +27,7 @@ from job_watch import config
 from job_watch.application import document
 from job_watch.application.catalog import Catalog, Project, Skill
 from job_watch.application.document import (Compiler, DocumentError, copy_assets, fill_tags, output_folder,
-                                             page_count)
+                                             page_count, update_notes)
 from job_watch.list_agent.tools import _untrusted
 from job_watch.llm import LocalCallFailed, local_call
 from job_watch.matching.compare import Matched
@@ -329,5 +329,5 @@ def make_cv(offer: dict, results: list[Matched], catalog: Catalog, template: str
     except CvError as error:
         return result.model_copy(update={"failure": str(error)})
     result = result.model_copy(update={"selection": kept, "pages": pages, "removed": removed, "folder": folder})
-    (folder / "notes.md").write_text(notes(offer, result), encoding="utf-8")       # kept holds the ignored ids too
+    update_notes(folder, notes(offer, result))      # its own section; kept holds the ignored ids too
     return result
