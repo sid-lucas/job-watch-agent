@@ -49,7 +49,8 @@ def test_a_complete_letter_on_one_page(monkeypatch, out):
     assert sorted(p.name for p in out.iterdir()) == ["LETTER.pdf", "LETTER.typ", "notes.md"]
     typ = (out / "LETTER.typ").read_text(encoding="utf-8")
     assert typ == typst.sources[0]
-    assert "*Candidature : Analyste SOC* (réf. SOC\\-2026\\-14)" in typ and "Genève, le 1er décembre 2026" in typ
+    assert "pour le poste «Analyste SOC» (réf. SOC\\-2026\\-14) au sein de votre entreprise." in typ
+    assert "Genève, le 1er décembre 2026" in typ
     # the sentences of the catalog, exactly (escaped for Typst), in their order, then the bridge sentence
     contribution = " ".join(letter.typst_text(x) for x in (t.SENTENCES["soc-job"], t.SENTENCES["log-tool"], t.BRIDGE_TEXT))
     assert contribution in typ and "À RÉDIGER" not in typ

@@ -63,7 +63,7 @@ def test_employer_phrase_from_companies_else_the_default_of_the_language(compani
 
 
 def test_reference_is_empty_when_the_ad_has_none():
-    assert letter.reference_text("", FR) == "" and letter.reference_text(" 12345 ", FR) == "(réf. 12345)"
+    assert letter.reference_text("", FR) == "" and letter.reference_text(" 12345 ", FR) == " (réf. 12345)"
 
 
 # ---------- values as Typst text ----------
@@ -77,11 +77,12 @@ def test_text_from_the_web_cannot_run_typst_code():
 
 def test_the_code_tags_of_the_fictitious_template(companies):
     values = letter.code_values(OFFER, FR, date(2026, 12, 1), "SOC-42")
-    assert values["DATE"] == "1er décembre 2026" and values["JOB_REFERENCE"] == "(réf. SOC\\-42)"
+    assert values["DATE"] == "1er décembre 2026" and values["JOB_REFERENCE"] == " (réf. SOC\\-42)"
     assert values["RECIPIENT_LINES"] == "Banque Fictive \\\nRue Exemple 1 \\\n1204 Genève"
     paragraphs = {tag: f"<{tag}>" for tag in letter.MODEL_TAGS}
     text = fill_tags(read_letter_template(), {**values, **paragraphs}, "letter")
-    assert "Madame, Monsieur," in text and "*Candidature : SOC Analyst (80\\-100%)* (réf. SOC\\-42)" in text
+    assert "Madame, Monsieur," in text
+    assert "pour le poste «SOC Analyst (80\\-100%)» (réf. SOC\\-42) au sein de votre banque." in text
     assert "Je rejoindrais volontiers votre banque." in text
     assert "{{" not in text.split("#set page")[1]                   # every tag filled, comment lines kept
 
@@ -105,3 +106,15 @@ def test_letter_settings_are_checked_at_startup(companies, message):
 def test_no_model_is_called_for_the_code_tags(monkeypatch, companies):
     monkeypatch.setattr(llm, "local_call", lambda *a, **k: pytest.fail("a model was called"))
     assert letter.code_values(OFFER, FR, date(2026, 12, 1))["JOB_REFERENCE"] == ""
+
+
+@pytest.mark.parametrize("reference, sentence", [
+    ("SOC-42", "Je vous adresse ma candidature pour le poste «SOC Analyst (80\\-100%)» (réf. SOC\\-42) au sein de "
+               "votre banque."),
+    ("", "Je vous adresse ma candidature pour le poste «SOC Analyst (80\\-100%)» au sein de votre banque.")])
+def test_the_application_sentence_has_the_right_spaces(companies, reference, sentence):
+    paragraphs = {tag: f"<{tag}>" for tag in letter.MODEL_TAGS}
+    text = fill_tags(read_letter_template(), {**letter.code_values(OFFER, FR, date(2026, 12, 1), reference),
+                                              **paragraphs}, "letter")
+    line = next(line for line in text.splitlines() if line.startswith("Je vous adresse"))
+    assert line == sentence and "  " not in line and "»(" not in line and "»au" not in line

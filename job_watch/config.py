@@ -128,10 +128,11 @@ LETTER_LANGUAGE = "fr"
 # only, checked by llm.local_models() as MATCH_CHAIN (a cloud model stops the program).
 # Public texts: the larger models first (one call per letter, their small daily quota is enough), then
 # the lite ones, then the local fallback; LETTER_PUBLIC_TIMEOUT seconds per cloud model, then the next.
+# 3-flash-preview first: the only one that answered every time in the real tests (3.8 and 3.6: 503/504).
 LETTER_PUBLIC_CHAIN = [
+    ("gemini", "gemini-3-flash-preview", True),
     ("gemini", "gemini-3.8-flash", True),
     ("gemini", "gemini-3.6-flash", True),
-    ("gemini", "gemini-3-flash-preview", True),
     ("gemini", "gemini-4-hydrogen", True),
     ("gemini", "gemini-3.1-flash-lite", True),
     ("gemini", "gemini-3.5-flash-lite", True),
