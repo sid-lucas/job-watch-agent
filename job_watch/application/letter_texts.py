@@ -123,8 +123,9 @@ def ask(messages: list, number: int, log: Callable[[str], None]) -> tuple[dict, 
     def call(think: bool) -> tuple[str, str]:
         what = "reasoning" if think else "no reasoning"
         log(f"local call {number} ({what}) started")
-        answer = local_call(messages, max_tokens=config.LETTER_MAX_TOKENS, timeout=config.LETTER_TIMEOUT,
-                            think=think, schema=ContributionText, chain=config.LETTER_LOCAL_CHAIN, **sampling(number))
+        answer = local_call(messages, max_tokens=config.LETTER_LOCAL_MAX_TOKENS, timeout=config.LETTER_TIMEOUT,
+                            think=think, schema=ContributionText, chain=config.LETTER_LOCAL_CHAIN,
+                            num_ctx=config.LETTER_LOCAL_NUM_CTX, **sampling(number))
         log(f"local call {number} ({what}) done | {answer[1]}")
         return answer
 
@@ -189,10 +190,42 @@ def check_contribution(raw: dict, requirements: dict[str, Matched], lines: dict[
     return TextCheck(tag=CONTRIBUTION, text=text, sources=[*part.requirements, *part.profile_lines], problems=problems)
 
 
+def tokens(text: str) -> int:
+    """Estimated tokens of a text (LETTER_TOKEN_CHARS characters each, on the safe side)."""
+    return -(-len(text) // config.LETTER_TOKEN_CHARS)
+
+
+def context_use(offer: dict, requirements: dict[str, Matched], lines: list[ProfileLine], language: LetterLanguage,
+                budgets: dict[str, tuple[int, int]]) -> dict[str, int]:
+    """Estimated tokens of each part of the contribution prompt, and the tokens it may generate."""
+    user = user_prompt(offer, requirements, lines)
+    part = lambda tag: user.split(f"<{tag}>")[1].split(f"</{tag}>")[0]     # noqa: E731
+    parts = {"rules and example": tokens(system_prompt(language, budgets)), "profile": tokens(part("profile")),
+             "requirements": tokens(part("requirements")), "degrees": tokens(part("degrees")),
+             "job": tokens(part("job"))}
+    return {**parts, "generated (max)": config.LETTER_LOCAL_MAX_TOKENS}
+
+
+def context_problem(use: dict[str, int]) -> str:
+    """Empty when the prompt and the generated tokens fit in LETTER_LOCAL_NUM_CTX; else what is too big."""
+    total = sum(use.values())
+    if total <= config.LETTER_LOCAL_NUM_CTX:
+        return ""
+    detail = ", ".join(f"{name} ~{count}" for name, count in sorted(use.items(), key=lambda item: -item[1]))
+    return (f"the contribution prompt does not fit in LETTER_LOCAL_NUM_CTX ({config.LETTER_LOCAL_NUM_CTX} tokens): "
+            f"~{total} needed ({detail})")
+
+
 def contribution_text(offer: dict, requirements: dict[str, Matched], profile: str, language: LetterLanguage,
                       budgets: dict[str, tuple[int, int]], log: Callable[[str], None]) -> checks.Written:
     all_lines = profile_lines(profile)
     lines = {line.id: line for line in all_lines}
+    use = context_use(offer, requirements, all_lines, language, budgets)
+    problem = context_problem(use)
+    if problem:                         # Ollama would drop the start of the prompt: never call
+        return checks.Written(failure=problem)
+    log(f"contribution prompt ~{sum(use.values()) - use['generated (max)']} tokens + {use['generated (max)']} "
+        f"generated at most, context {config.LETTER_LOCAL_NUM_CTX}")
     messages = [("system", system_prompt(language, budgets)), ("user", user_prompt(offer, requirements, all_lines))]
     return write_with_checks("local", messages, [CONTRIBUTION], TEXTS, lambda m, n: ask(m, n, log),
                              lambda raw, tags: [check_contribution(raw, requirements, lines, language, budgets)], log)

@@ -212,3 +212,49 @@ def test_the_letter_stops_before_any_call_with_a_cloud_model(monkeypatch, out, n
         else:
             make_letter(t.OFFER, t.RESULTS, t.PROFILE, template, t.FR, compile_pdf=lambda *a: pytest.fail("compiled"))
     assert not out.parent.exists()
+
+
+# ---------- --local-model ----------
+
+INSTALLED = [("qwen3:8b", 5_225_388_164), ("gemma4:12b", 8_100_000_000), ("gpt-oss:120b-cloud", 384),
+             ("mistral:latest", 4_100_000_000)]
+
+
+@pytest.mark.parametrize("name, chain", [("gemma4:12b", "gemma4:12b"), ("mistral", "mistral:latest")])
+def test_local_model_replaces_the_local_chains_for_this_run_only(monkeypatch, apply_offer, capsys, name, chain):
+    monkeypatch.setattr(llm, "_installed_models", lambda: INSTALLED)
+    saved = config.MATCH_CHAIN, config.LETTER_LOCAL_CHAIN
+    seen = {}
+    def fake_letter(*args, **kwargs):
+        seen["chains"] = config.MATCH_CHAIN, config.LETTER_LOCAL_CHAIN
+        return letter.LetterResult()
+    monkeypatch.setattr(apply_offer, "make_letter", fake_letter)
+    apply_offer.main(["--offer-id", "7", "--letter-only", "--dry-run", "--local-model", name])
+    assert seen["chains"] == ([("ollama", chain, True)],) * 2
+    assert (config.MATCH_CHAIN, config.LETTER_LOCAL_CHAIN) == saved               # restored after the run
+    assert f"models (--local-model {name}): letter contribution: {chain} (context 8192)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name, message", [
+    ("gpt-oss:120b-cloud", "an Ollama cloud model"), ("qwen3-coder:480b-cloud", "an Ollama cloud model"),
+    ("llama9:70b", "llama9:70b is not a model installed on the local Ollama server \\(installed: qwen3:8b, "
+                   "gemma4:12b, mistral:latest")])
+def test_local_model_refuses_cloud_and_missing_models_before_anything(monkeypatch, apply_offer, name, message):
+    monkeypatch.setattr(llm, "_installed_models", lambda: INSTALLED)
+    monkeypatch.setattr(apply_offer, "read_profile", lambda: pytest.fail("the profile was read"))
+    saved = config.MATCH_CHAIN
+    with pytest.raises(SystemExit, match=message):
+        apply_offer.main(["--offer-id", "7", "--local-model", name])
+    assert config.MATCH_CHAIN == saved
+
+
+def test_ollama_cloud_models_are_refused_by_the_local_guard_and_ollama_down_is_clear(monkeypatch):
+    for name in ("gpt-oss:120b-cloud", "deepseek-v3.1:671b-cloud", "x:cloud", "cloud:1b"):
+        with pytest.raises(llm.CloudModelRefused):
+            llm.local_models([("ollama", name, True)])
+    assert llm.local_models([("ollama", "cloudy:7b", True)]) == (("ollama", "cloudy:7b"),)
+    def down():
+        raise ConnectionError("refused")
+    monkeypatch.setattr(llm, "_installed_models", down)
+    with pytest.raises(SystemExit, match="Ollama is not reachable \\(ConnectionError\\)"):
+        llm.installed_local_model("gemma4:12b")

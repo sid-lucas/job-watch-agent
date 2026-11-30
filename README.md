@@ -87,6 +87,7 @@ python -m scripts.match_offers --rescore [--dry-run]   # match scores again from
 python -m scripts.show_offers --by-match   # kept offers, best match first
 python -u -m scripts.apply --offer-id N [--dry-run]   # one-page CV and cover letter for one offer (local only, Typst)
 python -u -m scripts.apply --offer-id N --cv-only | --letter-only   # one of them
+python -u -m scripts.apply --offer-id N --local-model gemma4:12b   # another installed Ollama model, this run only
 python -u -m scripts.check_model gemini:MODEL   # structured output and tool calling of one model, before enabling it
 ```
 

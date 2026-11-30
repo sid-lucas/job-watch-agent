@@ -251,12 +251,14 @@ def calls_since(before: dict[str, int]) -> dict[str, int]:
 
 
 def _client(provider: str, model: str, think: bool | None = None, max_tokens: int | None = None,
-            timeout: float | None = None, temperature: float | None = None, seed: int | None = None):
+            timeout: float | None = None, temperature: float | None = None, seed: int | None = None,
+            num_ctx: int | None = None):
     """think: reasoning of a local model (None: config.OLLAMA_THINK). max_tokens: limit of the
     generated tokens of a local model, reasoning included (None: no limit). timeout: seconds per
     request of a cloud model (None: the provider's default). temperature, seed: sampling of the
     answer (None: the defaults, 0 and config.OLLAMA_SEED for a local model); a new attempt after a
-    refused answer raises the temperature and changes the seed, else it gives the same answer."""
+    refused answer raises the temperature and changes the seed, else it gives the same answer.
+    num_ctx: context size of a local model in tokens (None: config.OLLAMA_NUM_CTX)."""
     counter = [_CallCounter(f"{provider}:{model}")]
     if provider == "gemini":
         extra = {} if temperature is None else {"temperature": temperature}
@@ -269,7 +271,7 @@ def _client(provider: str, model: str, think: bool | None = None, max_tokens: in
         # Reasoning off by default (config.OLLAMA_THINK): slower, and not always compatible with structured output
         think = config.OLLAMA_THINK if think is None else think
         # Temperature 0 and a fixed seed: the same prompt gives the same answer as far as the GPU allows
-        return ChatOllama(model=model, num_ctx=config.OLLAMA_NUM_CTX, temperature=temperature or 0,
+        return ChatOllama(model=model, num_ctx=num_ctx or config.OLLAMA_NUM_CTX, temperature=temperature or 0,
                           seed=config.OLLAMA_SEED if seed is None else seed,
                           reasoning=think, num_predict=max_tokens, client_kwargs={"timeout": OLLAMA_TIMEOUT},
                           callbacks=counter)
@@ -331,10 +333,20 @@ class CloudModelRefused(SystemExit):
     """A chain meant for personal data names a cloud model: the program stops."""
 
 
+# Ollama also serves models run on ollama.com ("gpt-oss:120b-cloud", "qwen3-coder:480b-cloud"): named
+# like local ones, but the prompt leaves the machine. A "cloud" part in the name is refused.
+_OLLAMA_CLOUD = re.compile(r"(^|[:\-])cloud($|[:\-])", re.IGNORECASE)
+
+
+def runs_in_the_cloud(provider: str, model: str) -> bool:
+    return provider not in config.LOCAL_PROVIDERS or bool(_OLLAMA_CLOUD.search(model))
+
+
 def local_models(chain: list[tuple[str, str, bool]]) -> tuple[tuple[str, str], ...]:
     """Enabled models of a chain for personal data. Any cloud model in it, enabled or not, stops the
-    program: personal data never goes to a cloud model, not even by a fallback or a later toggle."""
-    cloud = [f"{p}:{m}" for p, m, _ in chain if p not in config.LOCAL_PROVIDERS]
+    program: personal data never goes to a cloud model, not even by a fallback or a later toggle.
+    An Ollama model run on ollama.com (a "cloud" part in its name) is a cloud model."""
+    cloud = [f"{p}:{m}" for p, m, _ in chain if runs_in_the_cloud(p, m)]
     if cloud:
         raise CloudModelRefused(f"MATCH_CHAIN and LETTER_LOCAL_CHAIN may only hold local models ({', '.join(sorted(config.LOCAL_PROVIDERS))}),"
                                 f" found: {', '.join(cloud)}. Personal data never goes to a cloud model.")
@@ -342,6 +354,31 @@ def local_models(chain: list[tuple[str, str, bool]]) -> tuple[tuple[str, str], .
     if not models:
         raise CloudModelRefused("this chain for personal data has no enabled local model")
     return models
+
+
+def _installed_models() -> list:
+    """Models of the local Ollama server (name, size on disk)."""
+    import ollama
+    return [(m.model, m.size) for m in ollama.list().models]
+
+
+def installed_local_model(name: str) -> str:
+    """The full name of a model installed on the local Ollama server ("gemma4:12b"; "qwen3" for
+    "qwen3:latest"). A model run on ollama.com stops the program (CloudModelRefused); a name that
+    is not installed, or an unreachable server, stops it with the list of the installed ones."""
+    if runs_in_the_cloud("ollama", name):
+        raise CloudModelRefused(f"{name}: an Ollama cloud model (run on ollama.com), not a local one. "
+                                f"Personal data never goes to a cloud model.")
+    try:
+        installed = _installed_models()
+    except Exception as error:          # server down, connection refused
+        raise SystemExit(f"Ollama is not reachable ({type(error).__name__}): start it to use {name}") from None
+    for model, size in installed:
+        if model in (name, f"{name}:latest") and size and not runs_in_the_cloud("ollama", model):
+            return model
+    names = ", ".join(model for model, size in installed if size and not runs_in_the_cloud("ollama", model))
+    raise SystemExit(f"{name} is not a model installed on the local Ollama server (installed: {names or 'none'}; "
+                     f"'ollama pull {name}' first)")
 
 
 class LocalCallFailed(Exception):
@@ -357,7 +394,7 @@ _monotonic = time.monotonic     # replaced in tests
 
 def local_call(messages: list, max_tokens: int, timeout: float, think: bool = False,
                schema: type | None = None, chain: list[tuple[str, str, bool]] | None = None,
-               temperature: float | None = None, seed: int | None = None) -> tuple[str, str]:
+               temperature: float | None = None, seed: int | None = None, num_ctx: int | None = None) -> tuple[str, str]:
     """Text of the answer of the first local model of the chain that answers, and its name.
 
     chain: config.MATCH_CHAIN by default (personal data); a task on public data passes the local
@@ -370,6 +407,7 @@ def local_call(messages: list, max_tokens: int, timeout: float, think: bool = Fa
     call: the next model would take as long. Other errors pass to the next model of the chain.
     schema: a Pydantic model whose JSON schema constrains the answer (the caller validates it).
     temperature, seed: None for 0 and config.OLLAMA_SEED (the same prompt gives the same answer).
+    num_ctx: context size in tokens, None for config.OLLAMA_NUM_CTX.
     """
     failure = LocalCallFailed("error (no model)")
     for provider, model in local_models(config.MATCH_CHAIN if chain is None else chain):
@@ -378,7 +416,8 @@ def local_call(messages: list, max_tokens: int, timeout: float, think: bool = Fa
         deadline = _monotonic() + timeout
         parts, done_reason, stream = [], None, None
         try:
-            sampling = {k: v for k, v in (("temperature", temperature), ("seed", seed)) if v is not None}
+            sampling = {k: v for k, v in (("temperature", temperature), ("seed", seed), ("num_ctx", num_ctx))
+                        if v is not None}
             stream = _client(provider, model, think, max_tokens, **sampling).stream(messages, **options)
             for chunk in stream:
                 if isinstance(chunk.content, str):

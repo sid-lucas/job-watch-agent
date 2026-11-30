@@ -56,8 +56,9 @@ def local_answer(text=CONTRIBUTION_TEXT, lines=("L10", "L11", "L12", "L13"), req
 
 def _fake(module, monkeypatch, answers):
     calls, queue = [], list(answers)
-    def local(messages, max_tokens, timeout, think=False, schema=None, chain=None, **sampling):
-        calls.append({"messages": messages, "chain": chain, "schema": schema, "sampling": sampling})
+    def local(messages, max_tokens, timeout, think=False, schema=None, chain=None, num_ctx=None, **sampling):
+        calls.append({"messages": messages, "chain": chain, "schema": schema, "sampling": sampling,
+                      "num_ctx": num_ctx, "max_tokens": max_tokens})
         return json.dumps(queue.pop(0), ensure_ascii=False), "ollama:fake"
     monkeypatch.setattr(module, "local_call", local)
     return calls
@@ -342,3 +343,29 @@ def test_a_cloud_model_in_the_letter_local_chain_stops_before_any_call(monkeypat
     monkeypatch.setattr(letter_texts, "public_texts", lambda *a, **k: pytest.fail("the public call was made"))
     with pytest.raises(llm.CloudModelRefused, match="LETTER_LOCAL_CHAIN may only hold local models"):
         write()
+
+
+# ---------- context of the local call ----------
+
+def test_the_contribution_has_its_own_context_size(monkeypatch):
+    public, local = fake_models(monkeypatch)
+    write()
+    assert local[0]["num_ctx"] == config.LETTER_LOCAL_NUM_CTX == 8192
+    assert local[0]["max_tokens"] == config.LETTER_LOCAL_MAX_TOKENS
+    assert public[0]["num_ctx"] is None                       # the public fallback keeps OLLAMA_NUM_CTX
+
+
+def test_the_fictitious_contribution_prompt_fits_in_the_context():
+    use = letter_texts.context_use(OFFER, letter_texts.shown_requirements(RESULTS), list(LINES.values()), FR,
+                                   config.LETTER_WORDS)
+    assert letter_texts.context_problem(use) == "" and sum(use.values()) <= config.LETTER_LOCAL_NUM_CTX
+    assert set(use) == {"rules and example", "profile", "requirements", "degrees", "job", "generated (max)"}
+
+
+def test_a_prompt_too_big_is_never_sent_and_says_what_is_too_big(monkeypatch):
+    monkeypatch.setattr(config, "LETTER_LOCAL_NUM_CTX", 3500)
+    fake_public(monkeypatch, public_answer())
+    monkeypatch.setattr(letter_texts, "local_call", lambda *a, **k: pytest.fail("a prompt too big was sent"))
+    result = write()
+    assert result.failure.startswith("the contribution prompt does not fit in LETTER_LOCAL_NUM_CTX (3500 tokens): ~")
+    assert "generated (max) ~3000, rules and example ~" in result.failure and "profile ~" in result.failure
