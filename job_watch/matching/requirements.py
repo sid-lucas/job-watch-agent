@@ -66,7 +66,13 @@ sind Voraussetzung, ITIL-Kenntnisse von Vorteil."
 Answer:
 {"quote": "mindestens 2 Jahre Erfahrung im IT-Support", "kind": "must", "category": "experience", "label": "2 years experience in IT support", "options": [], "min_years": 2, "level": ""}
 {"quote": "Gute Deutschkenntnisse (B2) sind Voraussetzung", "kind": "must", "category": "language", "label": "German", "options": [], "min_years": null, "level": "B2"}
-{"quote": "ITIL-Kenntnisse von Vorteil", "kind": "nice", "category": "skill", "label": "ITIL", "options": [], "min_years": null, "level": ""}"""
+{"quote": "ITIL-Kenntnisse von Vorteil", "kind": "nice", "category": "skill", "label": "ITIL", "options": [], "min_years": null, "level": ""}
+
+Example 4 (fictitious). Ad: "You have released commercial mobile apps with at least one native language (Kotlin or
+Swift). 2+ years of professional experience in a product team."
+Answer:
+{"quote": "You have released commercial mobile apps with at least one native language (Kotlin or Swift)", "kind": "must", "category": "experience", "label": "Commercial mobile app experience", "options": ["Kotlin", "Swift"], "min_years": null, "level": ""}
+{"quote": "2+ years of professional experience in a product team", "kind": "must", "category": "experience", "label": "2 years professional experience in a product team", "options": [], "min_years": 2, "level": ""}"""
 
 RULES = f"""Role: you extract the requirements of one job ad. Each requirement will then be compared, one by
 one, with the CV of a candidate: each one must be a single thing that a CV can show or not show.
@@ -99,6 +105,11 @@ Fields of each requirement:
 - options: alternatives offered by the ad ("X or Y", "X ou Y", "X oder Y", "or equivalent", "ou
   équivalent", "or similar"): ONE requirement whose options lists them, as short names ("equivalent"
   for "or equivalent"). Empty list when there is no choice. "X and Y" is two requirements, not options.
+- context of experience: when the ad qualifies a requirement by a context of experience
+  (production, professional, commercial, shipped or released, in a company, a number of years),
+  keep that qualifier in the quote and in the label, and use the category experience: "deployed
+  production services in Go" is "Production backend experience" (options when there is a choice
+  of technologies), not "Go".
 - min_years: for experience with a number of years, the smallest number stated ("3-5 years" gives 3,
   "5+ years" gives 5, "at least two years" gives 2); null otherwise. Never a number the quote does not state.
 - level: for a language, the level as stated ("C1", "fluent", "courant", "verhandlungssicher"),
@@ -438,6 +449,17 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
     except LocalCallFailed as failure:
         return Extraction(requirements=[], dropped=[], failure=failure.reason)
     return _checked(_raw_items(reply), model, text)
+
+
+def stored_requirements(offer: dict) -> list[Requirement] | None:
+    """The stored requirements of an offer, checked again, whatever instructions gave them (no LLM
+    call); None when none are stored."""
+    stored = offer.get("ad_requirements")
+    if not isinstance(stored, list):
+        return None
+    query = OfferInput(company=offer["company"], title=offer["title"], location=offer.get("location") or "",
+                       ad=offer.get("description") or "")
+    return check_requirements(stored, checked_text(query))[0]
 
 
 def requirements_of(offer: dict, refresh: bool = False, log: Callable[[str], None] | None = None) -> Extraction:

@@ -161,7 +161,42 @@ def test_the_profile_is_sent_numbered():
     assert "L13 [2. Expérience professionnelle] - Scripts d'automatisation en Python [Pro]" in prompt
 
 
+def test_professional_experience_is_not_covered_by_projects():
+    def experience(label, quote, lines):
+        [result] = judge([req(label, category="experience", quote=quote)], {"r1": answer("covered", lines)})
+        return result
+    projects = experience("Production software experience", "Experience delivering production software", ["L19"])
+    assert projects.verdict == "partial"
+    assert projects.notes == ["professional experience asked, shown only by projects or courses: covered -> partial"]
+    assert experience("Production frontend experience", "built things", ["L17"]).verdict == "partial"   # label
+    assert experience("Production software experience", "production software", ["L13"]).verdict == "covered"  # [Pro]
+    assert experience("Professional SOC work", "in a SOC", ["L10"]).verdict == "covered"    # section, no level
+    assert experience("Log analysis", "Experience analysing logs", ["L19"]).verdict == "covered"   # no context
+    assert experience("Berufserfahrung im Support", "Berufserfahrung im Support", ["L19"]).verdict == "partial"
+    assert experience("Expérience professionnelle", "expérience en entreprise", ["L20"]).verdict == "partial"
+
+
+def test_light_is_treated_as_old():
+    docker = line_level("- Wazuh [Projet], Suricata [Projet], Docker [Projet] (léger)", ["Docker"])
+    assert (docker.level, docker.light, docker.faint, docker.text()) == ("Projet", True, True, "[Projet] (léger)")
+    assert line_level("- Wazuh [Projet], Suricata [Projet], Docker [Projet] (léger)", ["Wazuh"]).light is False
+    must, nice = judge([req("Docker", category="tool"), req("Docker", kind="nice", category="tool")],
+                       {"r1": answer("covered", ["L17"]), "r2": answer("covered", ["L17"])})
+    assert must.verdict == "partial" and must.notes == ["level [Projet] (léger): covered -> partial"]
+    assert nice.verdict == "covered" and compare.level_factor(nice.level) == config.MATCH_LEVEL_VALUES["Labo"]
+
+
 # ---------- score ----------
+
+def test_a_covered_value_depends_on_the_level_of_its_line():
+    requirements = [req("Python"), req("Wazuh", kind="nice", category="tool"), req("Burp Suite", kind="nice")]
+    results = judge(requirements, {"r1": answer("covered", ["L13"]), "r2": answer("covered", ["L17"]),
+                                   "r3": answer("covered", ["L23"])})
+    assert [compare.value(m) for m in results] == [1.0, 0.8, 0.6]           # Pro, Projet, Labo
+    # 2 x 1.0 + 1 x 0.8 + 1 x 0.6 over 4
+    assert compare.score(requirements, results, PROFILE).percent == round(100 * 3.4 / 4, 1)
+    [no_level] = judge([req("Bachelor", category="education")], {"r1": answer("covered", ["L8"])})
+    assert compare.value(no_level) == 1.0
 
 def test_match_score_weights_and_values():
     requirements = [req("Python"), req("Go"), req("Terraform", kind="nice"), req("Team player", category="soft_skill"),
@@ -212,6 +247,7 @@ def test_answers_are_stored_in_matching_db_and_reused(monkeypatch, tmp_path):
     assert first.results[0].verdict == "covered" and not first.reused and len(model.calls) == 1
     assert model.calls[0]["think"] is config.MATCH_THINK and model.calls[0]["chain"] is None   # MATCH_CHAIN
     assert store.stored("Bank", "a")["model"] == "ollama:fake"
+    assert store.all_stored()[0]["basis"] == compare.basis_id(requirements, PROFILE)
     assert compare.match_offer(OFFER, requirements, PROFILE).reused and len(model.calls) == 1
     compare.match_offer(OFFER, requirements, PROFILE, refresh=True)
     assert len(model.calls) == 2
@@ -252,6 +288,34 @@ def test_a_timeout_fails_the_offer_and_nothing_is_stored(monkeypatch, tmp_path):
     monkeypatch.setattr(compare, "local_call", timeout)
     assert compare.match_offer(OFFER, [req("Python")], PROFILE).failure == "timeout"
     assert store.stored("Bank", "a") is None
+
+
+def test_stored_matches_are_scored_again_without_any_call(monkeypatch, tmp_path):
+    from job_watch.offers import storage
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    ad = "Strong Python skills. Experience with Wazuh."
+    storage.save_offers([{"company": "Bank", "key": k, "link": "", "title": f"Job {k}", "description": ad,
+                          "source": "career_site", "score": 50, "status": "new", "reasons": []} for k in "abc"])
+    raw = [{"quote": "Strong Python skills", "kind": "must", "category": "skill", "label": "Python", "options": [],
+            "min_years": None, "level": ""},
+           {"quote": "Experience with Wazuh", "kind": "nice", "category": "tool", "label": "Wazuh", "options": [],
+            "min_years": None, "level": ""}]
+    for key in "abc":
+        storage.save_requirements("Bank", key, raw, "m", "p")
+    requirements = [Requirement(**r) for r in raw]
+    answers = {"r1": answer("covered", ["L13"]), "r2": answer("covered", ["L17"])}
+    store.save("Bank", "a", answers, "m", "p", 50.0, [], compare.basis_id(requirements, PROFILE))
+    store.save("Bank", "b", answers, "m", "p", 50.0, [], "other basis")          # requirements changed since
+    store.save("Bank", "c", answers, "m", "p", 50.0, [])                         # before the basis: ids checked
+    monkeypatch.setattr(compare, "local_call", lambda *a, **k: pytest.fail("no LLM call"))
+    dry = compare.rescore_all(PROFILE, write=False)
+    assert dry.rescored == 2 and store.scores()[("Bank", "a")][0] == 50.0       # nothing written
+    report = compare.rescore_all(PROFILE)
+    expected = round(100 * (2 * 1.0 + 1 * 0.8) / 3, 1)
+    assert store.scores()[("Bank", "a")][0] == expected and store.scores()[("Bank", "c")][0] == expected
+    assert report.changes == [f"Bank | Job a: 50.0% -> {expected}%", f"Bank | Job c: 50.0% -> {expected}%"]
+    assert report.not_rescored == ["Bank | Job b: requirements or profile changed (run match_offers)"]
 
 
 def test_matching_db_is_refused_with_a_cloud_model_in_the_match_chain(monkeypatch, tmp_path):

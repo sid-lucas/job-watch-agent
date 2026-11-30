@@ -21,10 +21,11 @@ CREATE TABLE IF NOT EXISTS matches (
     matched       TEXT,              -- date and time of the answers
     match_score   REAL,              -- percent, computed in code from the checked answers
     match_blocking TEXT,             -- JSON list of the blocking gaps
+    match_basis   TEXT,              -- fingerprint of the inputs only: requirements and profile
     PRIMARY KEY (company, key)
 )
 """
-ADDED_COLUMNS = {"match_score": "REAL", "match_blocking": "TEXT"}
+ADDED_COLUMNS = {"match_score": "REAL", "match_blocking": "TEXT", "match_basis": "TEXT"}
 
 
 def connect() -> sqlite3.Connection:
@@ -40,6 +41,20 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+def all_stored() -> list[dict]:
+    """Every stored match: {"company", "key", "answers", "model", "basis", "score"}; empty without a database."""
+    if not config.MATCH_DB_PATH.exists():
+        local_models(config.MATCH_CHAIN)
+        return []
+    conn = connect()
+    try:
+        rows = conn.execute("SELECT * FROM matches").fetchall()
+    finally:
+        conn.close()
+    return [{"company": r["company"], "key": r["key"], "answers": json.loads(r["match_answers"]),
+             "model": r["match_model"], "basis": r["match_basis"], "score": r["match_score"]} for r in rows]
+
+
 def stored(company: str, key: str) -> dict | None:
     """Stored answers of one offer: {"answers", "model", "prompt"}, or None."""
     conn = connect()
@@ -53,14 +68,16 @@ def stored(company: str, key: str) -> dict | None:
 
 
 def save(company: str, key: str, answers: dict, model: str, prompt_id: str, score: float,
-         blocking: list[str]) -> None:
-    """Store the raw answers of one offer and its score (computed again each time it is read)."""
+         blocking: list[str], basis: str | None = None) -> None:
+    """Store the raw answers of one offer and its score (computed again each time it is read).
+    basis: fingerprint of the requirements and the profile the answers were given on."""
     conn = connect()
     try:
         conn.execute("INSERT OR REPLACE INTO matches (company, key, match_answers, match_model, match_prompt, matched,"
-                     " match_score, match_blocking) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     " match_score, match_blocking, match_basis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (company, key, json.dumps(answers, ensure_ascii=False), model, prompt_id,
-                      datetime.now().isoformat(timespec="seconds"), score, json.dumps(blocking, ensure_ascii=False)))
+                      datetime.now().isoformat(timespec="seconds"), score, json.dumps(blocking, ensure_ascii=False),
+                      basis))
         conn.commit()
     finally:
         conn.close()

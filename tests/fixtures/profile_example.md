@@ -25,7 +25,7 @@
 
 ## 3. Projets et technologies utilisées
 ### Laboratoire de détection maison
-- Wazuh [Projet], Suricata [Projet], Docker [Projet]
+- Wazuh [Projet], Suricata [Projet], Docker [Projet] (léger)
 ### Outil d'analyse de logs
 - Python [Projet], Elasticsearch [Projet]
 
