@@ -179,6 +179,9 @@ _END_HEADINGS = ("what we offer", "we offer", "our offer", "benefits", "why join
                  "wir bieten", "was wir bieten", "unser angebot", "über uns")
 MAX_HEADING_CHARS = 60
 MIN_FOCUS_CHARS = 150
+# Conditions often stated outside the requirements part: these lines of the ad are kept too
+_CONDITION_WORDS = re.compile(r"\b(permis|permit|work authori[sz]ation|arbeitsbewilligung|nationalité|nationality|"
+                              r"driving licen[cs]e|führerschein)\b", re.IGNORECASE)
 
 
 def _heading(line: str, words: tuple[str, ...]) -> bool:
@@ -188,7 +191,8 @@ def _heading(line: str, words: tuple[str, ...]) -> bool:
 
 def focus(ad: str) -> tuple[str, str]:
     """(text sent, note): the requirements part of the ad, from its first heading to the next heading
-    of what the company offers; the whole ad when no heading is found or the part is too short."""
+    of what the company offers, and the lines elsewhere that state a condition (work permit,
+    nationality, driving licence); the whole ad when no heading is found or the part is too short."""
     lines = ad.splitlines()
     start = next((i for i, line in enumerate(lines) if _heading(line, _START_HEADINGS)), None)
     if start is None:
@@ -197,7 +201,13 @@ def focus(ad: str) -> tuple[str, str]:
     part = "\n".join(lines[start:end]).strip()
     if len(part) < MIN_FOCUS_CHARS:
         return ad, f"focus: part after {lines[start].strip()!r} too short, whole ad"
-    return part, f"focus: {len(part)} of {len(ad)} characters, from {lines[start].strip()!r}"
+    conditions = [line.strip() for i, line in enumerate(lines)
+                  if not start <= i < end and _CONDITION_WORDS.search(line)]
+    note = f"focus: {len(part)} of {len(ad)} characters, from {lines[start].strip()!r}"
+    if conditions:
+        part += "\n\nOther lines of the ad about conditions:\n" + "\n".join(conditions)
+        note += f", and {len(conditions)} line(s) about conditions"
+    return part, note
 
 
 def _offer_prompt(offer: OfferInput, log: Callable[[str], None] = lambda line: None) -> str:
