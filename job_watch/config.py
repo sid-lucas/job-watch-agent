@@ -35,26 +35,29 @@ MODEL_CHAIN = [
 ]
 LOCAL_PROVIDERS = {"ollama"}
 # Requirements of an ad (matching, brick 1): extracted once per matched offer and stored, the base of
-# the matching, so the most capable models first (about 20 requests a day each), then the lite ones,
-# then the local fallback. Public data only (the ad). Every other task keeps MODEL_CHAIN.
+# the matching. Public data only (the ad). Every other task keeps MODEL_CHAIN. First 3.1-flash-lite
+# with the focus (measured: 88 % of the must requirements without soft skills against the larger
+# model, 1 call, 500 requests a day, rarely overloaded), then the larger models as fallback (about
+# 20 requests a day each), then 3.5-flash-lite (overloaded often), then the local model.
 # Seconds per cloud request of this chain: the larger models answered 504 DEADLINE_EXCEEDED on long
 # ads within the 30 s of the other tasks.
 REQUIREMENTS_TIMEOUT = 90
-# Techniques of the extraction, measured with evals/check_requirements.py: only the requirements part
-# of the ad (found by its headings), a second extraction by the next cloud model merged in code, a
-# second pass of the same model for the requirements missed
-REQUIREMENTS_FOCUS = False
-REQUIREMENTS_UNION = False
-REQUIREMENTS_MISSED_PASS = False
 REQUIREMENTS_CHAIN = [
+    ("gemini", "gemini-3.1-flash-lite", True),
     ("gemini", "gemini-3.8-flash", True),
     ("gemini", "gemini-3.6-flash", True),
     ("gemini", "gemini-3-flash-preview", True),
     ("gemini", "gemini-4-hydrogen", True),
     ("gemini", "gemini-3.5-flash-lite", True),
-    ("gemini", "gemini-3.1-flash-lite", True),
     ("ollama", "qwen3:8b", True),
 ]
+# Techniques of the extraction, measured with evals/check_requirements.py: only the requirements part
+# of the ad (found by its headings, plus the lines about conditions such as a work permit), a second
+# extraction by the next cloud model merged in code, a second pass of the same model for the
+# requirements missed (both: no gain measured)
+REQUIREMENTS_FOCUS = True
+REQUIREMENTS_UNION = False
+REQUIREMENTS_MISSED_PASS = False
 # When only local models are left (every cloud model skipped for the run), at most this many offers
 # are still answered by the criteria during the run; the others wait for the next run (they stay new)
 LOCAL_ONLY_MAX_CRITERIA = 5

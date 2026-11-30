@@ -80,9 +80,11 @@ def test_every_cloud_model_failed_falls_back_to_the_local_model(monkeypatch):
     assert [m for m in cloud if isinstance(m, list)] and len([m for m in cloud if isinstance(m, list)]) == 1
 
 
-def test_the_requirements_use_their_own_chain_most_capable_models_first():
-    assert config.REQUIREMENTS_CHAIN[0][1] == "gemini-3.8-flash"
+def test_the_requirements_use_their_own_chain_lite_with_focus_first():
+    assert config.REQUIREMENTS_CHAIN[0][1] == "gemini-3.1-flash-lite" and config.REQUIREMENTS_FOCUS
+    assert config.REQUIREMENTS_CHAIN[1][1] == "gemini-3.8-flash"
     assert config.REQUIREMENTS_CHAIN[-1][0] in config.LOCAL_PROVIDERS
+    assert not config.REQUIREMENTS_UNION and not config.REQUIREMENTS_MISSED_PASS
 
 
 def test_a_label_too_long_is_cut_and_an_empty_one_comes_from_the_quote():
@@ -309,6 +311,16 @@ def test_focus_keeps_the_requirements_part_and_says_so():
     assert note.startswith("focus: ") and "'Your profile'" in note
 
 
+def test_focus_keeps_the_lines_about_conditions_outside_the_part():
+    ad = FULL_AD.replace("About us", "About us\nA valid work permit for Switzerland is required.") + \
+        "\nDriving licence B needed for site visits.\nCookies are permitted on this site."
+    part, note = req.focus(ad)
+    assert part.endswith("Other lines of the ad about conditions:\nA valid work permit for Switzerland is "
+                         "required.\nDriving licence B needed for site visits.")
+    assert "permitted" not in part and note.endswith(", and 2 line(s) about conditions")
+    assert "Other lines" not in req.focus(FULL_AD)[0]              # none: nothing added
+
+
 def test_focus_falls_back_on_the_whole_ad():
     assert req.focus("We hire. Python is needed.\nApply now.") == ("We hire. Python is needed.\nApply now.",
                                                                   "focus: no requirements heading, whole ad")
@@ -370,5 +382,5 @@ def test_missed_pass_asks_the_same_model_with_the_list(monkeypatch):
 
 def test_the_techniques_change_the_fingerprint(monkeypatch):
     before = req.prompt_id()
-    monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", True)
+    monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", not config.REQUIREMENTS_FOCUS)
     assert req.prompt_id() != before
