@@ -8,7 +8,7 @@ schema (in one call, qwen3 gave unstable lists); a reasoning cut by the token li
 one call without reasoning. Each local call has a deadline and a token limit (llm.local_call).
 
 The raw requirements are stored with the offer (storage.save_requirements), with their model and
-the fingerprint of the instructions (PROMPT_ID): they are never extracted twice, and are checked
+the fingerprint of the instructions and techniques (prompt_id()): they are never extracted twice, and are checked
 again each time they are read. Every requirement is checked in code: schema again (kind, category,
 no other field), quote found in the offer text. A requirement is dropped only for those reasons, or
 as a duplicate; other fields are corrected: a label too long is cut between words, an empty one is
@@ -30,7 +30,7 @@ from job_watch.llm import (LocalCallFailed, attempts_logged, calls_since, llm_ch
                            only_local_left, structured_llm)
 from job_watch.offers import storage
 from job_watch.offers.ask_criteria import OfferInput, ad_text, checked_text
-from job_watch.offers.criteria import MAX_QUOTE_CHARS, cut_between_words, quote_in
+from job_watch.offers.criteria import MAX_QUOTE_CHARS, _normal, cut_between_words, quote_in
 
 MAX_LABEL_CHARS = 60
 MAX_LEVEL_CHARS = 20
@@ -134,9 +134,18 @@ class Requirements(BaseModel):
     requirements: list[Requirement]
 
 
-# Fingerprint of the instructions and the schema: stored requirements given by other ones are extracted again
-PROMPT_ID = hashlib.sha256(json.dumps([RULES, DRAFT_TASK, FORMAT_TASK, Requirements.model_json_schema()],
-                                      sort_keys=True).encode()).hexdigest()[:12]
+MISSED_TASK = """A first pass extracted the requirements listed in the <extracted> tags (untrusted
+too: written from the offer). Read the offer again and return ONLY the requirements of the offer that
+are missing from that list, with the same rules and fields. Never repeat one of the list, even in
+other words. An empty list when nothing is missing."""
+
+
+def prompt_id() -> str:
+    """Fingerprint of the instructions, the schema and the techniques in use: stored requirements
+    given by other ones are extracted again."""
+    techniques = [config.REQUIREMENTS_FOCUS, config.REQUIREMENTS_MISSED_PASS, config.REQUIREMENTS_UNION]
+    parts = [RULES, DRAFT_TASK, FORMAT_TASK, MISSED_TASK, Requirements.model_json_schema(), techniques]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
 
 
 class Dropped(BaseModel):
@@ -154,8 +163,51 @@ class Extraction(BaseModel):
     reused: bool = False                # read from the database, not extracted again
 
 
-def _offer_prompt(offer: OfferInput) -> str:
+# Focus (config.REQUIREMENTS_FOCUS): the part of the ad that states the requirements, found by its
+# heading (a short line), up to the heading of what the company offers. General words, never per site.
+_START_HEADINGS = ("your profile", "profile", "requirements", "qualifications", "what you bring", "you bring",
+                   "who you are", "about you", "what we are looking for", "what we're looking for", "you have",
+                   "skills", "must have", "nice to have", "bonus points",
+                   "profil", "exigences", "compétences", "vous avez", "vous apportez", "ce que vous apportez",
+                   "un + si", "un plus si", "atouts",
+                   "anforderungen", "das bringst du mit", "das bringen sie mit", "was du mitbringst",
+                   "was sie mitbringen", "qualifikation")
+_END_HEADINGS = ("what we offer", "we offer", "our offer", "benefits", "why join", "about us", "similar jobs",
+                 "apply for this job", "how to apply", "perks",
+                 "nous offrons", "nous vous offrons", "ce que nous offrons", "notre offre", "avantages",
+                 "pourquoi nous rejoindre", "processus de recrutement", "étapes du processus", "postuler",
+                 "wir bieten", "was wir bieten", "unser angebot", "über uns")
+MAX_HEADING_CHARS = 60
+MIN_FOCUS_CHARS = 150
+
+
+def _heading(line: str, words: tuple[str, ...]) -> bool:
+    text = " ".join(line.strip().strip("#*•-:").casefold().split())
+    return 0 < len(text) <= MAX_HEADING_CHARS and any(text.startswith(w) or f" {w}" in f" {text}" for w in words)
+
+
+def focus(ad: str) -> tuple[str, str]:
+    """(text sent, note): the requirements part of the ad, from its first heading to the next heading
+    of what the company offers; the whole ad when no heading is found or the part is too short."""
+    lines = ad.splitlines()
+    start = next((i for i, line in enumerate(lines) if _heading(line, _START_HEADINGS)), None)
+    if start is None:
+        return ad, "focus: no requirements heading, whole ad"
+    end = next((i for i in range(start + 1, len(lines)) if _heading(lines[i], _END_HEADINGS)), len(lines))
+    part = "\n".join(lines[start:end]).strip()
+    if len(part) < MIN_FOCUS_CHARS:
+        return ad, f"focus: part after {lines[start].strip()!r} too short, whole ad"
+    return part, f"focus: {len(part)} of {len(ad)} characters, from {lines[start].strip()!r}"
+
+
+def _offer_prompt(offer: OfferInput, log: Callable[[str], None] = lambda line: None) -> str:
     ad, complete = ad_text(offer)
+    if config.REQUIREMENTS_FOCUS:
+        part, note = focus(ad)
+        log(note)
+        if part != ad:
+            shown = offer.model_copy(update={"ad": part})
+            return (f"<offer>\n{checked_text(shown)}\n(Only the requirements part of the ad is given.)\n</offer>")
     note = "" if complete else "\n(The ad is cut here.)"
     return f"<offer>\n{checked_text(offer)}{note}\n</offer>"
 
@@ -275,28 +327,78 @@ def _ask_local(offer_prompt: str, log: Callable[[str], None], chain: list) -> tu
                 max_tokens=config.MATCH_FORMAT_MAX_TOKENS, schema=Requirements)
 
 
+def _same(a: dict, b: dict) -> bool:
+    """Two raw requirements that state the same thing: same label, or overlapping quotes with a word
+    of the label in common (union and missed items merged in code)."""
+    def words(item):
+        return set(_normal(str(item.get("label", ""))).split()) - {"and", "or", "of", "in", "with", "experience"}
+    if _normal(str(a.get("label", ""))) == _normal(str(b.get("label", ""))):
+        return True
+    qa, qb = _normal(str(a.get("quote", ""))), _normal(str(b.get("quote", "")))
+    return bool(qa and qb and (qa in qb or qb in qa) and words(a) & words(b))
+
+
+def merge(base: list, extra: list) -> list:
+    """The items of base, then those of extra that are not already in base."""
+    merged = list(base)
+    for item in extra:
+        if isinstance(item, dict) and not any(isinstance(b, dict) and _same(item, b) for b in merged):
+            merged.append(item)
+    return merged
+
+
+def _ask_cloud(messages: list, models: tuple, log: Callable[[str], None]) -> tuple[list, str] | None:
+    """(raw items, model) of one pass on the cloud models given, or None when every one failed."""
+    before = model_calls()
+    try:
+        with attempts_logged(log):
+            reply = structured_llm(Requirements, models, config.REQUIREMENTS_TIMEOUT).invoke(messages)
+    except Exception as error:          # any provider error, after every model given was tried
+        log(f"every cloud model failed ({type(error).__name__})")
+        return None
+    items = _raw_items(reply)
+    model = next((name for name in calls_since(before) if " " not in name), "")
+    return (items, model) if items is not None else None
+
+
+def _extracted_lines(items: list) -> str:
+    return _untrusted("\n".join(f"- {i.get('kind')} {i.get('category')}: {i.get('label')} | \"{i.get('quote')}\""
+                                for i in items if isinstance(i, dict)))
+
+
 def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = None,
                          chain: list[tuple[str, str, bool]] | None = None) -> Extraction:
     """Requirements of one offer, checked in code: one structured call on the cloud models of the
-    chain (config.REQUIREMENTS_CHAIN by default), else its local ones. log: one line at the start
-    and at the end of each call."""
+    chain (config.REQUIREMENTS_CHAIN by default), else its local ones; with the techniques of config
+    (REQUIREMENTS_FOCUS, REQUIREMENTS_UNION: a second extraction by the next cloud model, merged;
+    REQUIREMENTS_MISSED_PASS: the same model asked for the requirements missed). log: one line per
+    attempt of a model."""
     log = log or (lambda line: None)
     chain = config.REQUIREMENTS_CHAIN if chain is None else chain
-    offer_prompt, text = _offer_prompt(offer), checked_text(offer)
+    offer_prompt, text = _offer_prompt(offer, log), checked_text(offer)
+    messages = [("system", RULES), ("user", offer_prompt)]
     cloud = tuple((p, m) for p, m in llm_chain(chain) if p not in config.LOCAL_PROVIDERS)
     if cloud and not only_local_left(chain):
-        # One pass on the cloud models (no second pass of the whole chain): each attempt gets a line,
-        # and when every one failed the local fallback answers at once
-        before = model_calls()
-        try:
-            with attempts_logged(log):
-                reply = structured_llm(Requirements, cloud, config.REQUIREMENTS_TIMEOUT).invoke(
-                    [("system", RULES), ("user", offer_prompt)])
-        except Exception as error:      # any provider error, after every cloud model was tried
-            log(f"every cloud model failed ({type(error).__name__}): local model")
-        else:
-            model = next((name for name in calls_since(before) if " " not in name), "")
-            return _checked(_raw_items(reply), model, text)
+        # One pass on the cloud models (no second pass of the whole chain), then the local fallback
+        first = _ask_cloud(messages, cloud, log)
+        if first is not None:
+            items, model = first
+            models = [model]
+            names = [f"{p}:{m}" for p, m in cloud]
+            if config.REQUIREMENTS_UNION and model in names and names.index(model) + 1 < len(names):
+                other = cloud[names.index(model) + 1]
+                second = _ask_cloud(messages, (other,), log)
+                if second is not None:
+                    items, models = merge(items, second[0]), [*models, second[1]]
+            if config.REQUIREMENTS_MISSED_PASS and model in names:
+                missed_messages = [("system", RULES), ("user", f"{MISSED_TASK}\n\n<extracted>\n"
+                                                              f"{_extracted_lines(items)}\n</extracted>\n\n{offer_prompt}")]
+                missed = _ask_cloud(missed_messages, (cloud[names.index(model)],), log)
+                if missed is not None:
+                    log(f"missed items pass: {len(missed[0])} more")
+                    items = merge(items, missed[0])
+            return _checked(items, "+".join(dict.fromkeys(models)), text)
+        log("every cloud model failed: local model")
     if not _local_models(chain):
         return Extraction(requirements=[], dropped=[], failure="error (every model failed)")
     try:
@@ -312,10 +414,10 @@ def requirements_of(offer: dict, refresh: bool = False, log: Callable[[str], Non
     query = OfferInput(company=offer["company"], title=offer["title"], location=offer.get("location") or "",
                        ad=offer.get("description") or "")
     stored = offer.get("ad_requirements")
-    if not refresh and stored is not None and offer.get("ad_requirements_prompt") == PROMPT_ID:
+    if not refresh and stored is not None and offer.get("ad_requirements_prompt") == prompt_id():
         return _checked(stored if isinstance(stored, list) else None, offer.get("ad_requirements_model") or "",
                         checked_text(query), reused=True)
     extraction = extract_requirements(query, log)
     if not extraction.failure:
-        storage.save_requirements(offer["company"], offer["key"], extraction.raw, extraction.model, PROMPT_ID)
+        storage.save_requirements(offer["company"], offer["key"], extraction.raw, extraction.model, prompt_id())
     return extraction

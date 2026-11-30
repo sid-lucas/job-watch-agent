@@ -40,6 +40,12 @@ LOCAL_PROVIDERS = {"ollama"}
 # Seconds per cloud request of this chain: the larger models answered 504 DEADLINE_EXCEEDED on long
 # ads within the 30 s of the other tasks.
 REQUIREMENTS_TIMEOUT = 90
+# Techniques of the extraction, measured with evals/check_requirements.py: only the requirements part
+# of the ad (found by its headings), a second extraction by the next cloud model merged in code, a
+# second pass of the same model for the requirements missed
+REQUIREMENTS_FOCUS = False
+REQUIREMENTS_UNION = False
+REQUIREMENTS_MISSED_PASS = False
 REQUIREMENTS_CHAIN = [
     ("gemini", "gemini-3.8-flash", True),
     ("gemini", "gemini-3.6-flash", True),
