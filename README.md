@@ -30,6 +30,22 @@ GEMINI_API_KEY=...
 MISTRAL_API_KEY=...     # optional: Mistral is disabled in MODEL_CHAIN by default (no free tier)
 ```
 
+Local tools, needed for the matching and the CV (personal data never goes to a cloud model):
+
+- [Ollama](https://ollama.com) with `ollama pull qwen3:8b`: the local model of `MATCH_CHAIN`, also the last fallback of the other chains.
+- The [Typst](https://typst.app) CLI (`TYPST_BIN` in `job_watch/config.py`) to compile the CV.
+
+Personal files go in `data/personal/` (not committed, never read by a cloud model):
+
+```
+data/personal/
+  profile.md              your profile (format: tests/fixtures/profile_example.md)
+  cv_catalog.md           projects and skills the CV can use (format below)
+  templates/CV.typ        your Typst CV with the tags {{PROJECTS}} and {{TECH_SKILLS}} (example: tests/fixtures/templates/)
+  matching.db             written by scripts.match_offers
+  applications/           written by scripts.apply, one folder per offer
+```
+
 ## Project structure
 
 ```
@@ -38,13 +54,15 @@ job_watch/              application code (package)
   list_agent/           V1.2 career sites: list agent (LangGraph), offer extraction, detail phase
   registry/             V1.1 career sites registry (storage, resolution rules, verification)
   matching/             step 2: requirements of an offer, match against the profile (profile: local models only)
+  application/          step 3: application documents, the CV for now (local models only)
   judges/               LLM judge of career pages
   web/                  web access (robots.txt, fetching), headless browser, web search
-  config.py, llm.py     technical settings, shared LLM client
-scripts/                entry points for registry building and maintenance, rescoring, model checks
-evals/                  evaluations that call a real LLM (page judge test set)
+  config.py, llm.py     technical settings, LLM chains and calls (cloud, and local-only for personal data)
+scripts/                entry points: registry, offers, rescoring, matching, CV, model checks
+evals/                  evaluations that call a real LLM (page judge, list agent, requirements extraction)
+tests/                  unit and end-to-end tests, without LLM or network (python -m pytest)
 docs/                   design notes
-data/                   local database and registry (not committed)
+data/                   local database and registry, data/personal/ (not committed)
 main.py                 entry point
 user_config.example.py  template for personal settings
 ```
@@ -63,6 +81,7 @@ python main.py --db /tmp/try.db --registry /tmp/registry.json            # anoth
 LLM_ONLY=ollama python main.py ...     # local model only (Gemini quota exhausted)
 python -m scripts.show_offers [--top N] [--company NAME] [--min-score S] [--source SRC]   # best kept offers of the whole database (read only)
 python -u -m scripts.match_offers --top 3   # match % and gaps of the best offers vs the profile (local only; --details, --refresh)
+python -u -m scripts.match_offers --requirements-only --offer-id N   # requirements of one ad only (public data, cloud first)
 python -m scripts.match_offers --rescore [--dry-run]   # match scores again from the stored answers, no LLM call
 python -m scripts.show_offers --by-match   # kept offers, best match first
 python -u -m scripts.apply --offer-id N --cv-only [--dry-run]   # one-page CV for one offer (local model chooses, Typst)
@@ -89,7 +108,9 @@ python -m scripts.show_registry        # overview of the registry (read only)
 python -m scripts.add_registry_entry "COMPANY" URL   # add a known job list (robots.txt + page judge, no Serper)
 ```
 
-`python -m evals.check_page_judge` runs the judge on pages verified by hand; `python -u -m evals.check_requirements` measures the extraction of the requirements against frozen outputs (run it when its instructions change).
+Matching (step 2): the requirements of an ad are extracted once (public data, `REQUIREMENTS_CHAIN`, cloud first) and stored with the offer; each one is then compared with `data/personal/profile.md` by the local model, which answers a verdict and the ids of the profile lines that prove it; the code checks the lines, the levels and the languages, and computes the match % and the blocking gaps. CV (step 3): the local model chooses projects and skills of the catalog by id, the code inserts their exact text into the Typst template and keeps the CV on one page.
+
+`python -m evals.check_page_judge` runs the judge on pages verified by hand; `python -u -m evals.check_list_agent [--quick]` runs the list agent on 12 job lists checked by hand; `python -u -m evals.check_requirements` measures the extraction of the requirements against frozen outputs (run it when its instructions change).
 
 Target companies (`COMPANIES`: tier, aliases, domains, context), your profile and your criteria (`PROFILE`, `CRITERIA`, `CODE_CRITERIA`) are set in `user_config.py`; see `user_config.example.py`. They are checked at startup: a problem stops the program with a message naming the criterion.
 `python -m scripts.rescore [--db PATH] [--dry-run]` applies changed settings to the stored answers, without any LLM call; `--ask` asks again the offers whose questions changed (with `--reask-unrecorded`, also those whose answering model was not recorded), `--open-details` opens the pages of listed offers kept again later (`--dry-run` counts pages and calls first).
@@ -140,8 +161,8 @@ the local model chooses entries by id, the code inserts their exact text. Exampl
 ### Scoring
 - The LLM answers the user's questions with a quote of the ad, checked in code; it never scores
 - The code applies the rejects and points of each question, with the reasons and quotes shown
-- Matching against local documents (CV, letters, transcripts) with a local LLM only
-- Score with the reasons behind it
+- Matching of the ad requirements against a Markdown profile, with a local LLM only
+- Score with the reasons behind it: proofs are lines of the profile, read by the code
 
 ### Storage
 - Local SQLite database, one row per job offer
@@ -149,11 +170,11 @@ the local model chooses entries by id, the code inserts their exact text. Exampl
 - Status follows the application: new, interesting, applied, interview, rejected, offer, ignored
 
 ### Applications
-- Draft adapted CV and cover letter for the best offers
-- Human validation before anything is sent
+- Draft adapted CV and cover letter for the best offers, from the user's own catalog and templates (nothing invented)
+- Human validation before anything is sent: the program writes files, it never sends nor applies
 
 ### Security
-- Personal documents never sent to a cloud model
+- Personal documents never sent to a cloud model: every task reading them uses `MATCH_CHAIN`, and a cloud model in that chain stops the program before any call (checked by tests)
 - Job offers treated as untrusted input (prompt injection)
 - Each agent gets only the tools it needs
 - E-mail access limited to a dedicated address
@@ -161,18 +182,22 @@ the local model chooses entries by id, the code inserts their exact text. Exampl
 ## Roadmap
 
 ```
-Sources (career sites, RSS, e-mails) → filter → merge duplicates → criteria → verify → AI matching → save → notify → human review
+Sources (career sites, RSS, e-mails) → triage → criteria → score → save → local matching → CV and letter drafts → human review
 ```
 
-- **V1 (done):** swissdevjobs RSS, deduplication, rules and score, SQLite storage
+Step 1, collect and score:
+- **V1 (done):** swissdevjobs RSS, deduplication, SQLite storage
 - **V1.1 (done):** registry of the target companies' job lists (web search, rules, headless browser, LLM page judge, robots.txt check)
-- **V1.2 (in progress, end to end):** read the job lists of the registered career sites (LLM agent for navigation, extraction and checks in code, detail pages), as the main source of offers
+- **V1.2 (done, end to end):** read the job lists of the registered career sites (LLM agent for navigation, extraction and checks in code, detail pages), as the main source of offers; triage by domain; the user's criteria answered by the LLM with quotes checked in code, score computed by the code; rescore without LLM. Still missing: the judge that checks the total announced by the list
 - **V1.3:** verify offers from other sources against the career sites (registry lookup, or on-demand search for unknown companies)
 - **V1.4:** job alert e-mails (LinkedIn, jobup.ch, jobs.ch, emploi-it.ch, Indeed)
-- **V2:** local AI matching against personal documents, with a score and reasons
-- **V3:** notification of the best offers
-- **V4:** CV and cover letter drafts, with human validation
-- **V5:** security hardening (Docker, prompt injection tests)
+
+Step 2, matching:
+- **V2 (done):** requirements of the ad (cloud, stored, frozen eval), compared with the profile by a local model only (proofs by line id, levels and languages checked in code), match % and blocking gaps, rescore without LLM
+
+Step 3, application documents (local only):
+- **V3 (in progress):** one-page CV from the user's catalog and Typst template (done); cover letter next
+- **Then:** notification of the best offers; security hardening (Docker, prompt injection tests)
 - **Later:** an agent (search, open page, follow link) for companies whose job list was not found; dedicated readers for common recruiting platforms (Workday, SmartRecruiters, Greenhouse...), faster and more reliable than the headless browser
 
 ### Known limitations
@@ -182,3 +207,5 @@ Sources (career sites, RSS, e-mails) → filter → merge duplicates → criteri
 - Career sites: the agent can skip or repeat a page and its stop reason is not trusted yet (the judge that compares the total announced by the page is still to come). Offers that leave a list are not marked.
 - Some career sites block automated access in their robots.txt (e.g. all SuccessFactors sites seen so far); their offers are not read.
 - The job list of some companies is not found automatically (empty lists, pages that need a search action, unusual domains). See the design notes for details.
+- Requirements extraction: about 88 % of the must requirements of the frozen eval found by the first model (3.1-flash-lite); the reference is a model's output, not a human one.
+- An offer stored without its ad text (detail page not opened) cannot be matched.
