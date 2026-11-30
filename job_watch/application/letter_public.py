@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from job_watch import config
 from job_watch.application import letter_checks as checks
-from job_watch.application.letter_checks import TextCheck, Written, sampling, write_with_checks
+from job_watch.application.letter_checks import TextCheck, Written, max_tokens, sampling, write_with_checks
 from job_watch.application.letter_lang import LetterLanguage, PublicExample
 from job_watch.list_agent.tools import _untrusted
 from job_watch.llm import LocalCallFailed, attempts_logged, calls_since, llm_chain, local_call, model_calls, \
@@ -147,8 +147,9 @@ def ask(messages: list, number: int, log: Callable[[str], None]) -> tuple[dict, 
     if not any(enabled for _, _, enabled in local):
         raise LocalCallFailed("no local fallback in LETTER_PUBLIC_CHAIN")
     log("local call (public texts) started")
-    text, model = local_call(messages, max_tokens=config.LETTER_MAX_TOKENS, timeout=config.LETTER_TIMEOUT,
-                             schema=PublicDraft, chain=local, **options)
+    # Without reasoning; the same context and cap as the other local call of the letter
+    text, model = local_call(messages, max_tokens=max_tokens(False), timeout=config.LETTER_TIMEOUT,
+                             schema=PublicDraft, chain=local, num_ctx=config.LETTER_LOCAL_NUM_CTX, **options)
     log(f"local call (public texts) done | {model}")
     try:
         raw = json.loads(text)

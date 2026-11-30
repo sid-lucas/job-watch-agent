@@ -158,7 +158,6 @@ LETTER_LOCAL_MAX_TOKENS = 3000          # generated at most by a call with reaso
 LETTER_LOCAL_MAX_TOKENS_NO_THINK = 800  # by a call without reasoning (MATCH_THINK off, or its fallback)
 LETTER_TOKEN_CHARS = 3
 LETTER_CLOUD_TIMEOUT = 90   # cloud calls of the public texts
-LETTER_MAX_TOKENS = 8000
 LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the models
 # No invention: a named tool or technology in a text must be in the sources of that text. Named:
 # the names of this list, and every word shaped like a tool name (a capital inside the word, 2+

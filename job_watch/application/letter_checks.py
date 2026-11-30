@@ -241,6 +241,12 @@ def write_with_checks(part: str, messages: list, tags: list[str], names: dict[st
     return result.model_copy(update={"holes": refused})
 
 
+def max_tokens(think: bool) -> int:
+    """Tokens a local call of the letter may generate (contribution, or fallback of the public texts):
+    more with reasoning. Both run with the context LETTER_LOCAL_NUM_CTX."""
+    return config.LETTER_LOCAL_MAX_TOKENS if think else config.LETTER_LOCAL_MAX_TOKENS_NO_THINK
+
+
 def sampling(number: int) -> dict:
     """Sampling of attempt `number`: the defaults first, then LETTER_RETRY_TEMPERATURE and a new seed
     (else a model at temperature 0 gives the same answer again)."""
