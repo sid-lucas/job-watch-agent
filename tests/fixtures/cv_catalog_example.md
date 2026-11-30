@@ -62,3 +62,9 @@ d'"élément" est inséré tel quel dans le modèle Typst.
 - catégorie: Outils
 - élément: Elasticsearch
 - mots-clés: Elasticsearch, logs
+
+### git
+- catégorie: Outils
+- élément: Git
+- mots-clés: Git, versionnage
+- toujours: oui

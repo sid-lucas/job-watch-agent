@@ -114,6 +114,7 @@ CV_CATALOG_PATH = PERSONAL_DIR / "cv_catalog.md"
 APPLICATIONS_DIR = PERSONAL_DIR / "applications"     # nothing of step 3 is written elsewhere
 CV_MAX_PROJECTS = 4
 CV_MIN_PROJECTS = 2         # fewer to fit one page: the CV fails with its reason
+CV_MIN_SKILLS_PER_CATEGORY = 2  # a category shown with fewer is completed by the code, else left out
 CV_MAX_PAGES = 1
 CV_CHOICE_TIMEOUT = 300
 CV_CHOICE_MAX_TOKENS = 8000

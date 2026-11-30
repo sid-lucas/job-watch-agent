@@ -94,6 +94,40 @@ python -m scripts.add_registry_entry "COMPANY" URL   # add a known job list (rob
 Target companies (`COMPANIES`: tier, aliases, domains, context), your profile and your criteria (`PROFILE`, `CRITERIA`, `CODE_CRITERIA`) are set in `user_config.py`; see `user_config.example.py`. They are checked at startup: a problem stops the program with a message naming the criterion.
 `python -m scripts.rescore [--db PATH] [--dry-run]` applies changed settings to the stored answers, without any LLM call; `--ask` asks again the offers whose questions changed (with `--reask-unrecorded`, also those whose answering model was not recorded), `--open-details` opens the pages of listed offers kept again later (`--dry-run` counts pages and calls first).
 
+### CV catalog (`data/personal/cv_catalog.md`)
+
+`scripts/apply.py` builds the CV from the template `data/personal/templates/CV.typ` and this catalog:
+the local model chooses entries by id, the code inserts their exact text. Example (fictitious, see
+`tests/fixtures/cv_catalog_example.md`):
+
+```markdown
+## Projets
+
+### job-watch
+- ligne: - *job-watch* (projet personnel) : surveillance d'offres IT avec un agent LLM
+- mots-clés: Python, LangGraph, LLM, agents
+
+## Compétences
+
+### python
+- catégorie: Programmation et scripting
+- élément: Python
+- mots-clés: Python, scripts
+
+### git
+- catégorie: Outils
+- élément: Git
+- mots-clés: Git
+- toujours: oui
+```
+
+- `### id`: lowercase letters, digits, `-` or `_`, unique.
+- `ligne:` the exact Typst line of the project (a list item starting with `- `); `élément:` the exact text of the skill.
+- `mots-clés:` matched against the offer (title, requirements) to rank projects and complete thin categories.
+- `toujours: oui` (optional, skills only): on every CV, never taken out to fit one page.
+- A category shown with fewer than `CV_MIN_SKILLS_PER_CATEGORY` skills is completed by the code with the skills of that category that match the offer best, or left out.
+- English keys are accepted too: `line`, `keywords`, `category`, `item`, `always: yes`.
+
 ## Ideas
 
 ### Collection

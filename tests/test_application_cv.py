@@ -30,13 +30,15 @@ def fake_choice(monkeypatch, raw):
 
 
 class FakeTypst:
-    """Writes a fake PDF whose number of pages grows with the number of list items of the file."""
+    """Writes a fake PDF whose number of pages grows with the items of the file: one per project
+    line, one per skill of a skill line ("- *Category :* a, b")."""
 
     def __init__(self, items_per_page):
         self.items_per_page, self.calls = items_per_page, []
 
     def __call__(self, typ, pdf):
-        items = sum(1 for line in typ.read_text(encoding="utf-8").splitlines() if line.startswith("- "))
+        lines = [line for line in typ.read_text(encoding="utf-8").splitlines() if line.startswith("- ")]
+        items = sum(line.count(", ") + 1 if " :* " in line else 1 for line in lines)
         pages = 1 + max(0, items - 1) // self.items_per_page
         self.calls.append(items)
         pdf.write_bytes(b"%PDF-1.7\n<< /Type /Pages /Count " + str(pages).encode() + b" >>\n")
@@ -126,25 +128,67 @@ def test_page_count_reads_the_page_tree(tmp_path):
 def test_items_ranked_last_are_taken_out_until_one_page(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
     fake_choice(monkeypatch, choice(["detection-lab", "log-tool", "ctf-team", "bachelor-thesis"],
-                                    [("Sécurité", ["splunk", "wazuh"]), ("Langages", ["python"])]))
-    typst = FakeTypst(items_per_page=4)          # 4 projects + 2 skill lines = 6 items: 2 pages
+                                    [("Sécurité", ["splunk", "wazuh"]), ("Langages", ["python", "bash"])]))
+    typst = FakeTypst(items_per_page=9)          # 4 projects + 4 skills + git (toujours) + docker = 10 items
     result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=typst, today=date(2026, 12, 1))
     assert result.failure == "" and result.pages == 1
-    assert result.removed == ["project bachelor-thesis (2 pages)", "project ctf-team (2 pages)"]
-    assert [p.id for p in result.selection.projects] == ["detection-lab", "log-tool"] and typst.calls == [6, 5, 4]
+    assert result.removed == ["project bachelor-thesis (2 pages)"]
+    assert [p.id for p in result.selection.projects] == ["detection-lab", "log-tool", "ctf-team"]
     folder = tmp_path / "applications" / "2026-12-01_banque-fictive_soc-analyst"
     assert result.folder == folder and sorted(p.name for p in folder.iterdir()) == ["CV.pdf", "CV.typ", "notes.md"]
     notes = (folder / "notes.md").read_text(encoding="utf-8")
-    assert "1. detection-lab" in notes and "- project ctf-team (2 pages)" in notes
+    assert "1. detection-lab" in notes and "- project bachelor-thesis (2 pages)" in notes
 
 
-def test_then_skills_and_a_clear_failure_under_the_minimum(monkeypatch, tmp_path):
+def test_then_skills_but_never_toujours_nor_under_the_category_minimum(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
-    fake_choice(monkeypatch, choice(["detection-lab", "log-tool"], [("Sécurité", ["splunk"]), ("Outils", ["docker"])]))
-    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(items_per_page=3))
-    assert result.failure == "" and result.removed == ["skill docker (2 pages)"]
+    fake_choice(monkeypatch, choice(["detection-lab", "log-tool"], [("Sécurité", ["splunk", "wazuh", "burp"]),
+                                                                    ("Langages", ["python", "bash"]),
+                                                                    ("Outils", ["docker", "elastic"])]))
+    # 2 projects + 3 + 2 + 3 skills (git added, toujours) = 10 items
+    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(items_per_page=8))
+    assert result.failure == "" and result.removed == ["skill elastic (2 pages)", "skill burp (2 pages)"]
+    kept = {s.id for s in result.selection.skills}
+    assert "git" in kept and {"python", "bash", "splunk", "wazuh", "docker"} <= kept
     result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(items_per_page=1))
-    assert result.failure == "still 2 pages with 2 projects and no skill left"
+    assert result.failure.startswith("still 8 pages with 2 projects and no skill that can be taken out")
+
+
+def test_toujours_skills_are_added_and_thin_categories_completed_or_left_out(monkeypatch):
+    offer = {"company": "Bank", "title": "Analyste SOC"}
+    results = [Matched(label="Linux", kind="must", category="skill", verdict="covered")]
+    selection = cv.check_choice(choice(["log-tool", "ctf-team"], [("Langages", ["java"]), ("Sécurité", ["burp"])]),
+                                CATALOG)
+    done = cv.complete_skills(selection, CATALOG, offer, results)
+    by_category = {c: [s.id for s in done.skills if s.category == c] for c in CATALOG.categories()}
+    # bash matches "Linux"; splunk matches "SOC"; git is toujours and docker completes Outils
+    assert by_category == {"Langages": ["java", "bash"], "Sécurité": ["burp", "splunk"], "Outils": ["git", "docker"]}
+    assert done.changes == ["git: added in 'Outils' (toujours)",
+                            "bash: added in 'Langages' to reach 2 skills (matches: Linux)",
+                            "splunk: added in 'Sécurité' to reach 2 skills (matches: SOC)",
+                            "docker: added in 'Outils' to reach 2 skills (matches: -)"]
+
+
+def test_a_category_without_enough_skills_in_the_catalog_is_left_out(monkeypatch):
+    small = parse_catalog("## Projets\n### a\n- ligne: - *A* : x\n## Compétences\n### rust\n- catégorie: Systèmes\n"
+                          "- élément: Rust\n### git\n- catégorie: Outils\n- élément: Git\n- toujours: oui\n")
+    selection = cv.check_choice(choice(["a"], [("Systèmes", ["rust"])]), small)
+    done = cv.complete_skills(selection, small, OFFER, RESULTS)
+    assert [s.id for s in done.skills] == ["git"]
+    assert done.changes == ["git: added in 'Outils' (toujours)",
+                            "'Systèmes': left out, 1 skill(s) in the catalog, at least 2 needed",
+                            "'Outils': 1 skill(s) only, kept for its 'toujours' skills"]
+
+
+def test_toujours_in_the_catalog():
+    assert CATALOG.skill("git").always and not CATALOG.skill("python").always
+    with pytest.raises(CatalogError, match="'oui' or 'non'"):
+        parse_catalog("## Projets\n### a\n- ligne: - x\n## Compétences\n### s\n- catégorie: A\n- élément: B\n"
+                      "- toujours: peut-être")
+    with pytest.raises(CatalogError, match="skills only"):
+        parse_catalog("## Projets\n### a\n- ligne: - x\n- toujours: oui")
+    assert parse_catalog("## Projects\n### a\n- line: - x\n## Skills\n### s\n- category: A\n- item: B\n"
+                         "- always: yes").skills[0].always
 
 
 def test_fewer_projects_than_the_minimum_fail_before_anything_is_written(monkeypatch, tmp_path):

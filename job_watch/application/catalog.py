@@ -13,10 +13,13 @@ Format of the catalog (see tests/fixtures/cv_catalog_example.md):
     - catégorie: Langages
     - élément: Python
     - mots-clés: Python, scripts
+    - toujours: oui
 
 Ids: lowercase letters, digits, "-" or "_", unique in the catalog. "ligne" is the exact Typst line of
 the project in the CV (a list item, "- ..."); "élément" the exact text of the skill in its category.
-English keys (line, keywords, category, item) and section names (Projects, Skills) are accepted too.
+"toujours: oui" (optional, skills only): the skill is on every CV, whatever the model chooses, and is
+never taken out to fit one page. English keys (line, keywords, category, item, always: yes) and
+section names (Projects, Skills) are accepted too.
 """
 from pathlib import Path
 import re
@@ -29,7 +32,8 @@ from job_watch.llm import local_models
 
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _KEYS = {"ligne": "line", "line": "line", "mots-cles": "keywords", "keywords": "keywords", "categorie": "category",
-         "category": "category", "element": "item", "item": "item"}
+         "category": "category", "element": "item", "item": "item", "toujours": "always", "always": "always"}
+_YES, _NO = ("oui", "yes", "true"), ("non", "no", "false", "")
 
 
 class Project(BaseModel):
@@ -43,6 +47,7 @@ class Skill(BaseModel):
     category: str
     item: str               # exact text, inserted as it is
     keywords: list[str]
+    always: bool = False    # on every CV, never taken out
 
 
 class Catalog(BaseModel):
@@ -99,12 +104,18 @@ def parse_catalog(text: str) -> Catalog:
             if missing:
                 raise CatalogError(f"{entry['id']} (line {entry['line_number']}): missing {', '.join(missing)}")
             keywords = [k.strip() for k in entry.get("keywords", "").split(",") if k.strip()]
+            if kind == "projects" and "always" in entry:
+                raise CatalogError(f"{entry['id']}: 'toujours' is for skills only")
             if kind == "projects":
                 if not entry["line"].startswith("- "):
                     raise CatalogError(f"{entry['id']}: the line must be a Typst list item starting with '- '")
                 projects.append(Project(id=entry["id"], line=entry["line"], keywords=keywords))
             else:
-                skills.append(Skill(id=entry["id"], category=entry["category"], item=entry["item"], keywords=keywords))
+                always = _fold(entry.get("always", ""))
+                if always not in _YES + _NO:
+                    raise CatalogError(f"{entry['id']}: 'toujours' is 'oui' or 'non', not {entry['always']!r}")
+                skills.append(Skill(id=entry["id"], category=entry["category"], item=entry["item"], keywords=keywords,
+                                    always=always in _YES))
     if not projects:
         raise CatalogError("no project: a section '## Projets' with '### id' entries is needed")
     return Catalog(projects=projects, skills=skills)

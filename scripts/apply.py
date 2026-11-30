@@ -55,6 +55,8 @@ def main(argv: list[str] | None = None) -> None:
             print(f"  {category}: {', '.join(items)}")
     for line in s.ignored:
         print(f"  ignored: {line}")
+    for line in s.changes:
+        print(f"  completed by the code: {line}")
     for line in result.removed:
         print(f"  taken out to fit one page: {line}")
     if result.failure:
