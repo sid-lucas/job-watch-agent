@@ -298,10 +298,15 @@ def test_local_chain_reads_the_profile(monkeypatch):
 
 # ---------- techniques: focus, union, missed items ----------
 
+PROFILE_LINES = ["Strong Python skills.", "Experience with a SIEM, ideally Splunk or QRadar.",
+                 "At least 3 years in a SOC. German is a plus. Fluent English is required for this job.",
+                 "A degree in computer science, information security or a related field, or equivalent experience.",
+                 "Knowledge of network protocols, Windows and Linux internals, and of the usual attack techniques.",
+                 "Experience writing detection rules and handling security incidents from triage to closure.",
+                 "Good communication skills, in writing and orally, with technical and business teams alike.",
+                 "Curiosity, rigor and the will to learn new tools and methods every week in a growing team."]
 FULL_AD = "\n".join(["About us", "A great bank since 1850, with offices in many cities around the world.",
-                     "Your profile", "Strong Python skills.", "Experience with a SIEM, ideally Splunk or QRadar.",
-                     "At least 3 years in a SOC. German is a plus. Fluent English is required for this job.",
-                     "What we offer", "Free coffee and a gym."])
+                     "Your profile", *PROFILE_LINES, "What we offer", "Free coffee and a gym."])
 
 
 def test_focus_keeps_the_requirements_part_and_says_so():
@@ -325,7 +330,50 @@ def test_focus_falls_back_on_the_whole_ad():
     assert req.focus("We hire. Python is needed.\nApply now.") == ("We hire. Python is needed.\nApply now.",
                                                                   "focus: no requirements heading, whole ad")
     short = "Your profile\nPython.\nWhat we offer\nCoffee."
-    assert req.focus(short)[0] == short and "too short" in req.focus(short)[1]
+    assert req.focus(short)[0] == short and "too short (20 characters)" in req.focus(short)[1]
+
+
+def test_a_form_question_is_not_a_heading():
+    # Proton 271: the form after the ad asked for a "profile", and the real heading was not known
+    ad = "\n".join(["Your impact:", "You build products.", "What you will bring:", *PROFILE_LINES,
+                    "What we offer:", "Food and drinks.", "Apply for this job", "Where are you located? Please state the country. *",
+                    "Please share your LinkedIn profile / GitHub / Portfolio", "Anything else you want to share?"])
+    part, note = req.focus(ad)
+    assert "from 'What you will bring:'" in note and part.endswith(PROFILE_LINES[-1])
+    assert not req.is_heading("Please share your LinkedIn profile / GitHub / Portfolio", ("profile",))
+    assert not req.is_heading("You have a strong profile in security.", ("profile",))      # a sentence
+    assert req.is_heading("What are we looking for?", ("looking for",))
+
+
+def test_a_nice_to_have_heading_never_starts_the_focus():
+    # Vontobel 331: "Nice to have:" started the focus, the must requirements before it were lost
+    ad = "\n".join(["What would your role be?", "Develop backend services.", "What are we looking for?",
+                    *PROFILE_LINES, "Nice to have:", "Exposure to distributed systems.", "Familiarity with Kafka.",
+                    "What do we offer?", "Free lunch."])
+    part, note = req.focus(ad)
+    assert "from 'What are we looking for?'" in note
+    assert part.splitlines()[1] == PROFILE_LINES[0] and "Familiarity with Kafka." in part and "Free lunch" not in part
+    only_nice = "\n".join(["Nice to have:", *PROFILE_LINES])
+    assert req.focus(only_nice) == (only_nice, "focus: no requirements heading, whole ad")
+
+
+def test_fewer_than_five_requirements_from_the_focus_are_extracted_again_on_the_whole_ad(monkeypatch):
+    monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", True)
+    asked = []
+    def ask(messages, models, log):
+        asked.append(messages[1][1])
+        if len(asked) == 1:
+            return [item("Strong Python skills", "Python")], "gemini:a"
+        return [item("Strong Python skills", "Python"), item("At least 3 years in a SOC", "3 years in a SOC",
+                                                             category="experience", min_years=3)], "gemini:a"
+    monkeypatch.setattr(req, "_ask_cloud", ask)
+    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "a")])
+    monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
+    lines = []
+    extraction = req.extract_requirements(OfferInput(company="Bank", title="SOC Analyst", ad=FULL_AD), log=lines.append)
+    assert "Only the requirements part" in asked[0] and "since 1850" in asked[1]
+    assert "focus gave 1 requirements: whole ad" in lines
+    assert [r.label for r in extraction.requirements] == ["Python", "3 years in a SOC"]
 
 
 def test_focus_sends_the_part_but_quotes_are_checked_on_the_whole_ad(monkeypatch):

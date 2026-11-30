@@ -230,6 +230,21 @@ def test_reasoning_too_long_is_replaced_by_one_call_without_reasoning(monkeypatc
     assert [c["think"] for c in model.calls] == [True, False]
 
 
+def test_a_timeout_with_reasoning_is_replaced_by_one_call_without_reasoning(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "matching.db")
+    monkeypatch.setattr(config, "MATCH_THINK", True)
+    calls = []
+    def local(messages, max_tokens, timeout, think=False, schema=None, chain=None):
+        calls.append(think)
+        if think:
+            raise llm.LocalCallFailed("timeout")
+        return json.dumps({"r1": answer("covered", ["L13"])}), "ollama:fake"
+    monkeypatch.setattr(compare, "local_call", local)
+    lines = []
+    assert compare.match_offer(OFFER, [req("Python")], PROFILE, log=lines.append).results[0].verdict == "covered"
+    assert calls == [True, False] and "reasoning timeout: one call without reasoning instead" in lines
+
+
 def test_a_timeout_fails_the_offer_and_nothing_is_stored(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "matching.db")
     def timeout(*args, **kwargs):
