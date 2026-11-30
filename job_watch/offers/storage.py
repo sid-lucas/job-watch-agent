@@ -212,3 +212,15 @@ def save_requirements(company: str, key: str, items: list, model: str, prompt_id
         conn.commit()
     finally:
         conn.close()
+
+
+def offer_by_key(company: str, key: str) -> dict | None:
+    """One stored offer by its primary key, read only; None when not found."""
+    conn = _read_only()
+    if conn is None:
+        return None
+    try:
+        row = conn.execute("SELECT rowid AS id, * FROM offers WHERE company = ? AND key = ?", (company, key)).fetchone()
+    finally:
+        conn.close()
+    return row_to_offer(row) if row else None

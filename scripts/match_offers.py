@@ -9,6 +9,7 @@ reused; --refresh asks again (the requirements with --requirements-only, else th
     python -u -m scripts.match_offers --top 3 --details                # every requirement with its proof
     python -u -m scripts.match_offers --requirements-only --top 3      # requirements only
     python -u -m scripts.match_offers --offer-id 42 --refresh
+    python -m scripts.match_offers --rescore [--dry-run]               # scores again from the stored answers, no LLM
 """
 import argparse
 import time
@@ -18,7 +19,7 @@ from job_watch import config
 from job_watch.llm import llm_chain
 from collections import Counter
 
-from job_watch.matching.compare import Matched, Matching, match_offer
+from job_watch.matching.compare import Matched, Matching, match_offer, rescore_all
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import Requirement, requirements_of
 from job_watch.offers import storage
@@ -69,12 +70,26 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--offer-id", type=int, help="one stored offer by its id (shown in this output)")
     parser.add_argument("--refresh", action="store_true", help="ask again, even if stored")
     parser.add_argument("--details", action="store_true", help="every requirement with its verdict and proof")
+    parser.add_argument("--rescore", action="store_true",
+                        help="judge the stored answers again with the current rules and settings, no LLM call")
+    parser.add_argument("--dry-run", action="store_true", help="with --rescore: report only, nothing written")
     parser.add_argument("--db", type=Path, help=f"database file (default: {config.DB_PATH})")
     args = parser.parse_args(argv)
     if args.top < 1:
         parser.error("--top must be at least 1")
     if args.db:
         config.DB_PATH = args.db
+    if args.dry_run and not args.rescore:
+        parser.error("--dry-run goes with --rescore")
+    if args.rescore:
+        report = rescore_all(read_profile(), write=not args.dry_run)
+        print(f"{report.rescored} matches judged again{' (dry run, nothing written)' if args.dry_run else ''}, "
+              f"{len(report.changes)} scores changed, {len(report.not_rescored)} not judged again")
+        for line in report.changes:
+            print(f"  {line}")
+        for line in report.not_rescored:
+            print(f"  not judged again: {line}")
+        return
     profile = None if args.requirements_only else read_profile()    # stops here on a cloud model in MATCH_CHAIN
 
     if args.offer_id is not None:

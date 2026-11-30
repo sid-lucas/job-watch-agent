@@ -4,7 +4,8 @@ The only reader of the file. It checks the matching chain first: the profile is 
 a cloud model could receive it. Also read here by the code, never by the LLM:
 - the numbered lines of the profile (L1, L2..., each with the title of its section): the LLM answers
   with line ids, the code reads the lines itself, so a proof cannot be paraphrased;
-- the level of a line for a requirement ([Pro], [Projet], [Labo], [Cours], [En cours], "(ancien)");
+- the level of a line for a requirement ([Pro], [Projet], [Labo], [Cours], [En cours], and the marks
+  "(ancien)": practised years ago, "(léger)": used only a little);
 - the level of a language (CEFR, and the usual words);
 - the total experience stated in the summary section ("0. Résumé").
 Format of the profile: sections "## N. Title" (see tests/fixtures/profile_example.md).
@@ -23,7 +24,8 @@ LEVELS = ("Pro", "Projet", "Labo", "Cours", "En cours")
 # Levels that cap a must requirement at "partial": theory only, still learning
 WEAK_LEVELS = ("Cours", "En cours")
 _OLD = "(ancien)"
-_SEGMENT = re.compile(r"(.*?)\[(pro|projet|labo|cours|en cours)\]\s*(\(ancien\))?")
+_LIGHT = "(léger)"
+_SEGMENT = re.compile(r"(.*?)\[(pro|projet|labo|cours|en cours)\]((?:\s*\((?:ancien|léger)\))*)")
 # Words of a requirement label that do not name the skill itself
 _STOP_WORDS = {"experience", "knowledge", "skills", "skill", "years", "year", "with", "and", "in", "of", "the",
                "or", "de", "et", "en", "des", "la", "le", "du", "un", "une", "strong", "good", "basic"}
@@ -90,14 +92,21 @@ def numbered(lines: list[ProfileLine]) -> str:
 class Level(BaseModel):
     level: str | None = None        # one of LEVELS, None when unknown
     old: bool = False               # "(ancien)": practised several years ago
+    light: bool = False             # "(léger)": used only a little
+
+    @property
+    def faint(self) -> bool:
+        """Old or light: treated alike (a must is capped at partial)."""
+        return self.old or self.light
 
     def text(self) -> str:
-        return " ".join(filter(None, [f"[{self.level}]" if self.level else "", _OLD if self.old else ""])) or "-"
+        marks = [f"[{self.level}]" if self.level else "", _OLD if self.old else "", _LIGHT if self.light else ""]
+        return " ".join(filter(None, marks)) or "-"
 
     def rank(self) -> tuple[bool, float]:
-        """Higher is stronger: not old first, then Pro > Projet > Labo > unknown > Cours > En cours."""
+        """Higher is stronger: neither old nor light first, then Pro > Projet > Labo > unknown > Cours > En cours."""
         order = {"Pro": 5, "Projet": 4, "Labo": 3, None: 2.5, "Cours": 2, "En cours": 1}
-        return not self.old, order[self.level]
+        return not self.faint, order[self.level]
 
 
 def _words(text: str) -> set[str]:
@@ -107,11 +116,12 @@ def _words(text: str) -> set[str]:
 def line_level(text: str, names: list[str]) -> Level:
     """Level of a line of the profile for a requirement named by `names` (label, option). A line with
     one level tag: that tag. With several ("Python [Pro], Java [Cours] (ancien)"): the tag of the
-    part that names the requirement; none named: unknown. "(ancien)" counts right after its tag only."""
+    part that names the requirement; none named: unknown. "(ancien)" and "(léger)" count right after
+    their tag only."""
     normal = _normal(text)
-    segments = [(m.group(1), m.group(2), bool(m.group(3))) for m in _SEGMENT.finditer(normal)]
+    segments = [(m.group(1), m.group(2), m.group(3) or "") for m in _SEGMENT.finditer(normal)]
     if not segments:
-        return Level(old=_OLD in normal)
+        return Level(old=_OLD in normal, light=_LIGHT in normal)
     if len(segments) > 1:
         wanted = set().union(*(_words(name) for name in names)) if names else set()
         overlap = [(len(wanted & _words(part)), number) for number, (part, _, _) in enumerate(segments)]
@@ -119,8 +129,9 @@ def line_level(text: str, names: list[str]) -> Level:
         if not best:
             return Level()
         segments = [segments[number]]
-    _, tag, old = segments[0]
-    return Level(level=next(name for name in LEVELS if name.casefold() == tag), old=old)
+    _, tag, marks = segments[0]
+    return Level(level=next(name for name in LEVELS if name.casefold() == tag), old=_OLD in marks,
+                 light=_LIGHT in marks)
 
 
 def language_level(text: str) -> int | None:

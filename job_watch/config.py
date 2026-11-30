@@ -99,6 +99,9 @@ MATCH_SECTIONS = {
 # Match score (brick 3): sum(weight x value) / sum(weight), in percent
 MATCH_WEIGHTS = {"must": 2, "nice": 1, "soft_skill": 0.25}     # soft_skill: whatever its kind
 MATCH_VALUES = {"covered": 1, "partial": 0.5, "missing": 0, "unknown": 0.25}
+# Factor of a covered requirement by the level of the line that proves it (no level: 1.0). A must
+# proved by [Cours], [En cours], "(ancien)" or "(léger)" is capped at partial; a nice one counts as Labo.
+MATCH_LEVEL_VALUES = {"Pro": 1.0, "Projet": 0.8, "Labo": 0.6}
 MATCH_BLOCKING_YEARS_MARGIN = 1     # min_years above the total experience + this: a blocking gap
 
 # Web access
