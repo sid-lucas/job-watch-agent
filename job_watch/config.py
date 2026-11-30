@@ -136,6 +136,13 @@ LETTER_MAX_PAGES = 1
 LETTER_PAGE_RETRIES = 2     # longer than LETTER_MAX_PAGES: the texts are asked again, shorter, this many times
 LETTER_SHRINK = 0.85        # factor of the word budgets at each of those tries
 LETTER_TIMEOUT = 300        # local calls
+# The local call of the contribution: its own context size (11 GB of VRAM; the matching keeps
+# OLLAMA_NUM_CTX). The prompt and the tokens generated (reasoning included) must fit in it: Ollama
+# would silently drop the start of a longer prompt. Checked before the call from an estimate of the
+# prompt (LETTER_TOKEN_CHARS characters per token, on the safe side for French).
+LETTER_LOCAL_NUM_CTX = 8192
+LETTER_LOCAL_MAX_TOKENS = 3000
+LETTER_TOKEN_CHARS = 3
 LETTER_CLOUD_TIMEOUT = 90   # cloud calls of the public texts
 LETTER_MAX_TOKENS = 8000
 LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the models

@@ -16,6 +16,7 @@ Output: data/personal/applications/<date>_<company>_<title>/ (CV.typ, CV.pdf, LE
     python -u -m scripts.apply --offer-id 42                    # CV and letter
     python -u -m scripts.apply --offer-id 42 --cv-only
     python -u -m scripts.apply --offer-id 42 --letter-only
+    python -u -m scripts.apply --offer-id 42 --local-model gemma4:12b   # another local model, this run only
 """
 import argparse
 from pathlib import Path
@@ -25,7 +26,7 @@ from job_watch.application.catalog import read_catalog, read_cv_template, read_l
 from job_watch.application.cv import make_cv
 from job_watch.application.letter import make_letter
 from job_watch.application.letter_lang import letter_language
-from job_watch.llm import local_models
+from job_watch.llm import installed_local_model, local_models
 from job_watch.matching.compare import stored_results
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import stored_requirements
@@ -103,11 +104,30 @@ def main(argv: list[str] | None = None) -> None:
     only.add_argument("--cv-only", action="store_true", help="the CV only")
     only.add_argument("--letter-only", action="store_true", help="the letter only")
     parser.add_argument("--dry-run", action="store_true", help="show the choices, texts and checks; write nothing")
+    parser.add_argument("--local-model", metavar="NAME",
+                        help="a model installed on the local Ollama server, for the CV and the letter "
+                             "contribution, this run only (e.g. gemma4:12b)")
     parser.add_argument("--db", type=Path, help=f"database file (default: {config.DB_PATH})")
     args = parser.parse_args(argv)
     if args.db:
         config.DB_PATH = args.db
+    saved = config.MATCH_CHAIN, config.LETTER_LOCAL_CHAIN
+    try:
+        if args.local_model:
+            # Checked first: a cloud model of Ollama, or a model not installed, stops here
+            chain = [("ollama", installed_local_model(args.local_model), True)]
+            config.MATCH_CHAIN, config.LETTER_LOCAL_CHAIN = chain, chain
+        run(args)
+    finally:
+        config.MATCH_CHAIN, config.LETTER_LOCAL_CHAIN = saved         # never kept after this run
 
+
+def local_names(chain) -> str:
+    """Names of the enabled models of a chain."""
+    return ", ".join(model for _, model, enabled in chain if enabled)
+
+
+def run(args) -> None:
     profile = read_profile()                    # stops here if MATCH_CHAIN holds a cloud model
     if not args.cv_only:
         local_models(config.LETTER_LOCAL_CHAIN)  # the contribution of the letter: local models only
@@ -122,6 +142,10 @@ def main(argv: list[str] | None = None) -> None:
     if results is None:
         raise SystemExit(f"No usable matching for this offer: {why}")
     print(f"#{offer['id']}  {offer['title']} @ {offer['company']}{'  (dry run: nothing written)' if args.dry_run else ''}")
+    used = [f"CV: {local_names(config.MATCH_CHAIN)}"] if not args.letter_only else []
+    used += [f"letter contribution: {local_names(config.LETTER_LOCAL_CHAIN)} (context {config.LETTER_LOCAL_NUM_CTX}), "
+             f"letter public texts: {local_names(config.LETTER_PUBLIC_CHAIN)}"] if not args.cv_only else []
+    print("models" + (f" (--local-model {args.local_model})" if args.local_model else "") + ": " + " | ".join(used))
     failures, holes = [], 0
     if not args.letter_only:
         failure = run_cv(offer, results, read_catalog(), args.dry_run)
