@@ -8,6 +8,7 @@ check when the instructions change: it measures the new output against the froze
     python -u -m evals.check_requirements --freeze         # cases without an expected output (1 call each)
     python -u -m evals.check_requirements                  # measure (1 call per case)
     python -u -m evals.check_requirements --model gemini:gemini-3.5-flash-lite
+    python -u -m evals.check_requirements --model gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite --union
     python -u -m evals.check_requirements --freeze --force --case infomaniak-ai-engineer
 
 Measures: must requirements found (recall), also without the soft skills (they weigh little in
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from job_watch import config
 from job_watch.llm import calls_since, model_calls
-from job_watch.matching.requirements import PROMPT_ID, Requirement, extract_requirements
+from job_watch.matching.requirements import prompt_id, Requirement, extract_requirements
 from job_watch.offers.ask_criteria import OfferInput
 from job_watch.offers.criteria import _normal
 
@@ -97,11 +98,11 @@ def _offer(case: dict) -> OfferInput:
     return OfferInput(company=case["company"], title=case["title"], location=case["location"], ad=case["ad"])
 
 
-def _chain(model: str | None) -> list:
-    if not model:
+def _chain(models: str | None) -> list:
+    """REQUIREMENTS_CHAIN, or the models given ("gemini:a,gemini:b"), in order."""
+    if not models:
         return config.REQUIREMENTS_CHAIN
-    provider, _, name = model.partition(":")
-    return [(provider, name, True)]
+    return [(provider, name, True) for provider, _, name in (m.strip().partition(":") for m in models.split(","))]
 
 
 def freeze(cases: list[dict], chosen: list[dict], force: bool, chain: list) -> None:
@@ -114,7 +115,7 @@ def freeze(cases: list[dict], chosen: list[dict], force: bool, chain: list) -> N
         if extraction.failure:
             print(f"FAILED  {case['id']}: {extraction.failure}")
             continue
-        case["expected"] = {"model": extraction.model, "prompt_id": PROMPT_ID,
+        case["expected"] = {"model": extraction.model, "prompt_id": prompt_id(),
                             "requirements": [r.model_dump() for r in extraction.requirements]}
         print(f"FROZEN  {case['id']}: {len(extraction.requirements)} requirements | {extraction.model}")
         CASES_PATH.write_text(json.dumps(cases, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -127,33 +128,42 @@ def measure(cases: list[dict], chain: list) -> None:
         if not expected:
             print(f"SKIP    {case['id']}: no expected output (--freeze)")
             continue
-        extraction = extract_requirements(_offer(case), chain=chain)
+        lines = []
+        extraction = extract_requirements(_offer(case), chain=chain, log=lines.append)
         if extraction.failure:
-            print(f"FAILED  {case['id']}: {extraction.failure}")
+            print(f"FAILED  {case['id']}: {extraction.failure} ({'; '.join(lines)[-300:]})")
             continue
         score = Score().add(expected["requirements"], extraction.requirements)
         total.merge(score)
-        print(f"{case['id'][:44]:44} {score.line()} | {extraction.model}")
+        print(f"{case['id'][:44]:44} {score.line()} | {extraction.model}", flush=True)
         for wanted, found in pair(expected["requirements"], extraction.requirements):
             if found is None and wanted["kind"] == "must":
                 soft = " (soft skill)" if wanted["category"] == "soft_skill" else ""
                 print(f"      missing must: {wanted['label']}{soft}")
             elif found is not None and found.kind != wanted["kind"]:
                 print(f"      kind {found.kind} instead of {wanted['kind']}: {wanted['label']}")
-    stale = {c["expected"]["prompt_id"] for c in cases if c.get("expected")} - {PROMPT_ID}
+    stale = {c["expected"]["prompt_id"] for c in cases if c.get("expected")} - {prompt_id()}
     print(f"\nTotal: {total.line()}")
     if stale:
-        print(f"(expected outputs frozen with other instructions: {', '.join(sorted(stale))}; now {PROMPT_ID})")
-    print(f"Calls: {calls_since(before)}")
+        print(f"(expected outputs frozen with other instructions: {', '.join(sorted(stale))}; now {prompt_id()})")
+    techniques = [name for name, on in [("focus", config.REQUIREMENTS_FOCUS), ("union", config.REQUIREMENTS_UNION),
+                                        ("missed", config.REQUIREMENTS_MISSED_PASS)] if on]
+    print(f"Techniques: {', '.join(techniques) or 'none'}; calls: {calls_since(before)}")
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--freeze", action="store_true", help="produce the missing expected outputs")
     parser.add_argument("--force", action="store_true", help="with --freeze: produce them all again")
-    parser.add_argument("--model", help="provider:model instead of REQUIREMENTS_CHAIN")
+    parser.add_argument("--model", help="provider:model (comma-separated for several) instead of REQUIREMENTS_CHAIN")
+    parser.add_argument("--focus", action="store_true", help="REQUIREMENTS_FOCUS on")
+    parser.add_argument("--union", action="store_true", help="REQUIREMENTS_UNION on (needs 2 cloud models)")
+    parser.add_argument("--missed", action="store_true", help="REQUIREMENTS_MISSED_PASS on")
     parser.add_argument("--case", action="append", help="only this case id (repeatable)")
     args = parser.parse_args(argv)
+    config.REQUIREMENTS_FOCUS = config.REQUIREMENTS_FOCUS or args.focus
+    config.REQUIREMENTS_UNION = config.REQUIREMENTS_UNION or args.union
+    config.REQUIREMENTS_MISSED_PASS = config.REQUIREMENTS_MISSED_PASS or args.missed
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
     unknown = set(args.case or []) - {c["id"] for c in cases}
     if unknown:

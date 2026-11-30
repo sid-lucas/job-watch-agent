@@ -174,7 +174,7 @@ def test_requirements_are_stored_and_never_extracted_twice(monkeypatch, tmp_path
     first = req.requirements_of(storage.offer_by_id(1))
     assert not first.reused and len(seen) == 2
     stored = storage.offer_by_id(1)
-    assert stored["ad_requirements_model"] == "ollama:fake" and stored["ad_requirements_prompt"] == req.PROMPT_ID
+    assert stored["ad_requirements_model"] == "ollama:fake" and stored["ad_requirements_prompt"] == req.prompt_id()
     assert len(stored["ad_requirements"]) == 2                              # raw items, checked again when read
     again = req.requirements_of(stored)
     assert again.reused and len(seen) == 2 and [r.label for r in again.requirements] == ["Python"]
@@ -292,3 +292,83 @@ def test_local_chain_reads_the_profile(monkeypatch):
     monkeypatch.setattr(config, "PROFILE_PATH", config.BASE_DIR / "tests" / "fixtures" / "profile_example.md")
     assert "## 6. Langues" in read_profile()
     assert llm.local_models(config.MATCH_CHAIN) == (("ollama", "qwen3:8b"),)
+
+
+# ---------- techniques: focus, union, missed items ----------
+
+FULL_AD = "\n".join(["About us", "A great bank since 1850, with offices in many cities around the world.",
+                     "Your profile", "Strong Python skills.", "Experience with a SIEM, ideally Splunk or QRadar.",
+                     "At least 3 years in a SOC. German is a plus. Fluent English is required for this job.",
+                     "What we offer", "Free coffee and a gym."])
+
+
+def test_focus_keeps_the_requirements_part_and_says_so():
+    part, note = req.focus(FULL_AD)
+    assert part.startswith("Your profile") and "Strong Python skills." in part
+    assert "free coffee" not in part.casefold() and "since 1850" not in part
+    assert note.startswith("focus: ") and "'Your profile'" in note
+
+
+def test_focus_falls_back_on_the_whole_ad():
+    assert req.focus("We hire. Python is needed.\nApply now.") == ("We hire. Python is needed.\nApply now.",
+                                                                  "focus: no requirements heading, whole ad")
+    short = "Your profile\nPython.\nWhat we offer\nCoffee."
+    assert req.focus(short)[0] == short and "too short" in req.focus(short)[1]
+
+
+def test_focus_sends_the_part_but_quotes_are_checked_on_the_whole_ad(monkeypatch):
+    monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", True)
+    seen = fake_cloud(monkeypatch, req.Requirements(requirements=[req.Requirement(**item("Strong Python skills", "Python"))]))
+    offer = OfferInput(company="Bank", title="SOC Analyst", ad=FULL_AD)
+    lines = []
+    extraction = req.extract_requirements(offer, log=lines.append)
+    prompt = seen[2][1][1]
+    assert "since 1850" not in prompt and "Only the requirements part" in prompt
+    assert [r.label for r in extraction.requirements] == ["Python"] and lines[0].startswith("focus: ")
+
+
+def test_merge_drops_what_is_already_there():
+    base = [item("Strong Python skills", "Python"), item("Experience with a SIEM", "SIEM", category="tool")]
+    extra = [item("Strong Python skills", "python"),                                 # same label
+             item("Experience with a SIEM, ideally Splunk", "SIEM experience", category="tool"),   # same thing
+             item("German is a plus", "German", kind="nice", category="language")]
+    assert [i["label"] for i in req.merge(base, extra)] == ["Python", "SIEM", "German"]
+
+
+def test_union_asks_the_next_cloud_model_and_merges(monkeypatch):
+    monkeypatch.setattr(config, "REQUIREMENTS_UNION", True)
+    replies = {"a": [item("Strong Python skills", "Python")],
+               "b": [item("Strong Python skills", "Python"), item("German is a plus", "German", kind="nice")]}
+    asked = []
+    def ask(messages, models, log):
+        asked.append(models)
+        return replies[models[0][1]], f"gemini:{models[0][1]}"
+    monkeypatch.setattr(req, "_ask_cloud", ask)
+    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "a"), ("gemini", "b"), *LOCAL_ONLY])
+    monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
+    extraction = req.extract_requirements(OFFER)
+    assert asked == [(("gemini", "a"), ("gemini", "b")), (("gemini", "b"),)]
+    assert [r.label for r in extraction.requirements] == ["Python", "German"]
+    assert extraction.model == "gemini:a+gemini:b"
+
+
+def test_missed_pass_asks_the_same_model_with_the_list(monkeypatch):
+    monkeypatch.setattr(config, "REQUIREMENTS_MISSED_PASS", True)
+    asked = []
+    def ask(messages, models, log):
+        asked.append((models, messages[1][1]))
+        if len(asked) == 1:
+            return [item("Strong Python skills", "Python")], "gemini:a"
+        return [item("German is a plus", "German", kind="nice"), item("Strong Python skills", "Python")], "gemini:a"
+    monkeypatch.setattr(req, "_ask_cloud", ask)
+    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "a"), ("gemini", "b")])
+    monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
+    extraction = req.extract_requirements(OFFER)
+    assert asked[1][0] == (("gemini", "a"),) and "<extracted>" in asked[1][1] and "Python" in asked[1][1]
+    assert [r.label for r in extraction.requirements] == ["Python", "German"]
+
+
+def test_the_techniques_change_the_fingerprint(monkeypatch):
+    before = req.prompt_id()
+    monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", True)
+    assert req.prompt_id() != before
