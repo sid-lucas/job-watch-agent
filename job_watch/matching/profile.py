@@ -160,6 +160,27 @@ def elements(text: str) -> list[Element]:
             for part, tag, marks in segments]
 
 
+def degrees(lines: list[ProfileLine]) -> list[str]:
+    """Titles of the degrees, exactly as written in the education section ("1. Formation"): the first
+    cell of each table row (the first row of a table is its header), or the text of a list line."""
+    found, in_table = [], False
+    for line in lines:
+        if section_key(line.section) != "formation":
+            in_table = False
+            continue
+        text = line.text.strip()
+        if text.startswith("|"):
+            if in_table:
+                cell = text.strip("|").split("|")[0].strip()
+                found += [cell] if cell else []
+            in_table = True
+            continue
+        in_table = False
+        text = re.sub(r"^(#+|[-*])\s*", "", text).strip()
+        found += [text] if text else []
+    return found
+
+
 def language_level(text: str) -> int | None:
     """Level of a language, 1 (A1) to 6 (C2), 7 for a native language; None when not stated.
     A table row of the Langues section is read in its level column (the second one)."""
