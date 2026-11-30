@@ -265,8 +265,10 @@ def _client(provider: str, model: str, think: bool | None = None, max_tokens: in
     if provider == "ollama":
         # Reasoning off by default (config.OLLAMA_THINK): slower, and not always compatible with structured output
         think = config.OLLAMA_THINK if think is None else think
-        return ChatOllama(model=model, num_ctx=config.OLLAMA_NUM_CTX, temperature=0, reasoning=think,
-                          num_predict=max_tokens, client_kwargs={"timeout": OLLAMA_TIMEOUT}, callbacks=counter)
+        # Temperature 0 and a fixed seed: the same prompt gives the same answer as far as the GPU allows
+        return ChatOllama(model=model, num_ctx=config.OLLAMA_NUM_CTX, temperature=0, seed=config.OLLAMA_SEED,
+                          reasoning=think, num_predict=max_tokens, client_kwargs={"timeout": OLLAMA_TIMEOUT},
+                          callbacks=counter)
     raise ValueError(f"Unknown LLM provider: {provider}")
 
 

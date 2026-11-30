@@ -66,6 +66,7 @@ LOCAL_ONLY_MAX_CRITERIA = 5
 TRIAGE_BATCH_SIZE = {"gemini": 25, "mistral": 25, "ollama": 10, "default": 10}
 OLLAMA_THINK = False     # qwen3 reasoning ("thinking"): slower; off by default
 OLLAMA_NUM_CTX = 24576   # context size in tokens; fits a 30000-character page in 11 GB of VRAM
+OLLAMA_SEED = 42         # fixed sampling seed of the local model (temperature is 0 too)
 
 # Matching against the profile (step 2): personal data, local models only. llm.local_models() stops
 # the program if this chain holds a cloud model. The profile is read only at run time, on this computer.

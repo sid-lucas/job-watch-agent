@@ -132,7 +132,7 @@ def test_items_ranked_last_are_taken_out_until_one_page(monkeypatch, tmp_path):
     assert result.failure == "" and result.pages == 1
     assert result.removed == ["project bachelor-thesis (2 pages)", "project ctf-team (2 pages)"]
     assert [p.id for p in result.selection.projects] == ["detection-lab", "log-tool"] and typst.calls == [6, 5, 4]
-    folder = tmp_path / "applications" / "2026-12-01_banque-fictive_soc-analyst-80-100"
+    folder = tmp_path / "applications" / "2026-12-01_banque-fictive_soc-analyst"
     assert result.folder == folder and sorted(p.name for p in folder.iterdir()) == ["CV.pdf", "CV.typ", "notes.md"]
     notes = (folder / "notes.md").read_text(encoding="utf-8")
     assert "1. detection-lab" in notes and "- project ctf-team (2 pages)" in notes
@@ -199,3 +199,61 @@ def test_the_catalog_and_templates_are_refused_with_a_cloud_model_in_the_match_c
     monkeypatch.setattr(llm, "_client", lambda *a, **k: pytest.fail("a client was built"))
     with pytest.raises(SystemExit, match="only hold local models"):
         cv.ask_choice(OFFER, RESULTS, CATALOG)
+
+
+# ---------- corrections after the first real CV ----------
+
+def test_only_the_files_the_template_references_are_copied(monkeypatch, tmp_path):
+    templates = tmp_path / "templates"
+    (templates / "img").mkdir(parents=True)
+    (templates / "CV.typ").write_text('// image("old.jpg") in a comment\n#import "style.typ": *\n'
+                                      '#image("img/photo.jpg")\n{{PROJECTS}}\n{{TECH_SKILLS}}\n', encoding="utf-8")
+    (templates / "style.typ").write_text('#let logo = image("logo.png")\n', encoding="utf-8")
+    for name in ("img/photo.jpg", "logo.png", "old.jpg", "LETTER.typ", "LETTER.pdf", "CV.pdf", ".gitkeep", "unused.png"):
+        (templates / name).write_bytes(b"x")
+    monkeypatch.setattr(config, "CV_TEMPLATE_PATH", templates / "CV.typ")
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    fake_choice(monkeypatch, choice(["log-tool", "ctf-team"], []))
+    result = cv.make_cv(OFFER, RESULTS, CATALOG, (templates / "CV.typ").read_text(encoding="utf-8"),
+                        compile_pdf=FakeTypst(10))
+    copied = sorted(p.relative_to(result.folder).as_posix() for p in result.folder.rglob("*") if p.is_file())
+    assert copied == ["CV.pdf", "CV.typ", "img/photo.jpg", "logo.png", "notes.md", "style.typ"]
+
+
+def test_a_category_written_differently_is_not_reported():
+    selection = cv.check_choice(choice(["log-tool", "ctf-team"], [("[Langages] ", ["python"]), ("sécurité", ["splunk"]),
+                                                                 ("Outils", ["bash"])]), CATALOG)
+    assert [s.id for s in selection.skills] == ["python", "splunk", "bash"]
+    assert selection.ignored == ["bash: given under 'Outils', kept in 'Langages'"]       # really another one
+
+
+def test_projects_are_shown_to_the_model_with_their_matches_most_relevant_first():
+    ai_offer = {"company": "Bank", "title": "Machine learning engineer"}
+    results = [Matched(label="Python", kind="must", category="skill", verdict="covered"),
+               Matched(label="Intrusion detection", kind="nice", category="skill", verdict="partial")]
+    ranked = cv.ranked_projects(ai_offer, results, CATALOG)
+    assert [(p.id, found) for p, found in ranked] == [
+        ("bachelor-thesis", ["machine learning", "détection", "Python"]),     # accents ignored
+        ("detection-lab", ["détection"]), ("log-tool", ["Python"]), ("ctf-team", [])]   # ties: catalog order
+    prompt = cv.user_prompt(ai_offer, results, CATALOG)
+    assert prompt.index("bachelor-thesis:") < prompt.index("detection-lab:") < prompt.index("ctf-team:")
+    assert "| matches: machine learning, détection, Python" in prompt and "| matches: -" in prompt
+    assert "ranked by relevance to THIS job" in cv.RULES
+
+
+def test_keywords_match_whole_words_only():
+    assert cv.matches(["SOC", "IA", "Docker"], cv._fold("Associate engineer, Docker and IA")) == ["IA", "Docker"]
+
+
+def test_folder_name_without_parentheses_cut_between_words():
+    folder = cv.output_folder({"company": "Lombard Odier", "title": "Spécialiste Digital, IA & Excellence "
+                                                                    "Opérationnelle – EAM (80-100%)"}, date(2026, 12, 1))
+    assert folder.name == "2026-12-01_lombard-odier_specialiste-digital-ia-excellence-operationnelle"
+    assert cv._slug("Data Analyst (H/F)", 50) == "data-analyst"
+    assert cv._slug("abcdefghij klmnop", 12) == "abcdefghij" and cv._slug("abcdefghijklmnop", 5) == "abcde"
+
+
+@pytest.mark.allow_llm_client
+def test_the_local_model_uses_temperature_0_and_a_fixed_seed():
+    client = llm._client("ollama", "qwen3:8b")                        # built, never called
+    assert client.temperature == 0 and client.seed == config.OLLAMA_SEED
