@@ -1,7 +1,8 @@
 """Everything of the cover letter that depends on its language, one entry per language in LANGUAGES.
 
 The logic of the letter (application/letter.py) never names a language: adding English is adding an
-entry here ("en": template "LETTER_en.typ", English months, "Dear Sir or Madam"...), nothing else.
+entry here ("en": template "LETTER_en.typ", English months...), nothing else. The salutation is
+written in the template itself (always neutral: "Madame, Monsieur,").
 The language used is config.LETTER_LANGUAGE; another value than a key of LANGUAGES stops the program.
 The instructions and examples of the prompt come with the paragraphs written by the model.
 """
@@ -20,8 +21,6 @@ class LetterLanguage(BaseModel):
     months: tuple[str, ...] = Field(min_length=12, max_length=12)
     date_pattern: str                       # {day} {month} {year}
     first_day: str                          # how the first day of a month is written ("1er")
-    default_salutation: str                 # when the ad names no contact with a civility; no final comma
-    civilities: dict[str, str]              # "f" / "m" -> word before the last name ("Madame")
     default_employer_phrase: str            # when COMPANIES gives none for the company
     reference_pattern: str                  # around the reference of the ad: {reference}
     # Checks of the paragraphs written by the model (whole words, case and accents ignored)
@@ -41,8 +40,6 @@ LANGUAGES = {
                 "novembre", "décembre"),
         date_pattern="{day} {month} {year}",
         first_day="1er",
-        default_salutation="Madame, Monsieur",
-        civilities={"f": "Madame", "m": "Monsieur"},
         default_employer_phrase="votre entreprise",
         reference_pattern="(réf. {reference})",
         forbidden_phrases=("je n'ai pas", "je n'ai aucune", "malgré mon manque", "malgré mon peu", "bien que je n'aie",
