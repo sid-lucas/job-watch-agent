@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from job_watch import config
 from job_watch.application import letter_checks as checks
-from job_watch.application.letter_checks import Attempt, TextCheck, sampling, write_with_checks
+from job_watch.application.letter_checks import Attempt, TextCheck, max_tokens, sampling, write_with_checks
 from job_watch.application.letter_lang import LetterLanguage, LocalExample
 from job_watch.application.letter_public import COMPANY, GROWTH, public_texts
 from job_watch.llm import LocalCallFailed, local_call, local_models
@@ -118,11 +118,6 @@ def user_prompt(offer: dict, requirements: dict[str, Matched], lines: list[Profi
     return (f"<job>\n{offer['title']} @ {offer['company']}\n</job>\n<requirements>\n{listed}\n</requirements>\n"
             f"<degrees>\n{chr(10).join(degrees(all_lines or lines)) or '-'}\n</degrees>\n"
             f"<profile>\n{numbered(lines)}\n</profile>")
-
-
-def max_tokens(think: bool) -> int:
-    """Tokens a local call of the contribution may generate: more with reasoning."""
-    return config.LETTER_LOCAL_MAX_TOKENS if think else config.LETTER_LOCAL_MAX_TOKENS_NO_THINK
 
 
 def ask(messages: list, number: int, log: Callable[[str], None]) -> tuple[dict, str]:

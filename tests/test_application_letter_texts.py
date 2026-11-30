@@ -353,7 +353,16 @@ def test_the_contribution_has_its_own_context_size(monkeypatch):
     write()
     assert local[0]["num_ctx"] == config.LETTER_LOCAL_NUM_CTX == 8192
     assert local[0]["max_tokens"] == config.LETTER_LOCAL_MAX_TOKENS
-    assert public[0]["num_ctx"] is None                       # the public fallback keeps OLLAMA_NUM_CTX
+    # the local fallback of the public texts: the same context, without reasoning, so the smaller cap
+    assert public[0]["num_ctx"] == config.LETTER_LOCAL_NUM_CTX and public[0]["max_tokens"] == 800
+
+
+def test_the_longest_ad_fits_in_the_context_of_the_public_fallback():
+    """The ad is cut at LETTER_AD_MAX_CHARS: rules, example, the longest ad and the cap fit in the context."""
+    estimate = letter_texts.tokens
+    system = letter_public.system_prompt(FR, config.LETTER_WORDS)
+    user = letter_public.public_prompt("x" * config.LETTER_AD_MAX_CHARS, [])
+    assert estimate(system) + estimate(user) + config.LETTER_LOCAL_MAX_TOKENS_NO_THINK <= config.LETTER_LOCAL_NUM_CTX
 
 
 def test_the_fictitious_contribution_prompt_fits_in_the_context():
