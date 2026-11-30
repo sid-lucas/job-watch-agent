@@ -28,7 +28,7 @@ from job_watch.application.letter_lang import LetterLanguage, LocalExample
 from job_watch.application.letter_public import COMPANY, GROWTH, public_texts
 from job_watch.llm import LocalCallFailed, local_call, local_models
 from job_watch.matching.compare import Matched
-from job_watch.matching.profile import ProfileLine, _words, degrees, elements, numbered, profile_lines
+from job_watch.matching.profile import ProfileLine, _words, degrees, elements, numbered, profile_lines, section_key
 
 CONTRIBUTION = "CONTRIBUTION_PARAGRAPH"
 TEXTS = {COMPANY: "company_paragraph", CONTRIBUTION: "contribution_paragraph", GROWTH: "growth_sentence"}
@@ -110,11 +110,19 @@ def shown_requirements(results: list[Matched]) -> dict[str, Matched]:
     return {f"r{n}": m for n, m in enumerate(shown, 1)}
 
 
-def user_prompt(offer: dict, requirements: dict[str, Matched], lines: list[ProfileLine]) -> str:
+def user_prompt(offer: dict, requirements: dict[str, Matched], lines: list[ProfileLine],
+                all_lines: list[ProfileLine] | None = None) -> str:
+    """The lines sent (their ids of the whole profile); the degrees from the whole profile."""
     listed = "\n".join(f"{rid} {m.label}{f' ({m.option})' if m.option else ''} | profile: {m.line.id if m.line else '-'}"
                        for rid, m in requirements.items())
     return (f"<job>\n{offer['title']} @ {offer['company']}\n</job>\n<requirements>\n{listed}\n</requirements>\n"
-            f"<degrees>\n{chr(10).join(degrees(lines)) or '-'}\n</degrees>\n<profile>\n{numbered(lines)}\n</profile>")
+            f"<degrees>\n{chr(10).join(degrees(all_lines or lines)) or '-'}\n</degrees>\n"
+            f"<profile>\n{numbered(lines)}\n</profile>")
+
+
+def max_tokens(think: bool) -> int:
+    """Tokens a local call of the contribution may generate: more with reasoning."""
+    return config.LETTER_LOCAL_MAX_TOKENS if think else config.LETTER_LOCAL_MAX_TOKENS_NO_THINK
 
 
 def ask(messages: list, number: int, log: Callable[[str], None]) -> tuple[dict, str]:
@@ -123,7 +131,7 @@ def ask(messages: list, number: int, log: Callable[[str], None]) -> tuple[dict, 
     def call(think: bool) -> tuple[str, str]:
         what = "reasoning" if think else "no reasoning"
         log(f"local call {number} ({what}) started")
-        answer = local_call(messages, max_tokens=config.LETTER_LOCAL_MAX_TOKENS, timeout=config.LETTER_TIMEOUT,
+        answer = local_call(messages, max_tokens=max_tokens(think), timeout=config.LETTER_TIMEOUT,
                             think=think, schema=ContributionText, chain=config.LETTER_LOCAL_CHAIN,
                             num_ctx=config.LETTER_LOCAL_NUM_CTX, **sampling(number))
         log(f"local call {number} ({what}) done | {answer[1]}")
@@ -196,14 +204,15 @@ def tokens(text: str) -> int:
 
 
 def context_use(offer: dict, requirements: dict[str, Matched], lines: list[ProfileLine], language: LetterLanguage,
-                budgets: dict[str, tuple[int, int]]) -> dict[str, int]:
-    """Estimated tokens of each part of the contribution prompt, and the tokens it may generate."""
-    user = user_prompt(offer, requirements, lines)
+                budgets: dict[str, tuple[int, int]], all_lines: list[ProfileLine] | None = None) -> dict[str, int]:
+    """Estimated tokens of each part of the contribution prompt (the lines sent; the degrees read from
+    all_lines), and the tokens the first call may generate (MATCH_THINK: with reasoning)."""
+    user = user_prompt(offer, requirements, lines, all_lines)
     part = lambda tag: user.split(f"<{tag}>")[1].split(f"</{tag}>")[0]     # noqa: E731
     parts = {"rules and example": tokens(system_prompt(language, budgets)), "profile": tokens(part("profile")),
              "requirements": tokens(part("requirements")), "degrees": tokens(part("degrees")),
              "job": tokens(part("job"))}
-    return {**parts, "generated (max)": config.LETTER_LOCAL_MAX_TOKENS}
+    return {**parts, "generated (max)": max_tokens(config.MATCH_THINK)}
 
 
 def context_problem(use: dict[str, int]) -> str:
@@ -216,17 +225,52 @@ def context_problem(use: dict[str, int]) -> str:
             f"~{total} needed ({detail})")
 
 
-def contribution_text(offer: dict, requirements: dict[str, Matched], profile: str, language: LetterLanguage,
-                      budgets: dict[str, tuple[int, int]], log: Callable[[str], None]) -> checks.Written:
+def _is_projects(line: ProfileLine) -> bool:
+    return section_key(line.section).startswith(("projet", "project"))
+
+
+def sent_lines(results: list[Matched], all_lines: list[ProfileLine], unlinked_projects: bool = True) -> list[ProfileLine]:
+    """The part of the profile sent for the contribution, with the ids of the whole profile, in its
+    order: the lines the matching linked to a requirement covered or partial (with the sub-heading
+    "### ..." they are under: the job or the project they belong to), the education section, and the
+    projects section (only its lines linked to a requirement when unlinked_projects is False)."""
+    linked = {m.line.id for m in results if m.line and m.verdict in ("covered", "partial")}
+    keep, heading = set(linked), None
+    for line in all_lines:
+        if heading is not None and heading.section != line.section:
+            heading = None
+        if line.text.startswith("###"):
+            heading = line
+        elif line.id in linked and heading is not None:
+            keep.add(heading.id)
+        if section_key(line.section) == "formation" or (unlinked_projects and _is_projects(line)):
+            keep.add(line.id)
+    return [line for line in all_lines if line.id in keep]
+
+
+def contribution_text(offer: dict, requirements: dict[str, Matched], results: list[Matched], profile: str,
+                      language: LetterLanguage, budgets: dict[str, tuple[int, int]],
+                      log: Callable[[str], None]) -> checks.Written:
+    """The contribution, from part of the profile: sent_lines(); when it does not fit in
+    LETTER_LOCAL_NUM_CTX, without the projects not linked to a requirement; else a failure that gives
+    the size of each part (never a prompt that Ollama would cut)."""
     all_lines = profile_lines(profile)
-    lines = {line.id: line for line in all_lines}
-    use = context_use(offer, requirements, all_lines, language, budgets)
-    problem = context_problem(use)
-    if problem:                         # Ollama would drop the start of the prompt: never call
+    for unlinked_projects in (True, False):
+        sent = sent_lines(results, all_lines, unlinked_projects)
+        use = context_use(offer, requirements, sent, language, budgets, all_lines)
+        problem = context_problem(use)
+        if not problem:
+            break
+        if unlinked_projects:
+            log("too big for the context: the projects not linked to a requirement are left out")
+    if problem:
         return checks.Written(failure=problem)
-    log(f"contribution prompt ~{sum(use.values()) - use['generated (max)']} tokens + {use['generated (max)']} "
-        f"generated at most, context {config.LETTER_LOCAL_NUM_CTX}")
-    messages = [("system", system_prompt(language, budgets)), ("user", user_prompt(offer, requirements, all_lines))]
+    prompt = sum(use.values()) - use["generated (max)"]
+    log(f"profile lines sent: {len(sent)} of {len(all_lines)} (~{use['profile']} tokens); prompt ~{prompt} tokens + "
+        f"{use['generated (max)']} generated at most, context {config.LETTER_LOCAL_NUM_CTX}")
+    lines = {line.id: line for line in sent}            # only the lines sent can be cited
+    messages = [("system", system_prompt(language, budgets)),
+                ("user", user_prompt(offer, requirements, sent, all_lines))]
     return write_with_checks("local", messages, [CONTRIBUTION], TEXTS, lambda m, n: ask(m, n, log),
                              lambda raw, tags: [check_contribution(raw, requirements, lines, language, budgets)], log)
 
@@ -247,7 +291,7 @@ def write_texts(offer: dict, results: list[Matched], profile: str, language: Let
     if not requirements:
         return LetterTexts(failure="no must requirement of the ad is shown by the profile: nothing to write about")
     public = public_texts(ad, research or [], language, budgets, log)        # the ad only: may go to the cloud
-    local = contribution_text(offer, requirements, profile, language, budgets, log) if not public.failure \
+    local = contribution_text(offer, requirements, results, profile, language, budgets, log) if not public.failure \
         else checks.Written()
     return LetterTexts(texts={tag: text for part in (public, local) for tag, text in part.texts.items()},
                        reference=public.reference, reference_note=public.reference_note,

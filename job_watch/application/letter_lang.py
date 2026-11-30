@@ -52,6 +52,10 @@ class LetterLanguage(BaseModel):
     forbidden_phrases: tuple[str, ...]      # empty formulas, flattery, negative wording on what is missing
     mastery_words: tuple[str, ...]          # refused in a sentence about a weak element of a cited line
     contribution_forbidden: tuple[str, ...]  # claims refused anywhere in the contribution (the candidate is junior)
+    # Public texts (the ad only): the model knows nothing of the candidate, so these never talk about
+    # the candidate; they are written in the language of the letter, the quotes stay in the sources
+    public_forbidden: tuple[str, ...]
+    foreign_words: tuple[str, ...]          # common words of other languages, refused when written in lowercase
     # Terms counted as the same tool or technology by the check against invention
     equivalent_terms: tuple[tuple[str, ...], ...]
 
@@ -128,6 +132,13 @@ LANGUAGES = {
                        "spécialiste", "solide expérience", "solides connaissances", "excellente connaissance",
                        "parfaitement", "chevronné", "confirmé", "confirmée"),
         contribution_forbidden=("expertise", "expert", "experte", "spécialiste"),
+        public_forbidden=("mes compétences", "mon expérience", "mon profil", "correspond exactement",
+                          "mes connaissances", "mon parcours", "mes acquis"),
+        # Common English words that are not French words too ("on", "a", "an", "as", "in" are left out)
+        foreign_words=("the", "and", "of", "to", "with", "where", "for", "is", "are", "our", "your", "we", "you",
+                       "will", "this", "that", "from", "by", "build", "join", "help", "about", "which", "who",
+                       "their", "have", "has", "be", "team", "work", "skills", "experience", "looking", "what",
+                       "how", "it", "at"),
         equivalent_terms=(("IA", "AI", "intelligence artificielle", "artificial intelligence"),
                           ("ML", "machine learning", "apprentissage automatique"),
                           ("LLM", "large language model", "grand modèle de langage")),
