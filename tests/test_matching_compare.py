@@ -415,7 +415,7 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
         imports = _imports(path)
         if relative in ("scripts/match_offers.py", "scripts/apply.py"):
             continue
-        if relative == "scripts/show_offers.py":             # the match percent only, for --by-match
+        if relative in ("scripts/show_offers.py", "job_watch/tui/data.py"):     # the match percent only
             imports -= {"job_watch.matching.store", "job_watch.matching.store.scores"}
         assert not any(i.startswith(("job_watch.matching.store", "job_watch.matching.compare",
                                      "job_watch.matching.profile", "job_watch.application")) for i in imports), relative
@@ -425,6 +425,6 @@ def test_the_modules_that_read_personal_data_have_no_cloud_access():
     cloud = {"job_watch.llm.structured_llm", "job_watch.llm.tool_llm", "job_watch.llm.call_with_retry",
              "job_watch.llm._client", "job_watch.llm.llm_chain"}
     for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "application/catalog.py",
-                 "application/cv.py"):
+                 "application/cv.py", "tui/data.py", "tui/app.py"):
         imports = _imports(ROOT / "job_watch" / path)
         assert not imports & cloud, path

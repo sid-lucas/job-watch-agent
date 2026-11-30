@@ -1,0 +1,55 @@
+"""What the terminal app shows, read from the databases (read only, no model call).
+
+The offers come from offers.db (public data); the match percent from data/personal/matching.db,
+read by matching/store.py, which checks MATCH_CHAIN first: the app shows personal data locally only.
+"""
+from pydantic import BaseModel
+
+from job_watch import config
+from job_watch.matching.store import scores
+from job_watch.offers import storage
+
+
+class OfferRow(BaseModel):
+    """One line of the offers table."""
+    id: int
+    title: str
+    company: str
+    source: str
+    score: int
+    fetched: str
+    match: float | None = None      # match percent, None when not matched yet
+    blocking: list[str] = []        # blocking gaps of the matching
+
+
+class HomeNumbers(BaseModel):
+    total: int                      # offers stored
+    kept: int                       # scored and not rejected
+    shown: int                      # kept with a score of at least MIN_SCORE (the offers table)
+    rejected: int
+    matched: int                    # shown offers with a match percent
+    best: OfferRow | None = None    # best match among them
+    last_fetched: str | None = None
+
+
+def offer_rows(min_score: int | None = None) -> list[OfferRow]:
+    """Kept offers with a score of at least min_score (MIN_SCORE by default), best match first, the
+    offers not matched last; equal matches by score, then the most recently first seen."""
+    min_score = config.MIN_SCORE if min_score is None else min_score
+    matched = scores()
+    rows = [OfferRow(id=o["id"], title=o["title"], company=o["company"], source=o.get("source") or "",
+                     score=o["score"], fetched=(o.get("fetched") or "")[:10],
+                     match=matched.get((o["company"], o["key"]), (None, []))[0],
+                     blocking=matched.get((o["company"], o["key"]), (None, []))[1])
+            for o in storage.kept_offers(min_score=min_score)]
+    rows.sort(key=lambda r: r.match is None)                  # stable: the score order of kept_offers is kept
+    rows.sort(key=lambda r: -(r.match or 0))
+    return rows
+
+
+def home_numbers() -> HomeNumbers:
+    counts, rows = storage.summary(), offer_rows()
+    matched = [r for r in rows if r.match is not None]
+    return HomeNumbers(total=counts["total"], kept=counts["kept"], shown=len(rows), rejected=counts["rejected"],
+                       matched=len(matched), best=matched[0] if matched else None,
+                       last_fetched=(counts["last_fetched"] or "")[:16] or None)

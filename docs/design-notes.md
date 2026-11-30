@@ -193,6 +193,12 @@ Known limitations:
 - One page: more than `LETTER_MAX_PAGES` pages, the chosen sentence ranked last is taken out first, down to `LETTER_MIN_SENTENCES` (the bridge sentence is checked again against the sentences left, and written again only if it no longer passes); then the public texts are asked again with budgets cut by `LETTER_SHRINK`, `LETTER_PAGE_RETRIES` times at most; then the letter fails and its files are removed. Each step is printed and written in `notes.md`. `scripts/apply.py` makes the CV and the letter (`--cv-only`, `--letter-only`); `--dry-run` shows the sentences chosen, the texts, their sources, the checks and the calls, and writes nothing.
 - Limits: the facts of the contribution are the user's own sentences, so they are only as true as the catalog; the written texts (public texts, bridge sentence) are checked for named tools only, and an invented generic claim there passes (the bridge sentence is short and has no number or administrative fact, the public texts cannot talk about the candidate). One quote not copied exactly refuses its whole text. A text may stay a hole after the new calls; it is never filled by the code.
 
+## Terminal app (v3.1, in progress)
+
+- Textual (`job_watch/tui/`), keyboard only, interface in English. Lot 1: the home screen (counts of the database, offers matched, best match, last collection) and the offers table, best match first then score criteria, read only; launched with `python -m job_watch.tui` (`python main.py` will open it, the command-line collection moving to `scripts/collect.py`).
+- What it shows comes from `tui/data.py`, read only, no model call: offers from `offers.db`, the match percent from `data/personal/matching.db` through `matching/store.py`, which checks `MATCH_CHAIN` first. Personal data is shown locally only.
+- Text from the web (titles, companies) is always shown as plain text (`rich.text.Text`), never read as markup.
+
 ## Web access and security
 
 - `robots_status` returns `allowed`, `disallowed` (blocked domain or robots.txt rule) or `error` (robots.txt unreadable). `can_fetch` only accepts `allowed`. An error is never turned into a final `blocked`.

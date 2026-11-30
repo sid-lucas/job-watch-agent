@@ -189,6 +189,22 @@ def kept_offers(company: str | None = None, min_score: int | None = None,
     return [row_to_offer(row) for row in rows]
 
 
+def summary() -> dict:
+    """Counts of the whole database, read only: offers stored, kept (scored, not rejected), rejected,
+    and the last fetch date. Zeros when the database does not exist (nothing created)."""
+    conn = _read_only()
+    if conn is None:
+        return {"total": 0, "kept": 0, "rejected": 0, "last_fetched": None}
+    try:
+        row = conn.execute("SELECT count(*) AS total, "
+                           "sum(status = 'new' AND score IS NOT NULL) AS kept, "
+                           "sum(status != 'new') AS rejected, max(fetched) AS last_fetched FROM offers").fetchone()
+    finally:
+        conn.close()
+    return {"total": row["total"], "kept": row["kept"] or 0, "rejected": row["rejected"] or 0,
+            "last_fetched": row["last_fetched"]}
+
+
 def offer_by_id(offer_id: int) -> dict | None:
     """One stored offer by its SQLite rowid, kept or rejected, read only; None when not found."""
     conn = _read_only()

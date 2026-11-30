@@ -76,6 +76,7 @@ How things work and why: see [docs/design-notes.md](docs/design-notes.md).
 
 ```bash
 python main.py                         # RSS and career sites: collect, filter, score, store, list the best new ones
+python -m job_watch.tui                # terminal app (v3.1, in progress): home numbers, offers table
 python main.py --sources rss           # RSS feed only
 python main.py --sources career_sites --companies "Lombard Odier,ICRC"   # some registry companies only
 python main.py --db /tmp/try.db --registry /tmp/registry.json            # another database and registry
