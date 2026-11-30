@@ -2,7 +2,7 @@
 // {{RECIPIENT_LINES}} : entreprise et son adresse (COMPANIES)
 // {{DATE}} : date dans la langue de la lettre ("30 novembre 2026"), le lieu est écrit dans le modèle
 // {{JOB_TITLE}} : intitulé du poste
-// {{JOB_REFERENCE}} : référence de l'offre "(réf. ...)", ou vide
+// {{JOB_REFERENCE}} : " (réf. ...)" avec son espace devant, ou vide
 // {{EMPLOYER_PHRASE}} : "votre banque", "votre entreprise"...
 // {{COMPANY_PARAGRAPH}} : pourquoi cette entreprise
 // {{CONTRIBUTION_PARAGRAPH}} : ce que j'apporte au poste
@@ -17,9 +17,9 @@ Genève
 
 Genève, le {{DATE}}
 
-*Candidature : {{JOB_TITLE}}* {{JOB_REFERENCE}}
-
 Madame, Monsieur,
+
+Je vous adresse ma candidature pour le poste «{{JOB_TITLE}}»{{JOB_REFERENCE}} au sein de {{EMPLOYER_PHRASE}}.
 
 {{COMPANY_PARAGRAPH}}
 

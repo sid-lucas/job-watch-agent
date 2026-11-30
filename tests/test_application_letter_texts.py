@@ -423,9 +423,9 @@ def test_the_longest_ad_fits_in_the_context_of_the_public_fallback():
     assert estimate(system) + estimate(user) + config.LETTER_LOCAL_MAX_TOKENS_NO_THINK <= config.LETTER_LOCAL_NUM_CTX
 
 
-def test_the_public_chain_starts_with_the_larger_models():
+def test_the_public_chain_starts_with_the_model_that_answers_then_the_larger_ones():
     names = [model for _, model, _ in config.LETTER_PUBLIC_CHAIN]
-    assert names[:4] == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-4-hydrogen"]
+    assert names[:4] == ["gemini-3-flash-preview", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen"]
     assert set(names[4:6]) == {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite"} and config.LETTER_PUBLIC_CHAIN[-1][0] == "ollama"
 
 
