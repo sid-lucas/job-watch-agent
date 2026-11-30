@@ -16,3 +16,4 @@ data/personal/*
 
 # Secrets (e-mail credentials later)
 .env
+logs/
