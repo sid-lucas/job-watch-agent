@@ -28,6 +28,7 @@ import unicodedata
 from pydantic import BaseModel
 
 from job_watch import config
+from job_watch.application.letter_lang import letter_language, letter_template_path
 from job_watch.llm import local_models
 
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
@@ -141,3 +142,8 @@ def read_template(path: Path) -> str:
 
 def read_cv_template() -> str:
     return read_template(config.CV_TEMPLATE_PATH)
+
+
+def read_letter_template() -> str:
+    """The template of the letter in config.LETTER_LANGUAGE (an unsupported language stops the program)."""
+    return read_template(letter_template_path(letter_language()))

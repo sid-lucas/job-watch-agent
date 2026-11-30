@@ -121,6 +121,9 @@ class Company(BaseModel):
     aliases: list[Annotated[str, Field(min_length=1)]] = []  # other names of the same company, searched once
     domains: list[Annotated[str, Field(pattern=_DOMAIN)]] = []  # its domains that do not carry its name
     context: str = ""                                       # a few words for the page judge (shared names)
+    address: list[Annotated[str, Field(min_length=1)]] = []  # postal address, one line each (cover letter)
+    # Words for the company in the cover letter, by letter language ({"fr": "votre banque"})
+    employer_phrase: dict[Annotated[str, Field(min_length=1)], Annotated[str, Field(min_length=1)]] = {}
 
 
 class RssFeed(BaseModel):
@@ -141,6 +144,9 @@ class Settings(BaseModel):
     kept_domains: list[str] = Field(min_length=1)
     rss_feeds: list[RssFeed] = []
     companies: dict[Annotated[str, Field(min_length=1)], Company] = {}
+    # Cover letter: places where the offer needs no mobility sentence, and that sentence by language
+    letter_no_mobility_places: list[Annotated[str, Field(min_length=1)]] = []
+    letter_mobility_text: dict[Annotated[str, Field(min_length=1)], str] = {}
 
     def company(self, name: str) -> Company:
         """Settings of a company by its name (empty when it is not in COMPANIES)."""
@@ -205,7 +211,8 @@ class Settings(BaseModel):
 
 
 _NAMES = {"profile": "PROFILE", "criteria": "CRITERIA", "code_criteria": "CODE_CRITERIA", "kept_domains": "KEPT_DOMAINS",
-          "rss_feeds": "RSS_FEEDS", "companies": "COMPANIES"}
+          "rss_feeds": "RSS_FEEDS", "companies": "COMPANIES", "letter_no_mobility_places": "LETTER_NO_MOBILITY_PLACES",
+          "letter_mobility_text": "LETTER_MOBILITY_TEXT"}
 
 
 def _where(location: tuple, raw: dict) -> str:
@@ -226,11 +233,15 @@ def _where(location: tuple, raw: dict) -> str:
     return f"{name}[{index}]" + (f" ({str(label)[:60]!r})" if label else "")
 
 
-def load_settings(profile, criteria, code_criteria, kept_domains, rss_feeds=(), companies=None) -> Settings:
+def load_settings(profile, criteria, code_criteria, kept_domains, rss_feeds=(), companies=None,
+                  letter_no_mobility_places=(), letter_mobility_text=None) -> Settings:
     """Validate the settings; raise SystemExit with one clear line per problem."""
     raw = {"profile": profile, "criteria": criteria, "code_criteria": code_criteria, "kept_domains": kept_domains,
            "rss_feeds": list(rss_feeds) if isinstance(rss_feeds, (list, tuple)) else rss_feeds,
-           "companies": {} if companies is None else companies}
+           "companies": {} if companies is None else companies,
+           "letter_no_mobility_places": (list(letter_no_mobility_places)
+                                         if isinstance(letter_no_mobility_places, (list, tuple)) else letter_no_mobility_places),
+           "letter_mobility_text": {} if letter_mobility_text is None else letter_mobility_text}
     try:
         return TypeAdapter(Settings).validate_python(raw)
     except ValidationError as error:
