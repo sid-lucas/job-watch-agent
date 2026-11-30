@@ -20,7 +20,8 @@ config.PROFILE_PATH = config.BASE_DIR / "tests" / "fixtures" / "profile_example.
 _FIXTURES = config.BASE_DIR / "tests" / "fixtures"
 config.TEMPLATES_DIR = _FIXTURES / "templates"                                          # fictitious
 config.CV_TEMPLATE_PATH = config.TEMPLATES_DIR / "CV.typ"
-config.CV_CATALOG_PATH = _FIXTURES / "cv_catalog_example.md"
+config.CATALOG_PATH = _FIXTURES / "catalog_example.md"
+config.OLD_CATALOG_PATH = _SESSION_DIR / "personal" / "cv_catalog.md"
 config.APPLICATIONS_DIR = _SESSION_DIR / "personal" / "applications"
 
 
@@ -28,7 +29,8 @@ config.APPLICATIONS_DIR = _SESSION_DIR / "personal" / "applications"
 def data_stays_out_of_reach():
     yield
     for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.PROFILE_PATH,
-                 config.CV_TEMPLATE_PATH, config.TEMPLATES_DIR, config.CV_CATALOG_PATH, config.APPLICATIONS_DIR):
+                 config.CV_TEMPLATE_PATH, config.TEMPLATES_DIR, config.CATALOG_PATH, config.OLD_CATALOG_PATH,
+                 config.APPLICATIONS_DIR):
         assert _REAL_DATA not in Path(path).resolve().parents, f"a test left a path in data/: {path}"
 
 

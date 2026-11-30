@@ -9,7 +9,9 @@ compiles with Typst and counts the pages; while there are
 more than CV_MAX_PAGES, the item ranked last is taken out (projects down to CV_MIN_PROJECTS, then
 skills that are not "toujours", never a category under its minimum) and the CV is compiled again.
 Before that, the code adds the "toujours" skills and completes a category under
-CV_MIN_SKILLS_PER_CATEGORY with the skills of the catalog that match the offer best (or leaves it out). Under CV_MIN_PROJECTS the CV fails with its reason.
+CV_MIN_SKILLS_PER_CATEGORY with the skills of the catalog that match the offer best (or leaves it out),
+and completes fewer than CV_MIN_PROJECTS valid projects with the projects that match the offer best.
+A catalog with fewer projects than that: the CV fails with its reason.
 
 Output: data/personal/applications/<date>_<company>_<title>/ (config.APPLICATIONS_DIR): CV.typ,
 CV.pdf and notes.md (items chosen, ignored, taken out to fit one page). Nothing is written elsewhere.
@@ -192,6 +194,20 @@ def check_choice(raw: dict, catalog: Catalog) -> Selection:
     return Selection(projects=projects, skills=skills, ignored=ignored)
 
 
+def complete_projects(selection: Selection, catalog: Catalog, offer: dict, results: list[Matched]) -> Selection:
+    """Fewer than CV_MIN_PROJECTS valid projects chosen: completed with the projects of the catalog that
+    match the offer best (the same keyword hint), each addition reported."""
+    projects, changes = list(selection.projects), list(selection.changes)
+    for project, found in ranked_projects(offer, results, catalog):
+        if len(projects) >= config.CV_MIN_PROJECTS:
+            break
+        if project not in projects:
+            projects.append(project)
+            changes.append(f"project {project.id}: added by the code to reach {config.CV_MIN_PROJECTS} projects "
+                           f"(matches: {', '.join(found) or '-'})")
+    return selection.model_copy(update={"projects": projects, "changes": changes})
+
+
 def ranked_skills(offer: dict, results: list[Matched], skills: list[Skill]) -> list[tuple[Skill, list[str]]]:
     """Skills with the keywords that match the offer, most matches first (same score as the projects)."""
     text = offer_words(offer, results)
@@ -299,7 +315,7 @@ def notes(offer: dict, result: CvResult) -> str:
     if s.ignored:
         lines += ["", "## Ignored", *[f"- {line}" for line in s.ignored]]
     if s.changes:
-        lines += ["", "## Skills completed by the code", *[f"- {line}" for line in s.changes]]
+        lines += ["", "## Completed by the code", *[f"- {line}" for line in s.changes]]
     if result.removed:
         lines += ["", "## Taken out to fit one page", *[f"- {line}" for line in result.removed]]
     return "\n".join(lines) + "\n"
@@ -313,10 +329,11 @@ def make_cv(offer: dict, results: list[Matched], catalog: Catalog, template: str
         raw, model = ask_choice(offer, results, catalog, log)
     except LocalCallFailed as failure:
         return CvResult(selection=Selection(projects=[], skills=[]), failure=f"choice failed ({failure.reason})")
-    selection = complete_skills(check_choice(raw, catalog), catalog, offer, results)
+    selection = complete_skills(complete_projects(check_choice(raw, catalog), catalog, offer, results),
+                                catalog, offer, results)
     result = CvResult(selection=selection, model=model)
-    if len(selection.projects) < config.CV_MIN_PROJECTS:
-        return result.model_copy(update={"failure": f"{len(selection.projects)} valid project(s) chosen, at least "
+    if len(selection.projects) < config.CV_MIN_PROJECTS:            # the catalog itself has too few
+        return result.model_copy(update={"failure": f"{len(catalog.projects)} project(s) in the catalog, at least "
                                                     f"CV_MIN_PROJECTS ({config.CV_MIN_PROJECTS}) are needed"})
     if dry_run:
         return result

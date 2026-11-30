@@ -3,7 +3,7 @@
 The offer needs its stored requirements and its matching (scripts/match_offers.py). Everything that
 reads personal data runs on local models (MATCH_CHAIN, LETTER_LOCAL_CHAIN); a cloud model in one of
 them stops the program before anything.
-- CV: the local model chooses projects and skills of data/personal/cv_catalog.md by id; the code
+- CV: the local model chooses projects and skills of data/personal/catalog.md by id; the code
   inserts their exact text into data/personal/templates/CV.typ and keeps it on one page.
 - Letter: the code fills the address, date, title, reference. The company paragraph and the growth
   sentence are written from the ad only (public data: LETTER_PUBLIC_CHAIN, cloud first). The

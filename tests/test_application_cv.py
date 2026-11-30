@@ -191,11 +191,23 @@ def test_toujours_in_the_catalog():
                          "- always: yes").skills[0].always
 
 
-def test_fewer_projects_than_the_minimum_fail_before_anything_is_written(monkeypatch, tmp_path):
+def test_fewer_valid_projects_than_the_minimum_are_completed_by_the_keyword_hint(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
     fake_choice(monkeypatch, choice(["log-tool", "ghost"], []))
-    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(10))
-    assert result.failure == "1 valid project(s) chosen, at least CV_MIN_PROJECTS (2) are needed"
+    result = cv.make_cv(OFFER, RESULTS, CATALOG, TEMPLATE, compile_pdf=FakeTypst(10), today=date(2026, 12, 1))
+    assert result.failure == "" and [p.id for p in result.selection.projects] == ["log-tool", "detection-lab"]
+    assert "ghost: not a project of the catalog" in result.selection.ignored
+    added = "project detection-lab: added by the code to reach 2 projects (matches: SIEM, SOC)"
+    assert added in result.selection.changes
+    assert f"## Completed by the code\n- {added}" in (result.folder / "notes.md").read_text(encoding="utf-8")
+
+
+def test_a_catalog_with_too_few_projects_fails_before_anything_is_written(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    small = parse_catalog("## Projets\n### a\n- ligne: - *A*\n")
+    fake_choice(monkeypatch, choice(["a"], []))
+    result = cv.make_cv(OFFER, RESULTS, small, TEMPLATE, compile_pdf=FakeTypst(10))
+    assert result.failure == "1 project(s) in the catalog, at least CV_MIN_PROJECTS (2) are needed"
     assert not (tmp_path / "applications").exists()
 
 
@@ -363,3 +375,14 @@ def test_step_3_code_has_no_way_to_a_cloud_model():
                 # the default chain (MATCH_CHAIN) or the letter's local chain, never another one
                 assert all(isinstance(c, ast.Attribute) and c.attr == "LETTER_LOCAL_CHAIN" for c in chains), \
                     f"{path.name} passes another chain to local_call"
+
+
+def test_the_former_catalog_name_is_refused_with_a_clear_message(monkeypatch, tmp_path):
+    old, new = tmp_path / "cv_catalog.md", tmp_path / "catalog.md"
+    old.write_text("## Projets\n### a\n- ligne: - *A*\n", encoding="utf-8")
+    monkeypatch.setattr(config, "CATALOG_PATH", new)
+    monkeypatch.setattr(config, "OLD_CATALOG_PATH", old)
+    with pytest.raises(SystemExit, match=f"rename {old} to catalog.md"):
+        read_catalog()
+    new.write_text("## Projets\n### b\n- ligne: - *B*\n", encoding="utf-8")       # both: the new one is read
+    assert [p.id for p in read_catalog().projects] == ["b"]

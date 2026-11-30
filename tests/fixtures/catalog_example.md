@@ -1,4 +1,4 @@
-# Catalogue du CV (exemple fictif, pour les tests)
+# Catalogue (exemple fictif, pour les tests) : CV et lettre de motivation
 
 Chaque entrée commence par "### id" (lettres minuscules, chiffres, - ou _). Le texte de "ligne" et
 d'"élément" est inséré tel quel dans le modèle Typst. "lettre" : une phrase de la lettre de motivation,

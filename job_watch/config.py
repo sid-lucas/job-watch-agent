@@ -110,7 +110,8 @@ MATCH_BLOCKING_YEARS_MARGIN = 1     # min_years above the total experience + thi
 # items of the catalog by id, the code inserts their exact text into the Typst template.
 TEMPLATES_DIR = PERSONAL_DIR / "templates"
 CV_TEMPLATE_PATH = TEMPLATES_DIR / "CV.typ"
-CV_CATALOG_PATH = PERSONAL_DIR / "cv_catalog.md"
+CATALOG_PATH = PERSONAL_DIR / "catalog.md"     # projects, skills and letter sentences: CV and letter
+OLD_CATALOG_PATH = PERSONAL_DIR / "cv_catalog.md"     # its former name: refused with a clear message
 APPLICATIONS_DIR = PERSONAL_DIR / "applications"     # nothing of step 3 is written elsewhere
 CV_MAX_PROJECTS = 4
 CV_MIN_PROJECTS = 2         # fewer to fit one page: the CV fails with its reason

@@ -1,7 +1,7 @@
-"""The CV catalog (config.CV_CATALOG_PATH, Markdown) and the Typst templates: personal data, read
+"""The catalog (config.CATALOG_PATH, Markdown: CV and letter) and the Typst templates: personal data, read
 only at run time and only while MATCH_CHAIN holds local models only.
 
-Format of the catalog (see tests/fixtures/cv_catalog_example.md):
+Format of the catalog (see tests/fixtures/catalog_example.md):
 
     ## Projets
     ### detection-lab
@@ -160,9 +160,12 @@ def _read(path: Path, what: str) -> str:
 
 def read_catalog() -> Catalog:
     try:
-        return parse_catalog(_read(config.CV_CATALOG_PATH, "CV catalog (see tests/fixtures/cv_catalog_example.md)"))
+        if not config.CATALOG_PATH.is_file() and config.OLD_CATALOG_PATH.is_file():
+            raise SystemExit(f"The catalog is now {config.CATALOG_PATH.name} (CV and letter): rename "
+                             f"{config.OLD_CATALOG_PATH} to {config.CATALOG_PATH.name}")
+        return parse_catalog(_read(config.CATALOG_PATH, "catalog (see tests/fixtures/catalog_example.md)"))
     except CatalogError as error:
-        raise SystemExit(f"CV catalog {config.CV_CATALOG_PATH}: {error}") from None
+        raise SystemExit(f"Catalog {config.CATALOG_PATH}: {error}") from None
 
 
 def read_template(path: Path) -> str:
