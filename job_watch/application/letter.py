@@ -12,13 +12,31 @@ Tags filled by the code, without any model (this module, so far):
 The salutation is written in the template, always neutral; no contact of the ad is used.
 Every value is plain text made safe for Typst (document.typst_text): text from the web cannot run
 Typst code nor change the layout.
+
+Tags written by the local model, checked by the code (letter_texts.py): {{COMPANY_PARAGRAPH}},
+{{CONTRIBUTION_PARAGRAPH}}, {{GROWTH_SENTENCE}}. A text still refused is a hole: the mark of the
+language ("[À RÉDIGER : ...]"), bold and red, in its place; the PDF is produced and notes.md gives the
+reasons and the last refused version. One page: while the PDF has more than LETTER_MAX_PAGES pages,
+the texts are asked again with budgets times LETTER_SHRINK, LETTER_PAGE_RETRIES times at most; then
+the letter fails and its files are removed.
+Output: LETTER.typ, LETTER.pdf (names of the template) and a "Letter" section of notes.md, in the
+folder of the offer shared with the CV.
 """
+from collections.abc import Callable
 from datetime import date
+from pathlib import Path
 import unicodedata
 
+from pydantic import BaseModel
+
 from job_watch import config
-from job_watch.application.document import typst_lines, typst_text
-from job_watch.application.letter_lang import LetterLanguage
+from job_watch.application import document
+from job_watch.application.catalog import Catalog
+from job_watch.application.document import (Compiler, DocumentError, copy_assets, fill_tags, output_folder, page_count,
+                                             typst_lines, typst_text, update_notes)
+from job_watch.application.letter_lang import LetterLanguage, letter_template_path
+from job_watch.application.letter_texts import TEXTS, LetterTexts, write_texts
+from job_watch.matching.compare import Matched
 from job_watch.offers.criteria import Company
 
 CODE_TAGS = ("RECIPIENT_LINES", "DATE", "JOB_TITLE", "JOB_REFERENCE", "EMPLOYER_PHRASE")
@@ -60,3 +78,130 @@ def code_values(offer: dict, language: LetterLanguage, today: date | None = None
             "JOB_TITLE": typst_text(offer["title"]),
             "JOB_REFERENCE": typst_text(reference_text(reference, language)),
             "EMPLOYER_PHRASE": typst_text(employer_phrase(offer, language))}
+
+
+# ---------- the whole letter ----------
+
+def hole(tag: str, language: LetterLanguage) -> str:
+    """The visible mark of a text to write by hand: bold and red, in the language of the letter."""
+    mark = typst_text(language.missing_text.format(name=language.text_names[tag]))
+    return f'#text(fill: red, weight: "bold")[{mark}]'
+
+
+def render(template: str, offer: dict, texts: LetterTexts, language: LetterLanguage, today: date | None = None) -> str:
+    """The template with every tag filled: code values, accepted texts, a mark for each hole."""
+    written = {tag: typst_text(texts.texts[tag]) if tag in texts.texts else hole(tag, language) for tag in MODEL_TAGS}
+    return fill_tags(template, {**code_values(offer, language, today, texts.reference), **written}, "letter")
+
+
+def shrink(budgets: dict[str, tuple[int, int]]) -> dict[str, tuple[int, int]]:
+    """Word budgets times LETTER_SHRINK (at least 5 words, the minimum never above the maximum)."""
+    smaller = {}
+    for tag, (low, high) in budgets.items():
+        high = max(5, round(high * config.LETTER_SHRINK))
+        smaller[tag] = (min(max(1, round(low * config.LETTER_SHRINK)), high), high)
+    return smaller
+
+
+class PageTry(BaseModel):
+    budgets: dict[str, tuple[int, int]]
+    calls: int
+    pages: int | None = None
+
+
+class LetterResult(BaseModel):
+    texts: LetterTexts = LetterTexts()
+    tries: list[PageTry] = []       # one per version of the texts (shorter budgets each time)
+    pages: int | None = None
+    folder: Path | None = None
+    failure: str = ""
+
+    @property
+    def calls(self) -> int:
+        return sum(t.calls for t in self.tries)
+
+
+def letter_compiler(typ: Path, pdf: Path) -> None:
+    document.typst_compile(typ, pdf, config.TEMPLATES_DIR)
+
+
+def make_letter(offer: dict, results: list[Matched], profile: str, catalog: Catalog, template: str,
+                language: LetterLanguage, dry_run: bool = False, compile_pdf: Compiler = letter_compiler,
+                log: Callable[[str], None] = lambda line: None, today: date | None = None) -> LetterResult:
+    """Write (local model) and check the texts, then (unless dry_run) fill the template, compile and
+    keep the letter on one page."""
+    try:
+        fill_tags(template, {tag: "" for tag in LETTER_TAGS}, "letter")     # the template, before any call
+    except DocumentError as error:
+        return LetterResult(failure=str(error))
+    budgets, result = dict(config.LETTER_WORDS), LetterResult()
+    path = letter_template_path(language)
+    for number in range(config.LETTER_PAGE_RETRIES + 1):
+        if number:
+            budgets = shrink(budgets)
+            log(f"{result.pages} pages: texts asked again with shorter budgets "
+                + ", ".join(f"{tag} {low}-{high}" for tag, (low, high) in budgets.items()))
+        texts = write_texts(offer, results, profile, catalog, language, budgets=budgets, log=log)
+        result = result.model_copy(update={"texts": texts, "tries": [*result.tries, PageTry(budgets=budgets,
+                                                                                               calls=texts.calls)]})
+        if texts.failure:
+            return result.model_copy(update={"failure": texts.failure})
+        if dry_run:
+            return result
+        try:
+            folder = output_folder(offer, today)
+            folder.mkdir(parents=True, exist_ok=True)
+            copy_assets(folder, path)
+            typ, pdf = folder / path.name, folder / path.with_suffix(".pdf").name
+            typ.write_text(render(template, offer, texts, language, today), encoding="utf-8")
+            compile_pdf(typ, pdf)
+            pages = page_count(pdf)
+        except DocumentError as error:
+            return result.model_copy(update={"failure": str(error)})
+        result.tries[-1].pages = pages
+        result = result.model_copy(update={"pages": pages, "folder": folder})
+        if pages <= config.LETTER_MAX_PAGES:
+            update_notes(folder, notes(offer, result, language))
+            return result
+    for name in (path.name, path.with_suffix(".pdf").name):
+        (folder / name).unlink(missing_ok=True)                 # never a letter longer than one page
+    result = result.model_copy(update={"failure": f"still {result.pages} pages after {config.LETTER_PAGE_RETRIES} "
+                                                  f"shorter versions of the texts"})
+    update_notes(folder, notes(offer, result, language))
+    return result
+
+
+# ---------- notes.md ----------
+
+def notes(offer: dict, result: LetterResult, language: LetterLanguage) -> str:
+    texts = result.texts
+    lines = [f"# Letter: {offer['title']} @ {offer['company']}", "", f"Model: {texts.model or '-'}",
+             f"Calls: {result.calls}", f"Pages: {result.pages}",
+             f"Reference: {texts.reference or '- (' + (texts.reference_note or 'none') + ')'}"]
+    if result.failure:
+        lines += ["", f"FAILED: {result.failure}"]
+    if texts.holes:
+        lines += ["", f"INCOMPLETE: {len(texts.holes)} text(s) to write, marked "
+                      f"{language.missing_text.format(name='...')!r} in the PDF"]
+    lines += ["", "## Texts"]
+    last = {c.tag: c for attempt in texts.attempts for c in attempt.checks}
+    for tag in TEXTS:
+        check = last.get(tag)
+        status = "accepted" if tag in texts.texts else "TO WRITE"
+        lines += ["", f"### {tag}: {status}", f"Sources: {', '.join(check.sources) if check else '-'}"]
+        if tag in texts.texts:
+            lines += ["", texts.texts[tag]]
+    if texts.holes:
+        lines += ["", "## Holes (texts to write)"]
+        for check in texts.holes:
+            lines += ["", f"### {check.tag}", "Refused because:", *[f"- {p}" for p in check.problems],
+                      "", "Last refused version:", "", check.text or "(empty)"]
+    lines += ["", "## Checks"]
+    for number, page_try in enumerate(result.tries, 1):
+        budgets = ", ".join(f"{tag} {low}-{high}" for tag, (low, high) in page_try.budgets.items())
+        lines += ["", f"Version {number}: budgets {budgets}; {page_try.calls} call(s); pages {page_try.pages or '-'}"]
+    for attempt in texts.attempts:
+        lines += ["", f"Call {attempt.number} ({attempt.model}), last version:"]
+        lines += [f"- {c.tag}: " + ("ok" if not c.problems else "refused: " + "; ".join(c.problems))
+                  for c in attempt.checks]
+    return "\n".join(lines) + "\n"

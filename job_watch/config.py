@@ -124,7 +124,10 @@ CV_CHOICE_MAX_TOKENS = 8000
 LETTER_LANGUAGE = "fr"
 # Words of each text written by the local model (min, max); the growth text is one sentence
 LETTER_WORDS = {"COMPANY_PARAGRAPH": (40, 60), "CONTRIBUTION_PARAGRAPH": (70, 100), "GROWTH_SENTENCE": (6, 30)}
-LETTER_MAX_RETRIES = 2      # new calls after texts refused by the checks; then the letter fails
+LETTER_MAX_RETRIES = 2      # new calls after texts refused by the checks; then a visible hole in the letter
+LETTER_MAX_PAGES = 1
+LETTER_PAGE_RETRIES = 2     # longer than LETTER_MAX_PAGES: the texts are asked again, shorter, this many times
+LETTER_SHRINK = 0.85        # factor of the word budgets at each of those tries
 LETTER_TIMEOUT = 300
 LETTER_MAX_TOKENS = 8000
 LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the local model (its context is limited)

@@ -135,9 +135,11 @@ def test_a_term_shaped_like_a_tool_must_be_in_the_sources(monkeypatch):
     text = COMPANY_TEXT.replace("ajoute un projet concret", "ajoute un projet concret avec PyTorch et S3")
     fake_model(monkeypatch, answer(company=text), answer(company=text), answer(company=text))
     result = write()
-    assert result.failure.startswith("still refused after 3 calls: COMPANY_PARAGRAPH")
-    assert "'PyTorch' is not in the quotes given" in result.failure and "'S3' is not in" in result.failure
-    assert COMPANY not in result.texts                                             # never kept
+    assert result.failure == "" and result.calls == 3 and [h.tag for h in result.holes] == [COMPANY]
+    problems = result.holes[0].problems
+    assert any("'PyTorch' is not in the quotes given" in p for p in problems) and any("'S3' is not in" in p for p in problems)
+    assert COMPANY not in result.texts and result.holes[0].text == text          # a hole: never kept, last version given
+    assert set(result.texts) == {CONTRIBUTION, GROWTH}
 
 
 def test_shapes_and_exceptions_of_technical_terms():
@@ -174,7 +176,7 @@ def test_smaller_budgets_are_used_by_the_prompt_and_the_checks(monkeypatch):
     budgets = {COMPANY: (30, 45), CONTRIBUTION: (50, 70), GROWTH: (6, 20)}
     result = write(budgets=budgets)
     assert "30 to 45 words" in calls[0]["messages"][0][1]
-    assert "words, 30 to 45 expected" in result.failure
+    assert any("words, 30 to 45 expected" in p for h in result.holes for p in h.problems)
 
 
 # ---------- restraint, element by element ----------

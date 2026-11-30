@@ -13,7 +13,8 @@ the profile. It answers, in one structured output (LetterDraft):
 - growth_sentence: quotes of the ad used, then one sentence.
 The code checks every text (letter_checks.py); the refused ones are asked again with the precise
 reasons, the accepted ones are kept as they are, LETTER_MAX_RETRIES new calls at most. A text still
-refused then fails the letter: a letter is never written with a refused text.
+refused then is a hole: never kept, its last refused version and reasons are given back (holes) for
+the user to write it; the letter shows a visible mark in its place.
 """
 from collections.abc import Callable
 import json
@@ -90,7 +91,12 @@ class LetterTexts(BaseModel):
     reference_note: str = ""    # why there is none
     attempts: list[Attempt] = []
     model: str = ""
-    failure: str = ""
+    holes: list[TextCheck] = []  # texts still refused after the new calls: last version, with the reasons
+    failure: str = ""           # no texts at all (no ad text, nothing to write about, a call failed)
+
+    @property
+    def calls(self) -> int:
+        return len(self.attempts)
 
 
 # ---------- prompt ----------
@@ -259,8 +265,8 @@ def retry_message(accepted: dict[str, str], refused: list[TextCheck]) -> str:
 def write_texts(offer: dict, results: list[Matched], profile: str, catalog: Catalog, language: LetterLanguage,
                 research: list[str] | None = None, budgets: dict[str, tuple[int, int]] | None = None,
                 log: Callable[[str], None] = lambda line: None) -> LetterTexts:
-    """The three texts (and the reference) of the letter, checked; failure set when a text is still
-    refused after LETTER_MAX_RETRIES new calls, or a call fails."""
+    """The three texts (and the reference) of the letter, checked. A text still refused after
+    LETTER_MAX_RETRIES new calls is a hole (never in texts); failure when a call fails."""
     budgets, research = budgets or config.LETTER_WORDS, research or []
     ad = (offer.get("description") or "").strip()[:config.LETTER_AD_MAX_CHARS]
     if not ad:
@@ -297,5 +303,5 @@ def write_texts(offer: dict, results: list[Matched], profile: str, catalog: Cata
             return result
         messages = [*messages[:2], ("assistant", json.dumps(raw, ensure_ascii=False)),
                     ("user", retry_message(result.texts, refused))]
-    still = "; ".join(f"{c.tag} ({', '.join(c.problems)})" for c in refused)
-    return result.model_copy(update={"failure": f"still refused after {config.LETTER_MAX_RETRIES + 1} calls: {still}"})
+    log("still refused after " + f"{config.LETTER_MAX_RETRIES + 1} calls: " + ", ".join(c.tag for c in refused))
+    return result.model_copy(update={"holes": refused})
