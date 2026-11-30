@@ -137,10 +137,12 @@ def run(args) -> None:
         raise SystemExit(f"No offer with id {args.offer_id} in {config.DB_PATH}")
     requirements = stored_requirements(offer)
     if not requirements:
-        raise SystemExit("No stored requirements for this offer: run scripts.match_offers on it first")
+        raise SystemExit(f"No stored requirements for offer {offer['id']}: run first "
+                         f"python -u -m scripts.match_offers --offer-id {offer['id']}")
     results, why = stored_results(offer, requirements, profile)
     if results is None:
-        raise SystemExit(f"No usable matching for this offer: {why}")
+        raise SystemExit(f"No usable matching for offer {offer['id']} ({why}): run first "
+                         f"python -u -m scripts.match_offers --offer-id {offer['id']}")
     print(f"#{offer['id']}  {offer['title']} @ {offer['company']}{'  (dry run: nothing written)' if args.dry_run else ''}")
     used = [f"CV: {local_names(config.MATCH_CHAIN)}"] if not args.letter_only else []
     used += [f"letter contribution: {local_names(config.LETTER_LOCAL_CHAIN)} (context {config.LETTER_LOCAL_NUM_CTX}), "

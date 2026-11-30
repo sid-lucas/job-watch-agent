@@ -125,11 +125,22 @@ LETTER_LANGUAGE = "fr"
 # Which data goes where: the company paragraph and the growth sentence read the ad only (public
 # data): cloud first, local fallback. The contribution paragraph reads the profile (personal data):
 # local models only, checked by llm.local_models() as MATCH_CHAIN (a cloud model stops the program).
-LETTER_PUBLIC_CHAIN = MODEL_CHAIN
+# Public texts: the larger models first (one call per letter, their small daily quota is enough), then
+# the lite ones, then the local fallback.
+LETTER_PUBLIC_CHAIN = [
+    ("gemini", "gemini-3.8-flash", True),
+    ("gemini", "gemini-3.6-flash", True),
+    ("gemini", "gemini-3-flash-preview", True),
+    ("gemini", "gemini-4-hydrogen", True),
+    ("gemini", "gemini-3.1-flash-lite", True),
+    ("gemini", "gemini-3.5-flash-lite", True),
+    ("ollama", "qwen3:8b", True),
+]
 LETTER_LOCAL_CHAIN = MATCH_CHAIN
 # Words of each text (min, max), accepted LETTER_WORDS_TOLERANCE words outside; the growth text is one sentence
 LETTER_WORDS = {"COMPANY_PARAGRAPH": (40, 60), "CONTRIBUTION_PARAGRAPH": (70, 100), "GROWTH_SENTENCE": (6, 30)}
 LETTER_WORDS_TOLERANCE = 5
+LETTER_MAX_SENTENCE_WORDS = 35  # public texts: a longer sentence is refused
 LETTER_MAX_RETRIES = 2      # new calls after texts refused by the checks; then a visible hole in the letter
 LETTER_RETRY_TEMPERATURE = 0.5  # temperature of those new calls (a new seed each), else the same answer comes back
 LETTER_MAX_PAGES = 1
@@ -139,9 +150,12 @@ LETTER_TIMEOUT = 300        # local calls
 # The local call of the contribution: its own context size (11 GB of VRAM; the matching keeps
 # OLLAMA_NUM_CTX). The prompt and the tokens generated (reasoning included) must fit in it: Ollama
 # would silently drop the start of a longer prompt. Checked before the call from an estimate of the
-# prompt (LETTER_TOKEN_CHARS characters per token, on the safe side for French).
+# prompt (LETTER_TOKEN_CHARS characters per token, on the safe side for French). Only part of the
+# profile is sent: the lines the matching linked to the requirements covered or partial, the
+# education and the projects sections.
 LETTER_LOCAL_NUM_CTX = 8192
-LETTER_LOCAL_MAX_TOKENS = 3000
+LETTER_LOCAL_MAX_TOKENS = 3000          # generated at most by a call with reasoning
+LETTER_LOCAL_MAX_TOKENS_NO_THINK = 800  # by a call without reasoning (MATCH_THINK off, or its fallback)
 LETTER_TOKEN_CHARS = 3
 LETTER_CLOUD_TIMEOUT = 90   # cloud calls of the public texts
 LETTER_MAX_TOKENS = 8000

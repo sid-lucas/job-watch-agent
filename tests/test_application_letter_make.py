@@ -258,3 +258,12 @@ def test_ollama_cloud_models_are_refused_by_the_local_guard_and_ollama_down_is_c
     monkeypatch.setattr(llm, "_installed_models", down)
     with pytest.raises(SystemExit, match="Ollama is not reachable \\(ConnectionError\\)"):
         llm.installed_local_model("gemma4:12b")
+
+
+def test_an_offer_without_matching_stops_with_the_command_to_run(monkeypatch, apply_offer):
+    monkeypatch.setattr(apply_offer, "stored_results", lambda offer, requirements, profile:
+                        (None, "not matched yet (run match_offers)"))
+    monkeypatch.setattr(apply_offer, "make_letter", lambda *a, **k: pytest.fail("the letter was started"))
+    with pytest.raises(SystemExit, match="No usable matching for offer 7 .*: run first python -u -m "
+                                         "scripts.match_offers --offer-id 7"):
+        apply_offer.main(["--offer-id", "7", "--letter-only", "--dry-run"])

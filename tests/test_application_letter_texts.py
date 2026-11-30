@@ -25,6 +25,7 @@ AD = ("Banque Fictive, Genève. Analyste SOC (80-100 %). Vous surveillez les ale
 OFFER = {"id": 7, "company": "Banque Fictive", "title": "Analyste SOC", "description": AD}
 RESULTS = [Matched(label="SIEM", kind="must", category="tool", verdict="covered", line=LINES["L11"]),
            Matched(label="Python", kind="must", category="skill", verdict="covered", line=LINES["L13"]),
+           Matched(label="Detection rules", kind="must", category="skill", verdict="covered", line=LINES["L12"]),
            Matched(label="Kubernetes", kind="must", category="tool", verdict="missing"),
            Matched(label="AWS", kind="nice", category="tool", verdict="partial", line=LINES["L24"])]
 
@@ -273,9 +274,9 @@ def test_mastery_is_refused_only_on_a_weak_element_of_the_line():
 
 
 def test_mastery_on_a_weak_line_cited_refuses_the_contribution(monkeypatch):
-    text = CONTRIBUTION_TEXT.replace("Je peux donc", "Je maîtrise aussi Java. Je peux donc")
-    fake_models(monkeypatch, local=[local_answer(text, lines=("L10", "L11", "L12", "L13", "L25")), local_answer()])
-    assert any("'maîtrise' about java" in p for p in problems_of(write(), CONTRIBUTION))
+    text = CONTRIBUTION_TEXT.replace("Je peux donc", "Je maîtrise aussi Docker. Je peux donc")
+    fake_models(monkeypatch, local=[local_answer(text, lines=("L10", "L11", "L12", "L13", "L17")), local_answer()])
+    assert any("'maîtrise' about docker" in p for p in problems_of(write(), CONTRIBUTION))
 
 
 # ---------- sources and reference ----------
@@ -312,7 +313,7 @@ def test_failures(monkeypatch):
     monkeypatch.setattr(letter_texts, "local_call", lambda *a, **k: pytest.fail("contribution asked after a failure"))
     assert write().failure == "public call 1 failed (timeout)"
     assert write_texts({**OFFER, "description": ""}, RESULTS, PROFILE, FR).failure == "no ad text stored for this offer"
-    assert "nothing to write about" in write_texts(OFFER, RESULTS[2:], PROFILE, FR).failure
+    assert "nothing to write about" in write_texts(OFFER, RESULTS[3:], PROFILE, FR).failure
 
 
 def test_every_cloud_model_failing_falls_back_to_the_local_ones(monkeypatch):
@@ -369,3 +370,95 @@ def test_a_prompt_too_big_is_never_sent_and_says_what_is_too_big(monkeypatch):
     result = write()
     assert result.failure.startswith("the contribution prompt does not fit in LETTER_LOCAL_NUM_CTX (3500 tokens): ~")
     assert "generated (max) ~3000, rules and example ~" in result.failure and "profile ~" in result.failure
+
+
+# ---------- part of the profile sent, generation caps ----------
+
+def test_only_part_of_the_profile_is_sent_with_its_ids(monkeypatch):
+    _, local = fake_models(monkeypatch)
+    logged = []
+    write(log=logged.append)
+    profile = local[0]["messages"][1][1].split("<profile>\n")[1].split("\n</profile>")[0]
+    sent = [row.split(" ", 1)[0] for row in profile.splitlines()]
+    # linked by the matching (L11, L12, L13, L24 for the nice AWS) with the job they are under (L10),
+    # the education section (L7-L9) and the projects section (L16-L19); never the rest (Résumé, languages...)
+    assert sent == ["L7", "L8", "L9", "L10", "L11", "L12", "L13", "L16", "L17", "L18", "L19", "L24"]
+    assert "L3 [" not in profile and "nationalité" not in profile and "Langue maternelle" not in profile
+    assert any(line.startswith("profile lines sent: 12 of 30 (~") for line in logged)
+
+
+def test_unlinked_projects_are_left_out_first_when_too_big_then_a_failure_with_each_size(monkeypatch):
+    lines = list(LINES.values())
+    full = letter_texts.context_use(OFFER, letter_texts.shown_requirements(RESULTS),
+                                    letter_texts.sent_lines(RESULTS, lines), FR, config.LETTER_WORDS, lines)
+    monkeypatch.setattr(config, "LETTER_LOCAL_NUM_CTX", sum(full.values()) - 1)          # one token too many
+    _, local = fake_models(monkeypatch)
+    logged = []
+    assert write(log=logged.append).failure == ""
+    profile = local[0]["messages"][1][1].split("<profile>\n")[1]
+    assert "L16 [" not in profile and "L18 [" not in profile and "L19 [" not in profile      # projects not linked
+    assert "too big for the context: the projects not linked to a requirement are left out" in logged
+    monkeypatch.setattr(config, "LETTER_LOCAL_NUM_CTX", 3000)
+    fake_models(monkeypatch)
+    failure = write().failure
+    assert failure.startswith("the contribution prompt does not fit") and "profile ~" in failure and "degrees ~" in failure
+
+
+def test_the_generation_cap_follows_the_reasoning(monkeypatch):
+    _, local = fake_models(monkeypatch)
+    write()
+    assert config.MATCH_THINK and local[0]["max_tokens"] == config.LETTER_LOCAL_MAX_TOKENS == 3000
+    monkeypatch.setattr(config, "MATCH_THINK", False)
+    _, local = fake_models(monkeypatch)
+    logged = []
+    write(log=logged.append)
+    assert local[0]["max_tokens"] == config.LETTER_LOCAL_MAX_TOKENS_NO_THINK == 800
+    assert any("+ 800 generated at most" in line for line in logged)                     # the size check uses it too
+
+
+def test_the_fallback_without_reasoning_gets_the_smaller_cap(monkeypatch):
+    fake_public(monkeypatch, public_answer())
+    calls = []
+    def local(messages, max_tokens, timeout, think=False, **kwargs):
+        calls.append((think, max_tokens))
+        if think:
+            raise llm.LocalCallFailed("too long")
+        return json.dumps(local_answer(), ensure_ascii=False), "ollama:fake"
+    monkeypatch.setattr(letter_texts, "local_call", local)
+    assert write().failure == "" and calls == [(True, 3000), (False, 800)]
+
+
+def test_the_public_chain_starts_with_the_larger_models():
+    names = [model for _, model, _ in config.LETTER_PUBLIC_CHAIN]
+    assert names[:4] == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-4-hydrogen"]
+    assert set(names[4:6]) == {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite"} and config.LETTER_PUBLIC_CHAIN[-1][0] == "ollama"
+
+
+# ---------- public texts: French, about the job, short sentences ----------
+
+def test_english_in_a_public_text_is_refused_but_not_names(monkeypatch):
+    english = COMPANY_TEXT.replace("Dans une banque", "Join our team to build the future. Dans une banque")
+    named = COMPANY_TEXT.replace("Dans une banque", "Chez The Fictive Group, dans une banque")
+    fake_models(monkeypatch, public=[public_answer(company=english), public_answer(company=named)])
+    result = write()
+    assert problems_of(result, COMPANY) == ["words of another language (our, team, to, build, the): write everything "
+                                            "in the language of the letter; the words of the ad go in the quotes only"]
+    assert result.texts[COMPANY] == named and not result.holes
+
+
+def test_a_public_text_that_talks_about_the_candidate_is_refused(monkeypatch):
+    about_me = COMPANY_TEXT.replace("Dans une banque", "Ce poste correspond exactement à mon profil. Dans une banque")
+    fake_models(monkeypatch, public=[public_answer(company=about_me), public_answer()])
+    problems = problems_of(write(), COMPANY)
+    assert any(p.startswith("'mon profil': this text knows nothing of the candidate") for p in problems)
+    assert any(p.startswith("'correspond exactement'") for p in problems)
+
+
+def test_a_sentence_over_35_words_is_refused_in_a_public_text(monkeypatch):
+    long = ("Votre annonce décrit un travail concret qui consiste à surveiller les alertes d'un SIEM, à améliorer les "
+            "règles de détection, à automatiser les tâches répétitives et à participer à la mise en place d'une "
+            "plateforme cloud sur AWS dans une banque. Ce rôle donne du sens au travail.")
+    fake_models(monkeypatch, public=[public_answer(company=long), public_answer()])
+    first = long.split(". ")[0]
+    assert checks.word_count(first) > 35
+    assert f"sentence of {checks.word_count(first)} words, 35 at most: split it" in problems_of(write(), COMPANY)

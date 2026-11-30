@@ -141,6 +141,21 @@ def forbidden_problems(text: str, phrases: tuple[str, ...]) -> list[str]:
     return [f"forbidden phrase {phrase!r}" for phrase in phrases if has(phrase, text)]
 
 
+def foreign_word_problems(text: str, words: tuple[str, ...]) -> list[str]:
+    """Common words of another language written in lowercase: a capitalized word is a proper noun or
+    a tool name ("The Swatch Group", "Python"), never counted."""
+    listed = {w.casefold() for w in words}
+    found = list(dict.fromkeys(t for t in _TOKEN.findall(text) if t.islower() and t in listed))
+    return [f"words of another language ({', '.join(found)}): write everything in the language of the letter; "
+            f"the words of the ad go in the quotes only"] if found else []
+
+
+def sentence_problems(text: str, max_words: int) -> list[str]:
+    """Sentences longer than max_words words."""
+    long = [word_count(s) for s in sentences(text) if word_count(s) > max_words]
+    return [f"sentence of {count} words, {max_words} at most: split it" for count in long]
+
+
 # ---------- reference ----------
 
 def reference_problem(value: str, quote: str, ad: str) -> str:
