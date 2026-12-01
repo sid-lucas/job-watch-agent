@@ -53,3 +53,12 @@ def home_numbers() -> HomeNumbers:
     return HomeNumbers(total=counts["total"], kept=counts["kept"], shown=len(rows), rejected=counts["rejected"],
                        matched=len(matched), best=matched[0] if matched else None,
                        last_fetched=(counts["last_fetched"] or "")[:16] or None)
+
+
+def showing_line(shown: int, matched: int) -> str:
+    """What the offers table shows: the offers kept with a score of at least MIN_SCORE, out of every
+    offer stored (the others are hidden: rejected by the criteria, below the score, or not scored)."""
+    hidden = max(0, storage.summary()["total"] - shown)
+    offers = "offer" if shown == 1 else "offers"
+    return (f"Showing {shown} {offers} with score >= {config.MIN_SCORE} ({hidden} hidden) — "
+            f"{matched} matched, best match first; ! = blocking gap")

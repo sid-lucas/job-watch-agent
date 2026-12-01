@@ -15,7 +15,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Static
 
 from job_watch import config
-from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows
+from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows, showing_line
 from job_watch.tui.format import when
 from job_watch.tui.table import Column, OfferTable, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
 from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
@@ -115,8 +115,7 @@ class OffersScreen(TabScreen):
                                                    narrow_rows=[cells(r, True) for r in rows])
         matched = sum(r.match is not None for r in rows)
         self.query_one("#count", Static).update(Text(               # one line, cut in a narrow terminal
-            f"{len(rows)} kept offers with score >= {config.MIN_SCORE}, {matched} matched; best match first "
-            f"(! = blocking gap)", no_wrap=True, overflow="ellipsis"))
+            showing_line(len(rows), matched), no_wrap=True, overflow="ellipsis"))
 
 
 class PlannedScreen(TabScreen):

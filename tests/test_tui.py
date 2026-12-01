@@ -789,3 +789,27 @@ def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_show
             assert not footer_key(app, "m").has_class("-disabled") and label_color(app, "m") == enabled
             assert str(app.screen.query_one("#task-bar").render()) == ""
     asyncio.run(run())
+
+
+def test_offers_says_what_it_shows_and_how_many_are_hidden(databases, monkeypatch):
+    """5 offers stored: 3 shown (kept, score >= 20), 2 hidden (one below the score, one rejected)."""
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            line = str(app.screen.query_one("#count").render())
+            assert line == ("Showing 3 offers with score >= 20 (2 hidden) — 2 matched, best match first; "
+                            "! = blocking gap")
+            monkeypatch.setattr(config, "MIN_SCORE", 45)
+            await pilot.press("1", "2")                                          # read again when shown
+            await pilot.pause()
+            assert str(app.screen.query_one("#count").render()).startswith(
+                "Showing 1 offer with score >= 45 (4 hidden) — 0 matched")
+    asyncio.run(run())
+
+
+def test_the_showing_line_with_no_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
+    assert data.showing_line(0, 0).startswith("Showing 0 offers with score >= ")
+    assert "(0 hidden)" in data.showing_line(0, 0) and not (tmp_path / "none.db").exists()
