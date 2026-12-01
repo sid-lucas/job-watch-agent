@@ -6,6 +6,7 @@ read by matching/store.py, which checks MATCH_CHAIN first: the app shows persona
 from pydantic import BaseModel
 
 from job_watch import config
+from job_watch.matching.run import stored_matching
 from job_watch.matching.store import scores
 from job_watch.offers import storage
 
@@ -62,3 +63,40 @@ def showing_line(shown: int, matched: int) -> str:
     offers = "offer" if shown == 1 else "offers"
     return (f"Showing {shown} {offers} with score >= {config.MIN_SCORE} ({hidden} hidden) — "
             f"{matched} matched, best match first; ! = blocking gap")
+
+
+VERDICTS = ("covered", "partial", "missing", "unknown")
+
+
+class Preview(BaseModel):
+    """The panel next to the offers table: the offer in full, its scores, its requirements in brief."""
+    title: str
+    company: str
+    location: str
+    source: str
+    link: str
+    score: int | None
+    fetched: str
+    match: float | None = None
+    blocking: list[str] = []
+    counts: dict[str, dict[str, int]] = {}      # kind ("must", "nice") -> verdict -> number
+    missing: list[str] = []                     # must requirements missing (labels)
+    why_no_details: str = ""                    # why the requirements are not shown
+
+
+def preview(offer_id: int) -> Preview | None:
+    """The offer of this id, for the preview panel (None when it is not stored any more)."""
+    offer = storage.offer_by_id(offer_id)
+    if offer is None:
+        return None
+    match, blocking = scores().get((offer["company"], offer["key"]), (None, []))
+    found = Preview(title=offer["title"], company=offer["company"], location=offer.get("location") or "",
+                    source=offer.get("source") or "", link=offer.get("link") or offer.get("list_url") or "",
+                    score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking)
+    results, why = stored_matching(offer)
+    if results is None:
+        return found.model_copy(update={"why_no_details": why})
+    counts = {kind: {v: sum(r.kind == kind and r.verdict == v for r in results) for v in VERDICTS}
+              for kind in ("must", "nice")}
+    missing = [r.label for r in results if r.kind == "must" and r.verdict == "missing"]
+    return found.model_copy(update={"counts": counts, "missing": missing})

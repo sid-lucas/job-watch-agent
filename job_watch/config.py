@@ -33,6 +33,8 @@ TUI_TITLE_WIDTH = 45
 TUI_NOTE_WIDTH = 40
 # Note column of the Collect table: where the offers of each source went (a long sentence)
 TUI_SOURCE_NOTE_WIDTH = 100
+# Offers tab: the preview panel (40 % of the width) is shown from this terminal width, hidden below
+TUI_PREVIEW_MIN_WIDTH = 110
 # Below this width for Company and Title together, the First seen column shows the relative date
 # only ("2 weeks ago") to leave them more room
 TUI_TEXT_MIN_WIDTH = 30

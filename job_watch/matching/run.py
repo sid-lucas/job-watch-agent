@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from job_watch import config
-from job_watch.matching.compare import Matching, match_offer
+from job_watch.matching.compare import Matched, Matching, match_offer, stored_results
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import Extraction, requirements_of
 from job_watch.matching.store import scores
@@ -96,3 +96,13 @@ def match_with_profile(offers: list[dict], **callbacks) -> list[OfferRun]:
     """match_offers with the profile read here (it stops on a cloud model in MATCH_CHAIN): the terminal
     app runs the matching without ever holding the profile text. callbacks: those of match_offers."""
     return match_offers(offers, read_profile(), **callbacks)
+
+
+def stored_matching(offer: dict) -> tuple[list[Matched] | None, str]:
+    """The requirements of a stored offer judged from its stored answers (no call): (results, "") or
+    (None, why); for the terminal app, which never holds the profile text."""
+    from job_watch.matching.requirements import stored_requirements
+    requirements = stored_requirements(offer)
+    if not requirements:
+        return None, "not matched yet"
+    return stored_results(offer, requirements, read_profile())

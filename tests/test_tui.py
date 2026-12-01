@@ -31,6 +31,7 @@ def databases(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
     monkeypatch.setattr(config, "REGISTRY_PATH", tmp_path / "career_sites.json")
     monkeypatch.setattr(config, "GEMINI_USAGE_PATH", tmp_path / "gemini_usage.json")
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 10_000)                 # the table alone (see preview tests)
     from job_watch import quota
     quota.forget_current()
     config.REGISTRY_PATH.write_text(json.dumps({                                   # 2 career sites to collect
@@ -1552,4 +1553,62 @@ def test_add_a_company_says_when_the_local_model_answered_or_nothing_was_found(d
             assert screen.focused.id == "add-context"
             result, _ = await _ask(app, pilot, "Acme")
             assert result == NOT_IDENTIFIED + " (web search failed (ConnectionError))"
+    asyncio.run(run())
+
+
+def test_offers_preview_at_the_right_from_110_columns_and_p_shows_or_hides_it(databases, monkeypatch):
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+
+    async def run():
+        for width, shown in ((120, True), (100, False)):
+            app = JobWatchApp()
+            async with app.run_test(size=(width, 30)) as pilot:
+                await pilot.press("2")
+                await pilot.pause()
+                panel, table = app.screen.query_one("#preview"), app.screen.query_one("#offers")
+                assert panel.display is shown, width
+                if shown:
+                    row = app.screen.query_one("#offers-row").region
+                    assert panel.region.x > table.region.x and abs(panel.region.width - 0.4 * row.width) <= 2
+                await pilot.press("p")                                           # by hand
+                await pilot.pause()
+                assert panel.display is not shown
+                assert app.screen.max_scroll_y == 0
+    asyncio.run(run())
+
+
+def test_offers_preview_follows_the_selection_with_the_offer_in_full(monkeypatch, tmp_path):
+    """The real path with fake models: an offer matched, its requirements in brief; another not matched."""
+    from job_watch import llm
+    from job_watch.matching.profile import read_profile
+    from job_watch.matching.run import match_offers
+    from tests.test_matching_compare import Clients
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
+    monkeypatch.setattr(config, "MIN_SCORE", 20)
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(llm, "_client", Clients())
+    long_title = "Senior Python Engineer for the Security Platform of the Private Bank [Geneva] (80-100%)"
+    storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {"title": long_title, "description": "Strong Python skills.",
+                                                                    "link": "https://bank.example/jobs/a"},
+                         _offer("b", "Watch", 50, "2026-11-29")])
+    match_offers(storage.kept_offers()[:1], read_profile())
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            text = str(app.screen.query_one("#preview-text").render())
+            assert text.startswith(long_title + "\nBank · Geneva · career_site\nFirst seen 30 Nov 2026")  # in full
+            assert "Score 90   Match 100%" in text and "must 1 covered, 0 partial, 0 missing" in text
+            assert "https://bank.example/jobs/a" in text
+            await pilot.press("down")                                            # the selection moves
+            await pilot.pause()
+            text = str(app.screen.query_one("#preview-text").render())
+            assert text.startswith("Job [b]\nWatch") and "Match -" in text
+            assert "Requirements: not matched yet (Match tab)" in text
     asyncio.run(run())

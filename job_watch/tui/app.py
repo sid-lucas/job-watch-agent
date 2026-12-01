@@ -11,11 +11,11 @@ import json
 from rich.text import Text
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
-from textual.containers import VerticalScroll
-from textual.widgets import Static
+from textual.containers import Horizontal, VerticalScroll
+from textual.widgets import DataTable, Static
 
 from job_watch import config, quota
-from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows, showing_line
+from job_watch.tui.data import HomeNumbers, OfferRow, Preview, home_numbers, offer_rows, preview, showing_line
 from job_watch.tui.format import when
 from job_watch.tui.table import Column, OfferTable, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
 from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
@@ -86,19 +86,83 @@ class HomeScreen(TabScreen):
         self.query_one("#numbers", Static).update(home_text(self.app, home_numbers()))
 
 
+def preview_text(app: App, found: Preview | None) -> Text:
+    """The preview panel: the offer in full (plain text: titles from the web are never markup)."""
+    if found is None:
+        return Text("No offer selected.", style=tone(app, "foreground-muted", "dim"))
+    muted = tone(app, "foreground-muted", "dim")
+    text = Text(found.title + "\n", style="bold")
+    text.append(" · ".join(part for part in (found.company, found.location, found.source) if part) + "\n", style=muted)
+    text.append(f"First seen {when(found.fetched)}\n\n", style=muted)
+    text.append("Score ")
+    text.append(f"{found.score if found.score is not None else '-'}", style="bold")
+    text.append("   Match ")
+    text.append_text(match_cell(app, found.match, found.blocking))
+    text.append("\n")
+    for gap in found.blocking:
+        text.append(f"! {gap}\n", style=tone(app, "error"))
+    if found.counts:
+        for kind in ("must", "nice"):
+            counts = found.counts[kind]
+            if sum(counts.values()):
+                text.append(f"{kind:<5}", style=muted)
+                text.append(f"{counts['covered']} covered, {counts['partial']} partial, {counts['missing']} missing"
+                            + (f", {counts['unknown']} unknown" if counts["unknown"] else "") + "\n")
+        if found.missing:
+            text.append("Missing: " + ", ".join(found.missing[:5]) + ("…" if len(found.missing) > 5 else "") + "\n",
+                        style=tone(app, "warning"))
+    else:
+        text.append(f"Requirements: {found.why_no_details or '-'} (Match tab)\n", style=muted)
+    if found.link:
+        text.append(f"\n{found.link}", style=muted)
+    return text
+
+
 class OffersScreen(TabScreen):
     TAB = "offers"
     COLUMNS = [Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
                Column("Title", config.TUI_TITLE_WIDTH), Column("Source"), Column("First seen")]
+    BINDINGS = [Binding("p", "preview", "Preview")]
+
+    def __init__(self):
+        super().__init__()
+        self.preview_shown: bool | None = None      # None: by the width; True / False: chosen with p
 
     def body(self) -> ComposeResult:
         yield Static(id="count")
-        yield OfferTable(self.COLUMNS, id="offers")
+        with Horizontal(id="offers-row"):
+            yield OfferTable(self.COLUMNS, id="offers")
+            with VerticalScroll(id="preview"):
+                yield Static(id="preview-text")
 
     def on_mount(self) -> None:
         self.draw()
         self.query_one("#offers", OfferTable).focus()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
+
+    def on_resize(self) -> None:
+        self.place_preview()
+
+    def place_preview(self) -> None:
+        """40 % of the width from PREVIEW_MIN_WIDTH columns, hidden below; p shows or hides it."""
+        wide = self.size.width >= config.TUI_PREVIEW_MIN_WIDTH
+        self.query_one("#preview").display = wide if self.preview_shown is None else self.preview_shown
+
+    def action_preview(self) -> None:
+        shown = self.query_one("#preview").display
+        self.preview_shown = not shown
+        self.place_preview()
+        self.show_preview()
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        self.show_preview()
+
+    def show_preview(self) -> None:
+        if not self.query_one("#preview").display:
+            return
+        table = self.query_one("#offers", OfferTable)
+        key = table.keys[table.cursor_row] if table.keys and 0 <= table.cursor_row < len(table.keys) else None
+        self.query_one("#preview-text", Static).update(preview_text(self.app, preview(int(key)) if key else None))
 
     def on_screen_resume(self) -> None:
         """Read the offers again each time the tab is shown (a run may have changed them)."""
@@ -117,6 +181,8 @@ class OffersScreen(TabScreen):
         matched = sum(r.match is not None for r in rows)
         self.query_one("#count", Static).update(Text(               # one line, cut in a narrow terminal
             showing_line(len(rows), matched), no_wrap=True, overflow="ellipsis"))
+        self.place_preview()
+        self.show_preview()
 
 
 class PlannedScreen(TabScreen):
@@ -170,7 +236,10 @@ class JobWatchApp(App):
     #home-body { height: 1fr; }
     #numbers { height: auto; margin: 1 2; padding: 1 2; background: $surface; border: round $accent 40%; }
     #count { height: 1; margin: 1 2 0 2; color: $foreground-muted; }
-    #offers { height: 1fr; margin: 0 2; background: $surface; border: round $accent 40%; }
+    #offers-row { height: 1fr; margin: 0 2; }
+    #offers { height: 1fr; width: 1fr; background: $surface; border: round $accent 40%; }
+    #preview { width: 40%; height: 1fr; margin-left: 1; padding: 0 1; background: $surface;
+               border: round $accent 40%; }
     #offers:focus { border: round $accent; }
     .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
     .run-head { height: auto; margin: 1 2 0 2; }

@@ -128,3 +128,15 @@ def test_the_offers_waiting_to_be_matched(two_offers, monkeypatch):
     assert waiting_offers() == ([], 1)
     monkeypatch.setattr(config, "MIN_SCORE", 95)                                # both below the score now
     assert waiting_offers() == ([], 0)
+
+
+def test_the_stored_matching_of_an_offer_without_any_call(two_offers, monkeypatch):
+    from job_watch import llm
+    from job_watch.matching.profile import read_profile
+    from job_watch.matching.run import match_offers, stored_matching
+    offer = storage.kept_offers()[0]
+    assert stored_matching(offer) == (None, "not matched yet")                   # no requirements yet
+    match_offers([offer], read_profile())
+    monkeypatch.setattr(llm, "_client", lambda *a, **k: pytest.fail("no LLM call"))
+    results, why = stored_matching(storage.kept_offers()[0])
+    assert why == "" and [(r.label, r.kind, r.verdict) for r in results] == [("Python", "must", "covered")]
