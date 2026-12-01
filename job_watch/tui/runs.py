@@ -5,8 +5,8 @@ the item in progress first, with the loading indicator, then one row per finishe
 - Collect: the collection of scripts/collect.py (RSS feeds, career sites), the sources chosen here; one
   row per feed, company and step; stopped after the current company on request, what was collected is
   still saved. Written to the run journal (public run information), which is closed at its end.
-- Match: the N best offers compared with the profile (local models only); stopped after the current
-  offer on request. Its lines and results hold personal data: shown here only, never written to the
+- Match: the offers waiting to be matched (score of at least MIN_SCORE, not matched yet), best score
+  first, compared with the profile (local models only); stopped after the current offer on request. Its lines and results hold personal data: shown here only, never written to the
   run journal.
 
 The reporter lines go to the screen while a task runs (report.echo_to), never to the terminal.
@@ -23,12 +23,11 @@ from textual.events import Key
 from textual.widgets import ProgressBar, Static
 
 from job_watch import config, report
-from job_watch.matching.run import OfferRun, match_with_profile, top_offers
+from job_watch.matching.run import OfferRun, match_with_profile, waiting_offers
 from job_watch.offers.graph import build_graph, planned_steps
 from job_watch.tui.table import SPINNER_SECONDS, Column, OfferTable, match_cell, spinner_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
-MAX_TOP = 100
 COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
            Column("Time"), Column("Note", config.TUI_NOTE_WIDTH)]
 COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time"),
@@ -111,13 +110,22 @@ class RunScreen(TabScreen):
         self.task_changed()                     # a task may have started or ended in another tab
 
     def task_changed(self) -> None:
-        """Keys greyed in the footer, and the reason in clear next to the actions, while another tab runs
-        its long task."""
+        """Keys greyed in the footer, and the reason in clear next to the actions: another tab runs its long
+        task (warning color), or there is nothing to do (success color)."""
         super().task_changed()
-        reason = blocked_reason(self.app.task, self.KIND)
-        blocked = self.query_one("#run-blocked", Static)
-        blocked.update(Text(reason, style=tone(self.app, "warning")) if reason else "")
+        blocked, reason = self.query_one("#run-blocked", Static), self.reason()
+        color = "warning" if blocked_reason(self.app.task, self.KIND) else "success"
+        blocked.update(Text(reason, style=tone(self.app, color)) if reason else "")
         blocked.display = bool(reason)
+
+    def reason(self) -> str:
+        """Why the start keys do nothing now ("" when they work, or while this tab runs its own task)."""
+        if self.app.task:
+            return blocked_reason(self.app.task, self.KIND)
+        return self.nothing_to_do()
+
+    def nothing_to_do(self) -> str:
+        return ""
 
     def start_keys(self) -> set[str]:
         """The keys of the actions that start a task or change its settings."""
@@ -126,7 +134,7 @@ class RunScreen(TabScreen):
 
     def on_key(self, event: Key) -> None:
         """A greyed key pressed anyway: a short notification says why, instead of nothing."""
-        reason = blocked_reason(self.app.task, self.KIND)
+        reason = self.reason()
         if reason and event.key in self.start_keys():
             event.stop()
             self.notify(reason, severity="warning", timeout=4)
@@ -137,7 +145,7 @@ class RunScreen(TabScreen):
         if action == "stop":
             return True if self.running and not self.stop_requested.is_set() else None
         if action in self.START_ACTIONS:
-            return None if self.app.task else True
+            return None if self.app.task or self.reason() else True
         return True
 
     START_ACTIONS: tuple[str, ...] = ()
@@ -297,13 +305,13 @@ class CollectScreen(RunScreen):
 
 class MatchScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "match", "match", COLUMNS, "offer"
-    START_ACTIONS = ("match", "more", "less")
-    BINDINGS = [Binding("m", "match", "Match"), Binding("plus,equals_sign", "more", "+1"),
-                Binding("minus", "less", "-1"), Binding("s", "stop", "Stop after this offer")]
+    START_ACTIONS = ("match",)
+    BINDINGS = [Binding("m", "match", "Match"), Binding("s", "stop", "Stop after this offer")]
 
     def __init__(self):
         super().__init__()
-        self.top = config.TUI_MATCH_TOP
+        self.waiting: list[dict] = []           # offers waiting to be matched, best score first
+        self.without_text = 0                   # kept offers not matched that have no ad text
         self.runs: list[OfferRun] = []          # finished offers, in the order they finished
         self.stage = ""
         self.started = 0.0
@@ -311,18 +319,20 @@ class MatchScreen(RunScreen):
     def reset(self) -> None:
         self.runs, self.current = [], None
 
-    def action_more(self) -> None:
-        self.top = min(MAX_TOP, self.top + 1)
-        self.show_what()
+    def nothing_to_do(self) -> str:
+        return "" if self.waiting else f"All offers with score >= {config.MIN_SCORE} are matched."
 
-    def action_less(self) -> None:
-        self.top = max(1, self.top - 1)
-        self.show_what()
+    def on_screen_resume(self) -> None:
+        self.show_what()                        # a collect may have added offers
+        super().on_screen_resume()
 
     def action_match(self) -> None:
         if self.app.task:
             return
-        offers = top_offers(self.top)
+        self.show_what()
+        if not self.waiting:
+            return
+        offers = list(self.waiting)
         self.start(len(offers), f"Matching {len(offers)} offers...", lambda: self.worker(offers))
 
     def worker(self, offers: list[dict]) -> None:
@@ -364,6 +374,8 @@ class MatchScreen(RunScreen):
             self.end(f"Stopped after {len(runs)} of {total} offers: {matched} matched.")
         else:
             self.end(f"Done: {matched} of {total} offers matched.")
+        self.show_what()
+        self.task_changed()
 
     def current_start(self) -> float:
         return self.started
@@ -379,6 +391,11 @@ class MatchScreen(RunScreen):
         self.query_one("#run-results", OfferTable).show(rows, keys)
 
     def show_what(self) -> None:
+        """The offers waiting to be matched, read again (after a run, and each time the tab is shown)."""
+        self.waiting, self.without_text = waiting_offers()
+        count = len(self.waiting)
+        line = f"{count} {'offer' if count == 1 else 'offers'} waiting to be matched (score >= {config.MIN_SCORE})"
+        if self.without_text:
+            line += f"; {self.without_text} without ad text cannot be matched"
         self.query_one("#run-what", Static).update(Text(
-            f"m  Match the {self.top} best offers (score >= {config.MIN_SCORE}) against your profile, local "
-            f"models only (+/- to change the number)"))
+            f"{line}\nm  Match them, best score first, against your profile (local models only)"))

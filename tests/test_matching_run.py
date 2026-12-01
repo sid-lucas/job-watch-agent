@@ -103,9 +103,8 @@ def test_the_script_prints_exactly_what_it_printed_before(two_offers, capsys):
 
 def test_callbacks_in_order_and_the_run_stops_between_offers(two_offers):
     from job_watch.matching.profile import read_profile
-    from job_watch.matching.run import match_offers, top_offers
-    offers = top_offers(5)
-    assert [o["key"] for o in offers] == ["a", "b"] and top_offers(1)[0]["key"] == "a"
+    from job_watch.matching.run import match_offers
+    offers = storage.kept_offers()
     events = []
     runs = match_offers(offers, read_profile(), on_start=lambda i, o: events.append(("start", i, o["key"])),
                         on_requirements=lambda i, r: events.append(("requirements", i, r.status)),
@@ -116,3 +115,16 @@ def test_callbacks_in_order_and_the_run_stops_between_offers(two_offers):
     asked = []
     runs = match_offers(offers, read_profile(), on_done=lambda i, r: asked.append(i), stop=lambda: len(asked) == 1)
     assert len(runs) == 1 and asked == [0]                      # stopped after the current offer
+
+
+def test_the_offers_waiting_to_be_matched(two_offers, monkeypatch):
+    """a: ad text, not matched yet; b: no ad text (can never be matched); then a is matched."""
+    from job_watch.matching.profile import read_profile
+    from job_watch.matching.run import match_offers, waiting_offers
+    monkeypatch.setattr(config, "MIN_SCORE", 20)
+    waiting, without_text = waiting_offers()
+    assert [o["key"] for o in waiting] == ["a"] and without_text == 1
+    match_offers(waiting, read_profile())
+    assert waiting_offers() == ([], 1)
+    monkeypatch.setattr(config, "MIN_SCORE", 95)                                # both below the score now
+    assert waiting_offers() == ([], 0)

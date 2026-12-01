@@ -15,6 +15,7 @@ from job_watch import config
 from job_watch.matching.compare import Matching, match_offer
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import Extraction, requirements_of
+from job_watch.matching.store import scores
 from job_watch.offers import storage
 
 Status = Literal["no_text", "requirements_failed", "requirements_only", "no_requirement", "comparison_failed",
@@ -31,9 +32,14 @@ class OfferRun(BaseModel):
     match_seconds: float = 0.0
 
 
-def top_offers(n: int) -> list[dict]:
-    """The n best kept offers (score of at least MIN_SCORE), best score first, as scripts/show_offers.py."""
-    return storage.kept_offers(min_score=config.MIN_SCORE)[:n]
+def waiting_offers() -> tuple[list[dict], int]:
+    """The kept offers with a score of at least MIN_SCORE not matched yet (no stored match percent: never
+    matched, or the last match failed), best score first; and how many of them have no ad text (they can
+    never be matched: left out of the list)."""
+    matched = scores()
+    todo = [o for o in storage.kept_offers(min_score=config.MIN_SCORE) if (o["company"], o["key"]) not in matched]
+    with_text = [o for o in todo if (o.get("description") or "").strip()]
+    return with_text, len(todo) - len(with_text)
 
 
 def match_one(offer: dict, profile: str | None, refresh: bool = False,

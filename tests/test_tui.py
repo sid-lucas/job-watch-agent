@@ -395,22 +395,43 @@ async def _collect(app, pilot):
     return app.screen
 
 
-def test_match_n_starts_from_the_config_and_changes_with_plus_and_minus(databases, monkeypatch):
-    monkeypatch.setattr(config, "TUI_MATCH_TOP", 2)
+@pytest.fixture
+def three_waiting(monkeypatch):
+    """Match sees the 3 shown offers as waiting (the fake match below does not read their ad text)."""
+    from job_watch.tui import runs
+    monkeypatch.setattr(runs, "waiting_offers", lambda: (storage.kept_offers(min_score=config.MIN_SCORE)[:3], 0))
+
+
+def test_match_counts_the_offers_waiting_and_greys_m_when_all_are_matched(databases, monkeypatch):
+    """Shown: a (50, no ad text), b and c (matched); f (60, with ad text) is added: 1 waiting."""
+    storage.save_offers([_offer("f", "Bank", 60, "2026-11-30") | {"description": "Strong Python skills."}])
 
     async def run():
         app = JobWatchApp()
-        async with app.run_test(size=(120, 30)) as pilot:
+        async with app.run_test(size=(140, 30)) as pilot:
             screen = await _match(app, pilot)
-            assert screen.top == 2 and "Match the 2 best offers (score >= 20)" in str(screen.query_one("#run-what").render())
-            await pilot.press("plus", "plus", "minus")
-            assert screen.top == 3
-            await pilot.press(*["minus"] * 5)
-            assert screen.top == 1                                               # never below 1
+            what = str(screen.query_one("#run-what").render())
+            assert what.splitlines() == [
+                "1 offer waiting to be matched (score >= 20); 1 without ad text cannot be matched",
+                "m  Match them, best score first, against your profile (local models only)"]
+            assert screen.check_action("match", ()) is True and not screen.query_one("#run-blocked").display
+            assert [o["key"] for o in screen.waiting] == ["f"]
+            store.save("Bank", "f", {}, "m", "p", 75.0, [])                      # matched meanwhile
+            await pilot.press("1", "4")                                          # read again when shown
+            await pilot.pause()
+            assert str(screen.query_one("#run-what").render()).startswith("0 offers waiting to be matched")
+            blocked = screen.query_one("#run-blocked")
+            assert screen.check_action("match", ()) is None and blocked.display
+            assert str(blocked.render()) == "All offers with score >= 20 are matched."
+            assert tone(app, "success").lower() in str(blocked.render().spans[0].style).lower()
+            await pilot.press("m")
+            await pilot.pause()
+            assert not screen.running and [n.message for n in app._notifications] == [
+                "All offers with score >= 20 are matched."]
     asyncio.run(run())
 
 
-def test_match_match_runs_in_a_worker_with_progress_last_three_lines_and_results(databases, monkeypatch):
+def test_match_match_runs_in_a_worker_with_progress_last_three_lines_and_results(databases, three_waiting, monkeypatch):
     from job_watch.tui import runs
     monkeypatch.setattr(runs, "match_with_profile", _fake_match())
 
@@ -438,7 +459,7 @@ def test_match_match_runs_in_a_worker_with_progress_last_three_lines_and_results
     asyncio.run(run())
 
 
-def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(databases, monkeypatch):
+def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(databases, three_waiting, monkeypatch):
     import threading
     import time
     from job_watch.tui import runs
@@ -469,9 +490,7 @@ def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
                 await pilot.pause(0.1)
                 frames.add(str(table.get_row_at(0)[0]))
             assert len(frames) > 1 and frames <= set(SPINNER)                    # it turns
-            assert screen.check_action("more", ()) is None and screen.check_action("stop", ()) is True
-            await pilot.press("plus")
-            assert screen.top == config.TUI_MATCH_TOP                           # no change during a run
+            assert screen.check_action("stop", ()) is True
             await pilot.press("s")
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -481,7 +500,7 @@ def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
     asyncio.run(run())
 
 
-def test_match_shows_why_a_match_cannot_run(databases, monkeypatch):
+def test_match_shows_why_a_match_cannot_run(databases, three_waiting, monkeypatch):
     from job_watch.tui import runs
 
     def refused(offers, **callbacks):
@@ -523,10 +542,8 @@ def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
             await pilot.pause()
             row = [str(c) for c in screen.query_one("#run-results").get_row_at(0)]
             assert row[:3] == ["100%", "Bank", "Job [a]"] and row[4] == ""
-            await pilot.press("m")                                               # again: the stored answers
-            await app.workers.wait_for_complete()
-            await pilot.pause()
-            assert str(screen.query_one("#run-results").get_row_at(0)[4]) == "stored"
+            assert str(screen.query_one("#run-what").render()).startswith("0 offers waiting")    # read again
+            assert screen.check_action("match", ()) is None                      # nothing left to match
     asyncio.run(run())
     assert store.scores() == {("Bank", "a"): (100.0, [])}
 
@@ -696,7 +713,7 @@ def test_the_palette_is_shown_as_settings_at_the_right_of_the_footer(databases):
     asyncio.run(run())
 
 
-def test_one_long_task_at_a_time_in_the_whole_app(databases, monkeypatch):
+def test_one_long_task_at_a_time_in_the_whole_app(databases, three_waiting, monkeypatch):
     import threading
     import time
     from job_watch.tui import runs
@@ -731,7 +748,7 @@ def test_one_long_task_at_a_time_in_the_whole_app(databases, monkeypatch):
     asyncio.run(run())
 
 
-def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_shows_the_task(databases, monkeypatch):
+def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_shows_the_task(databases, three_waiting, monkeypatch):
     import threading
     import time
     from textual.widgets._footer import FooterKey
