@@ -1,4 +1,4 @@
-"""The terminal app (Textual), keyboard only. Lot 1: the home screen and the offers table, read only.
+"""The terminal app (Textual), keyboard only: tabs 1 Home, 2 Watch, 3 Offers, 4 Generate, 5 Settings.
 
     python -m job_watch.tui
 
@@ -14,7 +14,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.color import Color, ColorParseError
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Header, Static
+from textual.widgets import DataTable, Footer, Header, Static, Tab, Tabs
 
 from job_watch import config
 from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows
@@ -93,13 +93,45 @@ def match_cell(app: App, match: float | None, blocking: list[str]) -> Text:
                 justify="right")
 
 
-class HomeScreen(Screen):
-    BINDINGS = [Binding("o", "app.push_screen('offers')", "Offers"), Binding("q", "app.quit", "Quit")]
+# The tabs, always shown at the top: (mode, label); the key of each one is its number
+TABS = (("home", "Home"), ("watch", "Watch"), ("offers", "Offers"), ("generate", "Generate"), ("settings", "Settings"))
+
+
+class TabBar(Tabs):
+    """The tabs of the app, for display (the number keys switch tabs; the bar never takes the focus)."""
+
+    def __init__(self, active: str):
+        super().__init__(*(Tab(f"{number} {label}", id=f"tab-{mode}") for number, (mode, label) in enumerate(TABS, 1)),
+                         active=f"tab-{active}")
+        self.can_focus = False
+
+
+class TabScreen(Screen):
+    """A screen at the root of a tab: header, tab bar, its body, footer."""
+    TAB = ""
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static(id="numbers")
+        yield TabBar(self.TAB)
+        yield from self.body()
         yield Footer()
+
+    def body(self) -> ComposeResult:
+        yield from ()
+
+    def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
+        """A tab chosen with the mouse: the same as its number key."""
+        event.stop()
+        mode = (event.tab.id or "").removeprefix("tab-")
+        if mode and mode != self.app.current_mode:
+            self.app.switch_mode(mode)
+
+
+class HomeScreen(TabScreen):
+    TAB = "home"
+
+    def body(self) -> ComposeResult:
+        yield Static(id="numbers")
 
     def on_mount(self) -> None:
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
@@ -131,14 +163,12 @@ def cut(text: str, width: int) -> Text:
     return cell
 
 
-class OffersScreen(Screen):
-    BINDINGS = [Binding("escape", "app.pop_screen", "Back"), Binding("q", "app.quit", "Quit")]
+class OffersScreen(TabScreen):
+    TAB = "offers"
 
-    def compose(self) -> ComposeResult:
-        yield Header()
+    def body(self) -> ComposeResult:
         yield Static(id="count")
         yield DataTable(id="offers", cursor_type="row")
-        yield Footer()
 
     def on_mount(self) -> None:
         self.draw()
@@ -146,6 +176,10 @@ class OffersScreen(Screen):
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
 
     def on_resize(self) -> None:
+        self.draw()
+
+    def on_screen_resume(self) -> None:
+        """Read the offers again each time the tab is shown (a run may have changed them)."""
         self.draw()
 
     def table_width(self) -> int:
@@ -186,9 +220,37 @@ class OffersScreen(Screen):
             f"(! = blocking gap)"))
 
 
+class PlannedScreen(TabScreen):
+    """A tab not built yet: says what it will hold."""
+    PLANNED = ""
+
+    def body(self) -> ComposeResult:
+        yield Static(self.PLANNED, classes="planned")
+
+
+class WatchScreen(PlannedScreen):
+    TAB, PLANNED = "watch", "Collect, match the best offers, search new companies (coming next)."
+
+
+class GenerateScreen(PlannedScreen):
+    TAB, PLANNED = "generate", "CV and cover letter for the selected offers (coming later)."
+
+
+class SettingsScreen(PlannedScreen):
+    TAB, PLANNED = "settings", "Your settings and documents, opened in your editor (coming later)."
+
+
 class JobWatchApp(App):
     TITLE = "job-watch"
-    SCREENS = {"home": HomeScreen, "offers": OffersScreen}
+    # One mode per tab, each with its own stack of screens: a screen opened on top (offer detail,
+    # confirmation) stays in its tab, and Esc only closes such a screen
+    MODES = {"home": HomeScreen, "watch": WatchScreen, "offers": OffersScreen, "generate": GenerateScreen,
+             "settings": SettingsScreen}
+    DEFAULT_MODE = "home"
+    BINDINGS = [*(Binding(str(number), f"app.switch_mode('{mode}')", label, show=False)
+                  for number, (mode, label) in enumerate(TABS, 1)),
+                Binding("escape", "close", "Back", show=False),
+                Binding("q", "quit", "Quit")]
     # Sober look: neutral background, one accent color (focus), thin rounded borders
     CSS = """
     Screen { background: $background; }
@@ -196,6 +258,8 @@ class JobWatchApp(App):
     #count { margin: 1 2 0 2; color: $foreground-muted; }
     #offers { margin: 0 2 1 2; background: $surface; border: round $accent 40%; }
     #offers:focus { border: round $accent; }
+    TabBar { margin: 0 1; }
+    .planned { margin: 1 2; color: $foreground-muted; }
     """
 
     theme_loaded = False
@@ -205,7 +269,11 @@ class JobWatchApp(App):
         if not self.theme_renders():
             self.theme = config.UI_THEME_DEFAULT
         self.theme_loaded = True
-        self.push_screen("home")
+
+    def action_close(self) -> None:
+        """Esc: close a screen opened on top of a tab, never the tab itself."""
+        if len(self.screen_stack) > 1:
+            self.pop_screen()
 
     def theme_renders(self) -> bool:
         """Whether the rich text of the screens can be drawn with the active theme (a saved theme that

@@ -56,20 +56,20 @@ def test_empty_databases_are_not_created(tmp_path, monkeypatch):
     assert not (tmp_path / "none.db").exists() and not (tmp_path / "personal").exists()
 
 
-def test_the_app_shows_home_then_the_offers_table_keyboard_only(databases):
+def test_the_app_shows_home_then_the_offers_tab_keyboard_only(databases):
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             home = str(app.screen.query_one("#numbers").render())
             assert "Offers in the database" in home and "80%" in home and "Job [b] @ Bank" in home
-            await pilot.press("o")
+            await pilot.press("3")
             await pilot.pause()
             table = app.screen.query_one("#offers")
             assert table.row_count == 3 and [str(c) for c in table.get_row_at(0)][:4] == ["80%", "40", "Bank", "Job [b]"]
             assert str(table.get_row_at(1)[0]) == "60% !"                       # blocking gap marked
             assert str(table.get_row_at(1)[5]) == "28 Nov 2026 · " + when("2026-11-28").split(" · ")[1]
-            await pilot.press("escape")
+            await pilot.press("1")
             await pilot.pause()
             assert app.screen.query("#numbers")
     asyncio.run(run())
@@ -117,7 +117,7 @@ def test_default_theme_then_the_chosen_one_is_kept_and_colors_follow_it(database
             if new_theme:
                 app.theme = new_theme
                 await pilot.pause()
-            await pilot.press("o")
+            await pilot.press("3")
             await pilot.pause()
             cell = app.screen.query_one("#offers").get_row_at(0)[0]           # 80%: success
             assert str(cell.style) == tone(app, "success")
@@ -153,13 +153,13 @@ def test_every_theme_draws_home_and_offers_even_after_a_change(databases, theme)
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             assert app.theme == theme and "Offers in the database" in str(app.screen.query_one("#numbers").render())
-            await pilot.press("o")
+            await pilot.press("3")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 3
             app.theme = other
             await pilot.pause()
             app.save_screenshot(path=str(config.UI_SETTINGS_PATH.parent), filename="shot.svg")   # full draw
-            await pilot.press("escape")
+            await pilot.press("1")
             await pilot.pause()
             assert app.screen.query("#numbers")
     asyncio.run(run())                    # an error in the app is raised again here
@@ -208,7 +208,7 @@ def test_long_company_and_title_are_cut_and_every_column_stays_visible(databases
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(width, 30)) as pilot:
-            await pilot.press("o")
+            await pilot.press("3")
             await pilot.pause()
             screen, table = app.screen, app.screen.query_one("#offers")
             assert [str(c.label) for c in table.columns.values()] == ["Match", "Score", "Company", "Title", "Source",
@@ -233,7 +233,7 @@ def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, rela
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(width, 30)) as pilot:
-            await pilot.press("o")
+            await pilot.press("3")
             await pilot.pause()
             table = app.screen.query_one("#offers")
             seen = str(table.get_row_at(table.get_row_index("6"))[5])
@@ -245,3 +245,53 @@ def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, rela
 def test_main_py_opens_the_terminal_app():
     import main
     assert main.main is tui_app.main
+
+
+def test_tabs_are_always_shown_and_a_number_jumps_to_its_tab_from_anywhere(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            for key, mode in (("2", "watch"), ("5", "settings"), ("3", "offers"), ("4", "generate"), ("1", "home"),
+                              ("3", "offers")):
+                await pilot.press(key)
+                await pilot.pause()
+                bar = app.screen.query_one(tui_app.TabBar)
+                assert app.current_mode == mode and bar.active == f"tab-{mode}"
+                assert [str(tab.label) for tab in bar.query(tui_app.Tab)] == [
+                    "1 Home", "2 Watch", "3 Offers", "4 Generate", "5 Settings"]
+            assert app.focused is app.screen.query_one("#offers")                # never the tab bar
+    asyncio.run(run())
+
+
+def test_esc_closes_only_a_screen_opened_on_top(databases):
+    from textual.screen import Screen
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.press("3")
+            await pilot.pause()
+            await pilot.press("escape")                                          # a tab is never closed
+            await pilot.pause()
+            assert app.current_mode == "offers" and app.screen.query("#offers")
+            await app.push_screen(Screen(id="on-top"))                           # e.g. the offer detail
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen.query("#offers") and app.screen.id != "on-top"
+    asyncio.run(run())
+
+
+def test_the_offers_tab_reads_the_offers_again_when_shown(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.press("3")
+            await pilot.pause()
+            assert app.screen.query_one("#offers").row_count == 3
+            await pilot.press("1")
+            storage.save_offers([_offer("f", "Bank", 70, "2026-11-30")])         # e.g. a collection meanwhile
+            await pilot.press("3")
+            await pilot.pause()
+            assert app.screen.query_one("#offers").row_count == 4
+    asyncio.run(run())
