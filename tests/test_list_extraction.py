@@ -188,3 +188,29 @@ def test_a_title_copied_with_its_label_is_checked_and_kept_without_it():
     checked = check_offers("Product Engineer (Linux)New\nGeneva", answer, [], "https://jobs.example.com/list")
     assert [o.title for o in checked] == ["Product Engineer (Linux)"]
 
+
+
+def test_every_offer_set_aside_by_the_checks_is_written_to_the_log_with_why(monkeypatch):
+    """An offer lost at the extraction is always visible: how many the LLM answered, and each offer
+    dropped (title not in the page) or merged (a copy), with its title."""
+    from job_watch.list_agent import extraction
+    from job_watch.list_agent.extraction import ChunkOffer, ChunkOffers, extract_observations
+    from job_watch.web.session import Observation
+    text = ("27 open roles\n01\nBUSINESS OPERATIONS\nAdministrateur de base de données (PostgreSQL)\nGeneva\n"
+            "02\nAI Engineer\nBerne\n03\nAI Engineer\nBerne")
+    observation = Observation(url="https://jobs.example.com/list", title="Jobs", text=text, truncated=False,
+                              new_text=text, new_text_truncated=False, new_text_full=text,
+                              new_line_count=len(text.splitlines()), elements_truncated=False, elements=[])
+
+    def fake_extract(company, chunk, elements):
+        return ChunkOffers(offers=[
+            ChunkOffer(title="Database Administrator (PostgreSQL)", location="Geneva", link="", reference=""),
+            ChunkOffer(title="AI Engineer", location="Berne", link="", reference=""),
+            ChunkOffer(title="AI Engineer", location="Berne", link="", reference="")])
+    monkeypatch.setattr(extraction, "extract_chunk", fake_extract)
+    lines = []
+    result = extract_observations("Example", [observation], log=lines.append)
+    assert lines == ["extract 1/1: 1 chunks, 3 answered, 2 offers, 1 dropped",
+                     "  dropped 'Database Administrator (PostgreSQL)': title not found in the page text",
+                     "  merged 'AI Engineer' (Berne): merged with the same title and location"]
+    assert result.answered == 3 and len(result.offers) == 1 and len(result.set_aside) == 2

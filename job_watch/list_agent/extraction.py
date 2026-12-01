@@ -166,8 +166,10 @@ def without_badge(title: str) -> str:
         title = shorter
 
 
-def check_offers(chunk: str, answer: ChunkOffers, elements: list[Element], page_url: str) -> list[CheckedOffer]:
-    """Keep only what the page supports. An offer whose title is not in the chunk is dropped.
+def check_offers(chunk: str, answer: ChunkOffers, elements: list[Element], page_url: str,
+                 dropped: list[str] | None = None) -> list[CheckedOffer]:
+    """Keep only what the page supports. An offer whose title is not in the chunk is dropped
+    (dropped: optional, gets one line per offer dropped, its title and why).
 
     A link is kept only if it is the href of an element of the observation, on the same
     registrable domain as the list page (an "Apply for <title>" link to another site must not
@@ -179,6 +181,8 @@ def check_offers(chunk: str, answer: ChunkOffers, elements: list[Element], page_
     for offer in answer.offers:
         title = find_in(chunk, offer.title)
         if title is None:
+            if dropped is not None:
+                dropped.append(f"{offer.title[:80]!r}: title not found in the page text")
             continue            # invented, or rewritten beyond recognition
         title = without_badge(title)        # a label of the page copied with the title
         location = find_in(chunk, offer.location) if offer.location.strip().casefold() != "unknown" else None
@@ -227,14 +231,17 @@ def _merge(into: CheckedOffer, other: CheckedOffer) -> None:
         into.location = other.location
 
 
-def deduplicate(offers: list[CheckedOffer]) -> list[CheckedOffer]:
+def deduplicate(offers: list[CheckedOffer], merges: list[str] | None = None) -> list[CheckedOffer]:
     """Merge copies of the same offer (same title and location, or same title with one location
-    unknown), then give each offer a unique key. Two different titles are never merged."""
+    unknown), then give each offer a unique key. Two different titles are never merged.
+    merges: optional, gets one line per copy merged into another offer."""
     merged: dict[tuple[str, str], CheckedOffer] = {}
     for offer in offers:
         identity = (_fold(offer.title)[0], _fold(offer.location)[0])
         if identity in merged:
             _merge(merged[identity], offer)
+            if merges is not None:
+                merges.append(f"{offer.title[:80]!r} ({offer.location}): merged with the same title and location")
         else:
             merged[identity] = offer.model_copy()
 
@@ -246,6 +253,9 @@ def deduplicate(offers: list[CheckedOffer]) -> list[CheckedOffer]:
         if len(same_title) == 1:
             _merge(same_title[0], offer)
             result.remove(offer)
+            if merges is not None:
+                merges.append(f"{offer.title[:80]!r} (location unknown): merged with the same title in "
+                              f"{same_title[0].location}")
 
     for offer in result:
         offer.key = offer_key(offer)
@@ -266,19 +276,23 @@ class Extraction(BaseModel):
     chunks: int                 # chunks sent to the extractor
     failed_chunks: int          # every model failed: offers of these chunks are missing
     dropped: int                # offers answered by the LLM whose title is not in the chunk
+    answered: int = 0           # offers answered by the LLM, before the checks
+    set_aside: list[str] = []   # each offer dropped or merged, with why (also written to the log)
 
 
 def extract_observations(company: str, observations: list[Observation],
                          log: Callable[[str], None] | None = None) -> Extraction:
     """Extract, check and deduplicate the offers of every observation that brought new text.
 
-    log: optional, receives one progress line per observation.
+    log: optional, receives one progress line per observation, and one line per offer the checks drop
+    or merge (its title and why): an offer lost is always visible in the run journal.
     """
     found: list[CheckedOffer] = []
-    sent = failed = dropped = 0
+    sent = failed = dropped = answered = 0
+    set_aside: list[str] = []
     with_text = [obs for obs in observations if obs.new_line_count]
     for number, obs in enumerate(with_text, 1):
-        before = (len(found), failed)
+        before = (len(found), failed, answered, len(set_aside))
         parts = chunks(obs.new_text_full)
         for chunk in parts:
             sent += 1
@@ -286,10 +300,21 @@ def extract_observations(company: str, observations: list[Observation],
             if answer is None:
                 failed += 1
                 continue
-            checked = check_offers(chunk, answer, obs.elements, obs.url)
+            answered += len(answer.offers)
+            checked = check_offers(chunk, answer, obs.elements, obs.url, dropped=set_aside)
             dropped += len(answer.offers) - len(checked)
             found += checked
         if log:
-            log(f"extract {number}/{len(with_text)}: {len(parts)} chunks, {len(found) - before[0]} offers"
+            log(f"extract {number}/{len(with_text)}: {len(parts)} chunks, {answered - before[2]} answered, "
+                f"{len(found) - before[0]} offers"
+                + (f", {len(set_aside) - before[3]} dropped" if len(set_aside) > before[3] else "")
                 + (f", {failed - before[1]} chunks failed" if failed > before[1] else ""))
-    return Extraction(offers=deduplicate(found), chunks=sent, failed_chunks=failed, dropped=dropped)
+            for line in set_aside[before[3]:]:
+                log(f"  dropped {line}")
+    merges: list[str] = []
+    offers = deduplicate(found, merges)
+    if log:
+        for line in merges:
+            log(f"  merged {line}")
+    return Extraction(offers=offers, chunks=sent, failed_chunks=failed, dropped=dropped, answered=answered,
+                      set_aside=set_aside + merges)
