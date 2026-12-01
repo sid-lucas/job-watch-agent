@@ -23,7 +23,7 @@ from textual.events import Key
 from textual.containers import Horizontal
 from textual.widgets import Checkbox, ProgressBar, Static
 
-from job_watch import config, report
+from job_watch import config, quota, report
 from job_watch.matching.run import OfferRun, match_with_profile, waiting_offers
 from job_watch.offers.career_sites import registry_companies
 from job_watch.offers.graph import build_graph, planned_steps
@@ -93,13 +93,37 @@ class RunScreen(TabScreen):
         with VerticalScroll(classes="run-body"):         # scrolls by itself in a very small terminal
             yield Static(id="run-what", classes="run-head")
             yield from self.settings()
+            yield Static(id="gemini", classes="run-gemini")
             yield Static(id="run-blocked", classes="run-blocked")
             yield ProgressBar(id="run-progress", show_eta=False)
             yield Static(id="run-now", classes="run-line")
             yield Static(id="run-lines")
             yield OfferTable(self.COLUMNS, id="run-results")
 
+    def gemini_chain(self) -> list[tuple[str, str, bool]]:
+        """The chain whose Gemini models this tab uses (their requests of today are shown)."""
+        return []
+
+    def show_gemini(self) -> None:
+        """Requests of today per Gemini model of the tab's chain, next to its daily limit: warning color
+        from 80 %, error color once reached."""
+        usage = quota.chain_usage(self.gemini_chain())
+        line = self.query_one("#gemini", Static)
+        line.display = bool(usage)
+        if not usage:
+            return
+        text = Text(f"Gemini today (quotas reset at midnight Pacific, in {quota.hours_to_reset()}h): ",
+                    style=tone(self.app, "foreground-muted", "dim"))
+        for index, (model, count, limit) in enumerate(usage):
+            if index:
+                text.append(" · ", style=tone(self.app, "foreground-muted", "dim"))
+            name = "error" if limit and count >= limit else "warning" if limit and count >= 0.8 * limit else None
+            text.append(f"{model.removeprefix('gemini-')} {count}/{limit if limit else '?'}",
+                        style=tone(self.app, name) if name else "")
+        line.update(text)
+
     def on_mount(self) -> None:
+        self.show_gemini()
         self.show_what()
         self.query_one("#run-progress", ProgressBar).update(total=None)
         self.draw_results()
@@ -109,6 +133,7 @@ class RunScreen(TabScreen):
         self.stop_requested.set()
 
     def on_screen_resume(self) -> None:
+        self.show_gemini()                      # a script or another tab may have used Gemini
         self.task_changed()                     # a task may have started or ended in another tab
 
     def task_changed(self) -> None:
@@ -196,6 +221,7 @@ class RunScreen(TabScreen):
             self.spinner = None
         self.current = None
         self.draw_results()
+        self.show_gemini()
         self.query_one("#run-now", Static).update(Text(summary))
         self.refresh_bindings()
 
@@ -205,8 +231,11 @@ class RunScreen(TabScreen):
         self.query_one("#run-lines", Static).update(Text("\n".join(self.lines), no_wrap=True, overflow="ellipsis"))
 
     def spin(self) -> None:
-        """Next frame of the loading indicator in front of the item in progress, and its time."""
+        """Next frame of the loading indicator in front of the item in progress, and its time; the Gemini
+        requests of today about every second."""
         self.tick += 1
+        if self.tick % 12 == 0:
+            self.show_gemini()
         if self.current is not None:
             table = self.query_one("#run-results", OfferTable)
             table.set_cell("current", self.COLUMNS[0].label, spinner_cell(self.app, self.tick))
@@ -239,6 +268,9 @@ class CollectScreen(RunScreen):
 
     def reset(self) -> None:
         self.current, self.steps, self.finished_steps = None, {}, []
+
+    def gemini_chain(self) -> list[tuple[str, str, bool]]:
+        return config.MODEL_CHAIN               # triage and criteria; the list agent and the details too
 
     def settings(self) -> ComposeResult:
         with Horizontal(id="sources"):
@@ -391,6 +423,9 @@ class MatchScreen(RunScreen):
 
     def reset(self) -> None:
         self.runs, self.current = [], None
+
+    def gemini_chain(self) -> list[tuple[str, str, bool]]:
+        return config.REQUIREMENTS_CHAIN        # the requirements of the ads (the comparison is local)
 
     def nothing_to_do(self) -> str:
         return "" if self.waiting else f"All offers with score >= {config.MIN_SCORE} are matched."

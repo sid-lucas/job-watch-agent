@@ -1,0 +1,61 @@
+"""Gemini requests counted today per model, kept in config.GEMINI_USAGE_PATH, to see how much of the
+daily free-tier quota is left (config.GEMINI_DAILY_LIMITS). The quotas reset at midnight Pacific
+time, so the count does too.
+
+Counted: each request a Gemini client answered or failed (llm._CallCounter), from every process
+(scripts and app). Approximate: a request retried inside the client library (max_retries) counts
+once, and two processes writing at the same moment may lose one count. Only counts, never content.
+"""
+import json
+import threading
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from job_watch import config
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+_lock = threading.Lock()
+
+
+def pacific_day(now: datetime | None = None) -> str:
+    """The quota day: the date in Pacific time."""
+    return (now or datetime.now(PACIFIC)).astimezone(PACIFIC).date().isoformat()
+
+
+def hours_to_reset(now: datetime | None = None) -> int:
+    """Whole hours left before the next midnight Pacific (at least 1 while it is not reached)."""
+    now = (now or datetime.now(PACIFIC)).astimezone(PACIFIC)
+    midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), PACIFIC)
+    return max(1, round((midnight - now).total_seconds() / 3600))
+
+
+def _read() -> dict:
+    try:
+        data = json.loads(config.GEMINI_USAGE_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) and isinstance(data.get("counts"), dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def today(now: datetime | None = None) -> dict[str, int]:
+    """Requests counted today per model (empty after midnight Pacific, or without the file)."""
+    data = _read()
+    return dict(data["counts"]) if data.get("day") == pacific_day(now) else {}
+
+
+def record(model: str, now: datetime | None = None) -> None:
+    """One more request of a Gemini model today (a new day starts from zero)."""
+    with _lock:
+        counts = today(now)
+        counts[model] = counts.get(model, 0) + 1
+        config.GEMINI_USAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = config.GEMINI_USAGE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"day": pacific_day(now), "counts": counts}, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(config.GEMINI_USAGE_PATH)          # never a half-written file
+
+
+def chain_usage(chain: list[tuple[str, str, bool]], now: datetime | None = None) -> list[tuple[str, int, int | None]]:
+    """(model, requests today, daily limit or None) of the enabled Gemini models of a chain, in order."""
+    counts = today(now)
+    return [(model, counts.get(model, 0), config.GEMINI_DAILY_LIMITS.get(model))
+            for provider, model, enabled in chain if provider == "gemini" and enabled]

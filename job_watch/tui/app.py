@@ -163,6 +163,7 @@ class JobWatchApp(App):
     .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
     .run-head { height: auto; margin: 1 2 0 2; }
     .run-blocked { height: auto; margin: 0 2; }
+    .run-gemini { height: auto; margin: 1 2 0 2; }
     #sources { height: auto; margin: 1 2 0 2; }
     #sources Checkbox { width: auto; margin-right: 2; }
     #companies-box { width: 70; max-width: 100%; height: 80%; margin: 2 4; padding: 1 2; background: $surface;

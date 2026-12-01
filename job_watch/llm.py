@@ -21,7 +21,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_mistralai import ChatMistralAI
 from langchain_ollama import ChatOllama
 
-from job_watch import config
+from job_watch import config, quota
 from job_watch.report import say
 
 load_dotenv()
@@ -50,18 +50,26 @@ _calls_lock = threading.Lock()
 
 
 class _CallCounter(BaseCallbackHandler):
-    """Counts the calls answered (and failed) by one model of the chain."""
+    """Counts the calls answered (and failed) by one model of the chain; a Gemini request also goes to
+    the count of today (quota.py), answered or failed: Google counts both against the daily quota."""
 
     def __init__(self, name: str):
         self.name = name
 
+    def _gemini_request(self) -> None:
+        provider, _, model = self.name.partition(":")
+        if provider == "gemini":
+            quota.record(model)
+
     def on_llm_end(self, response, **kwargs) -> None:
         with _calls_lock:
             _calls[self.name] += 1
+        self._gemini_request()
 
     def on_llm_error(self, error, **kwargs) -> None:
         with _calls_lock:
             _calls[f"{self.name} failed"] += 1
+        self._gemini_request()
 
 
 # ---------- rate limits and quotas ----------

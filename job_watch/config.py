@@ -18,6 +18,8 @@ SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEE
 BASE_DIR = Path(__file__).parent.parent
 DB_PATH = BASE_DIR / "data" / "offers.db"
 REGISTRY_PATH = BASE_DIR / "data" / "career_sites.json"
+# Gemini requests counted today per model (job_watch/quota.py): no personal data, out of Git
+GEMINI_USAGE_PATH = BASE_DIR / "data" / "gemini_usage.json"
 # Journal of the runs (job_watch/report.py): logs/<date>.log, public run information only, out of Git
 LOG_DIR = BASE_DIR / "logs"
 # Terminal app: display settings chosen in the app (theme), kept between two launches; not personal
@@ -48,6 +50,12 @@ MODEL_CHAIN = [
     ("ollama", "qwen3:8b", True),                   # local, last resort
 ]
 LOCAL_PROVIDERS = {"ollama"}
+# Daily request quotas of the Gemini free tier per model (AI Studio, Rate limits), shown next to the
+# requests counted today (job_watch/quota.py); a model missing here is shown without a limit
+GEMINI_DAILY_LIMITS = {
+    "gemini-3.5-flash-lite": 500, "gemini-3.1-flash-lite": 500, "gemini-3.8-flash": 20, "gemini-3.6-flash": 20,
+    "gemini-3-flash-preview": 20, "gemini-4-hydrogen": 20,
+}
 # Requirements of an ad (matching, brick 1): extracted once per matched offer and stored, the base of
 # the matching. Public data only (the ad). Every other task keeps MODEL_CHAIN. First 3.1-flash-lite
 # with the focus (measured: 88 % of the must requirements without soft skills against the larger

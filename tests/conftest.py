@@ -23,6 +23,7 @@ config.CV_TEMPLATE_PATH = config.TEMPLATES_DIR / "CV.typ"
 config.CATALOG_PATH = _FIXTURES / "catalog_example.md"
 config.OLD_CATALOG_PATH = _SESSION_DIR / "personal" / "cv_catalog.md"
 config.APPLICATIONS_DIR = _SESSION_DIR / "personal" / "applications"
+config.GEMINI_USAGE_PATH = _SESSION_DIR / "gemini_usage.json"                         # Gemini requests today
 config.LOG_DIR = _SESSION_DIR / "logs"                                                  # journal of the runs
 
 
@@ -31,7 +32,7 @@ def data_stays_out_of_reach():
     yield
     report.close_log()                          # a test that opened the run journal leaves it closed
     assert Path(config.LOG_DIR).resolve() != (config.BASE_DIR / "logs").resolve(), "a test used the real journal"
-    for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.PROFILE_PATH,
+    for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.GEMINI_USAGE_PATH, config.PROFILE_PATH,
                  config.CV_TEMPLATE_PATH, config.TEMPLATES_DIR, config.CATALOG_PATH, config.OLD_CATALOG_PATH,
                  config.APPLICATIONS_DIR):
         assert _REAL_DATA not in Path(path).resolve().parents, f"a test left a path in data/: {path}"

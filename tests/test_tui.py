@@ -949,3 +949,66 @@ def test_collect_companies_search_by_name_or_alias_with_counter(databases):
             await pilot.pause()
             assert app.screen is collect and collect.unticked == set()
     asyncio.run(run())
+
+
+def has_color(app, widget, name: str) -> bool:
+    """Whether a part of the widget's text has this theme color (written as hex or rgb)."""
+    from textual.color import Color
+    wanted = Color.parse(tone(app, name))
+    for span in widget.render().spans:
+        for word in str(span.style).replace("rgb(", " rgb(").split(" "):
+            try:
+                if word and Color.parse(word) == wanted:
+                    return True
+            except Exception:
+                continue
+    return False
+
+
+def test_collect_and_match_show_the_gemini_requests_of_today_of_their_chain(databases, three_waiting, monkeypatch):
+    from job_watch import quota
+    from job_watch.tui import runs
+    monkeypatch.setattr(config, "MODEL_CHAIN", [("gemini", "gemini-a", True), ("gemini", "gemini-b", True),
+                                                ("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "gemini-b", True), ("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "GEMINI_DAILY_LIMITS", {"gemini-a": 500, "gemini-b": 20})
+    for _ in range(400):
+        quota.record("gemini-a")
+    for _ in range(19):
+        quota.record("gemini-b")
+
+    def fake_match(offers, **callbacks):
+        quota.record("gemini-b")                                                 # one more request in the run
+        return _fake_match()(offers[:1], **callbacks)
+    monkeypatch.setattr(runs, "match_with_profile", fake_match)
+
+    def line(screen):
+        return screen.query_one("#gemini")
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            collect = await _collect(app, pilot)
+            text = str(line(collect).render())
+            assert text.startswith("Gemini today (quotas reset at midnight Pacific, in ")
+            assert text.endswith("h): a 400/500 · b 19/20")
+            assert has_color(app, line(collect), "warning")                     # 80 % and more
+            match = await _match(app, pilot)
+            assert str(line(match).render()).endswith("h): b 19/20")             # its own chain
+            await pilot.press("m")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(line(match).render()).endswith("h): b 20/20")             # read again after the run
+            assert has_color(app, line(match), "error")                         # the limit is reached
+    asyncio.run(run())
+
+
+def test_no_gemini_line_without_gemini_in_the_chain(databases, monkeypatch):
+    monkeypatch.setattr(config, "MODEL_CHAIN", [("ollama", "qwen3:8b", True)])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            collect = await _collect(app, pilot)
+            assert not collect.query_one("#gemini").display
+    asyncio.run(run())
