@@ -1,0 +1,132 @@
+"""Tables of offers, shared by the tabs (Offers, Watch): colors of the active theme, text columns cut
+with "…" at their widest width, and narrower in a narrow terminal so that the other columns always stay
+visible in full. Plus the loading indicator of the runs.
+
+Text from the web (titles, companies) is always plain text, never read as markup.
+"""
+from typing import NamedTuple
+
+from rich.cells import cell_len
+from rich.text import Text
+from textual.app import App
+from textual.color import Color, ColorParseError
+from textual.widgets import DataTable
+
+from job_watch import config
+
+# Loading indicator of a run (braille), one frame per tick, in the accent color
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+SPINNER_SECONDS = 0.08
+
+
+def tone(app: App, name: str, fallback: str = "") -> str:
+    """A color variable of the active theme ("success", "foreground-muted"...) as an opaque hex
+    color for rich text (a transparent color is blended on the theme background). Never fails: a
+    value that is not an RGB color (the ansi themes give terminal color names such as "ansi_green"
+    or "ansi_default 50%") gives the fallback style, no color by default."""
+    try:
+        color = Color.parse(app.theme_variables[name])
+        if color.a < 1:
+            color = Color.parse(app.theme_variables["background"]) + color
+    except (KeyError, ColorParseError):
+        return fallback
+    return fallback if color.ansi is not None else color.hex
+
+
+def match_tone(match: float, blocking: list[str]) -> str | None:
+    """Theme variable of a match percent: error with a blocking gap, success >= 70, warning >= 50."""
+    return "error" if blocking else "success" if match >= 70 else "warning" if match >= 50 else None
+
+
+def match_cell(app: App, match: float | None, blocking: list[str]) -> Text:
+    if match is None:
+        return Text("-", style=tone(app, "foreground-muted", "dim"), justify="right")
+    name = match_tone(match, blocking)
+    return Text(f"{match:.0f}%" + (" !" if blocking else ""), style=tone(app, name) if name else "",
+                justify="right")
+
+
+def spinner_cell(app: App, tick: int) -> Text:
+    """One frame of the loading indicator, in the accent color of the theme."""
+    return Text(SPINNER[tick % len(SPINNER)], style=tone(app, "accent"), justify="right")
+
+
+def text_widths(available: int, fixed: list[int], wanted: list[int], padding: int = 2) -> list[int]:
+    """Widths of the text columns: at most their wanted widths (longest text, capped by the config),
+    narrower when the other columns (fixed widths, always shown in full) would not fit in the available
+    width; padding: cells added around each column. Shrunk in proportion, the last text column takes
+    what is left. At least 1 character each ("…"): in a very narrow terminal the fixed columns alone no
+    longer fit, and the table scrolls sideways."""
+    free = available - sum(width + padding for width in fixed) - len(wanted) * padding
+    if free >= sum(wanted):
+        return list(wanted)
+    total = max(1, sum(wanted))
+    widths = [max(1, min(want, free * want // total)) for want in wanted[:-1]]
+    return widths + [max(1, min(wanted[-1], free - sum(widths)))]
+
+
+def cut(text: str, width: int) -> Text:
+    """Plain text cut to width cells, with "…" when longer (the full text is for the detail screen)."""
+    cell = Text(text, no_wrap=True)
+    cell.truncate(width, overflow="ellipsis")
+    return cell
+
+
+class Column(NamedTuple):
+    label: str
+    widest: int = 0         # a text column (str cells), cut with "…" at this width; 0: shown in full (Text)
+
+
+class OfferTable(DataTable):
+    """A table of offers: columns of fixed cells (Text, shown in full) and text columns (str, cut with
+    "…"). Drawn again on resize. narrow rows: other cells (e.g. shorter dates) used when the text
+    columns together would get less than TUI_TEXT_MIN_WIDTH."""
+
+    def __init__(self, columns: list[Column], **options):
+        super().__init__(cursor_type="row", **options)
+        self.spec = columns
+        self.rows_data: list[tuple] = []
+        self.narrow_rows: list[tuple] | None = None
+        self.keys: list[str] = []
+
+    def show(self, rows: list[tuple], keys: list[str], narrow_rows: list[tuple] | None = None) -> None:
+        self.rows_data, self.keys, self.narrow_rows = list(rows), list(keys), narrow_rows
+        self.draw()
+
+    def set_cell(self, key: str, label: str, value: Text | str) -> None:
+        """Change one cell (e.g. the loading indicator) without drawing the whole table again."""
+        index, column = self.keys.index(key), [c.label for c in self.spec].index(label)
+        row = list(self.rows_data[index])
+        row[column] = value
+        self.rows_data[index] = tuple(row)
+        if self.spec[column].widest:
+            value = cut(value, self.columns[label].width)
+        self.update_cell(key, label, value)
+
+    def available(self) -> int:
+        """Width inside the table for the columns (border and vertical scrollbar left out); 0 before layout."""
+        return max(0, self.region.width - self.styles.gutter.width - self.styles.scrollbar_size_vertical)
+
+    def on_resize(self) -> None:
+        self.draw()
+
+    def draw(self) -> None:
+        cursor = self.cursor_row
+        self.clear(columns=True)
+        texts = [i for i, column in enumerate(self.spec) if column.widest]
+        others = [i for i, column in enumerate(self.spec) if not column.widest]
+        wanted = [min(self.spec[i].widest, max([cell_len(self.spec[i].label), *(cell_len(r[i]) for r in self.rows_data)]))
+                  for i in texts]
+        for rows in (self.rows_data, self.narrow_rows) if self.narrow_rows is not None else (self.rows_data,):
+            fixed = [max([cell_len(self.spec[i].label), *(r[i].cell_len for r in rows)]) for i in others]
+            widths = text_widths(self.available(), fixed, wanted, 2 * self.cell_padding) if self.available() \
+                else list(wanted)
+            if sum(widths) >= min(config.TUI_TEXT_MIN_WIDTH, sum(wanted)):
+                break
+        width = dict(zip(texts, widths)) | dict(zip(others, fixed))
+        for i, column in enumerate(self.spec):
+            self.add_column(column.label, width=width[i], key=column.label)
+        for row, key in zip(rows, self.keys):
+            self.add_row(*(cut(cell, width[i]) if i in texts else cell for i, cell in enumerate(row)), key=key)
+        if self.rows_data:
+            self.move_cursor(row=min(cursor, len(self.rows_data) - 1))

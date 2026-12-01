@@ -15,6 +15,7 @@ from job_watch.tui import data
 from job_watch.tui import app as tui_app
 from job_watch.tui.app import JobWatchApp, tone
 from job_watch.tui.format import when
+from job_watch.tui.table import SPINNER
 
 
 def _offer(key, company, score, fetched, status="new", source="career_site"):
@@ -193,10 +194,12 @@ def test_a_saved_theme_that_cannot_be_drawn_falls_back_to_the_default(databases,
 
 
 def test_text_widths_keep_the_other_columns_visible():
-    assert tui_app.text_widths(200, [6, 5, 12, 26], 20, 45) == (20, 45)             # wide: wanted widths
-    company, title = tui_app.text_widths(80, [6, 5, 12, 26], 20, 45)
+    assert tui_app.text_widths(200, [6, 5, 12, 26], [20, 45]) == [20, 45]           # wide: wanted widths
+    company, title = tui_app.text_widths(80, [6, 5, 12, 26], [20, 45])
     assert company < 20 and title < 45 and (6 + 5 + 12 + 26) + company + title + 6 * 2 <= 80
-    assert tui_app.text_widths(10, [6, 5, 12, 26], 20, 45) == (1, 1)                 # never below 1
+    assert tui_app.text_widths(10, [6, 5, 12, 26], [20, 45]) == [1, 1]               # never below 1
+    widths = tui_app.text_widths(70, [6, 4], [20, 45, 40])                          # three text columns
+    assert sum(widths) + (2 + 3) * 2 + 10 <= 70 and all(w >= 1 for w in widths)
 
 
 @pytest.mark.parametrize("width", [160, 90, 70])
@@ -215,7 +218,7 @@ def test_long_company_and_title_are_cut_and_every_column_stays_visible(databases
             assert [str(c.label) for c in table.columns.values()] == ["Match", "Score", "Company", "Title", "Source",
                                                                      "First seen"]
             widths = [c.width for c in table.columns.values()]
-            assert sum(widths) + 2 * table.cell_padding * len(widths) <= screen.table_width()
+            assert sum(widths) + 2 * table.cell_padding * len(widths) <= table.available()
             assert widths[2] <= 20 and widths[3] <= 45
             assert widths[5] == max(len(str(table.get_row_at(i)[5])) for i in range(table.row_count))  # whole dates
             row = [str(c) for c in table.get_row_at(table.get_row_index("6"))]
@@ -357,7 +360,7 @@ def _fake_match(gate=None):
     from job_watch.matching.compare import Matching, Score
     from job_watch.matching.run import OfferRun
 
-    def run(offers, log, on_start, on_done, stop):
+    def run(offers, log, on_start, on_done, stop, on_requirements):
         runs = []
         for index, offer in enumerate(offers):
             if stop():
@@ -368,6 +371,7 @@ def _fake_match(gate=None):
             report.say("          LLM error (all models), attempt 1/2: overloaded")
             if gate:
                 gate(index)
+            on_requirements(index, OfferRun(offer=offer, status="requirements_only"))
             done = OfferRun(offer=offer, status="no_text") if index else OfferRun(
                 offer=offer, status="matched", match_seconds=3,
                 matching=Matching(results=[], score=Score(percent=72, blocking=["German B2: missing"]), model="m"))
@@ -414,9 +418,13 @@ def test_watch_match_runs_in_a_worker_with_progress_last_three_lines_and_results
             assert (progress.total, progress.progress) == (3, 3)
             lines = str(screen.query_one("#match-lines").render()).splitlines()
             assert lines == ["line 2.3", "line 2.4", "LLM error (all models), attempt 1/2: overloaded"]
-            results = screen.query_one("#match-results").lines
-            assert results[0] == "  72%  #1 Job [a] @ Bank (3s)  ! German B2: missing"         # best score first
-            assert results[1] == "   -   #2 Job [b] @ Bank: no ad text stored" and len(results) == 3
+            table = screen.query_one("#match-results")
+            assert [str(c.label) for c in table.columns.values()] == ["Match", "Company", "Title", "Time", "Note"]
+            assert [str(c) for c in table.get_row_at(0)] == ["72% !", "Bank", "Job [a]", "   3s", "! German B2: missing"]
+            assert [str(c) for c in table.get_row_at(1)] == ["-", "Bank", "Job [b]", "   0s", "no ad text stored"]
+            assert table.row_count == 3                                          # best score first, in order
+            assert table.get_row_at(0)[0].style == tone(app, "error")            # blocking gap: theme error color
+            assert screen.spinner is None and "current" not in table.keys
             assert str(screen.query_one("#match-now").render()) == "Done: 1 of 3 offers matched."
             assert screen.check_action("match", ()) is True and not screen.running
     asyncio.run(run())
@@ -443,13 +451,24 @@ def test_watch_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
             while not holding.is_set():
                 await pilot.pause(0.01)
             assert screen.running and screen.check_action("match", ()) is None
+            table = screen.query_one("#match-results")
+            first = [str(c) for c in table.get_row_at(0)]
+            assert table.keys[0] == "current" and first[1:3] == ["Bank", "Job [a]"]      # the offer being matched
+            assert first[0] in SPINNER and first[4] == "reading the requirements..."
+            assert table.get_row_at(0)[0].style == tone(app, "accent")
+            frames = set()
+            for _ in range(5):
+                await pilot.pause(0.1)
+                frames.add(str(table.get_row_at(0)[0]))
+            assert len(frames) > 1 and frames <= set(SPINNER)                    # it turns
             assert screen.check_action("more", ()) is None and screen.check_action("stop", ()) is True
             await pilot.press("plus")
             assert screen.top == config.TUI_MATCH_TOP                           # no change during a run
             await pilot.press("s")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert len(screen.query_one("#match-results").lines) == 1           # the current offer finished
+            assert screen.query_one("#match-results").keys == ["1"]              # the current offer finished
+            assert screen.spinner is None
             assert str(screen.query_one("#match-now").render()) == "Stopped after 1 of 3 offers: 1 matched."
     asyncio.run(run())
 
@@ -494,6 +513,11 @@ def test_watch_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
             await pilot.press("m")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert screen.query_one("#match-results").lines[0].startswith(" 100%  #1 Job [a] @ Bank (")
+            row = [str(c) for c in screen.query_one("#match-results").get_row_at(0)]
+            assert row[:3] == ["100%", "Bank", "Job [a]"] and row[4] == ""
+            await pilot.press("m")                                               # again: the stored answers
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#match-results").get_row_at(0)[4]) == "stored"
     asyncio.run(run())
     assert store.scores() == {("Bank", "a"): (100.0, [])}

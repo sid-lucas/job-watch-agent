@@ -425,6 +425,6 @@ def test_the_modules_that_read_personal_data_have_no_cloud_access():
     cloud = {"job_watch.llm.structured_llm", "job_watch.llm.tool_llm", "job_watch.llm.call_with_retry",
              "job_watch.llm._client", "job_watch.llm.llm_chain"}
     for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "application/catalog.py",
-                 "application/cv.py", "tui/data.py", "tui/app.py", "tui/tabs.py", "tui/watch.py"):
+                 "application/cv.py", "tui/data.py", "tui/app.py", "tui/tabs.py", "tui/watch.py", "tui/table.py"):
         imports = _imports(ROOT / "job_watch" / path)
         assert not imports & cloud, path

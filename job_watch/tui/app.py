@@ -8,17 +8,16 @@ palette (Ctrl+P) and kept in config.UI_SETTINGS_PATH.
 """
 import json
 
-from rich.cells import cell_len
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.color import Color, ColorParseError
 from textual.containers import VerticalScroll
-from textual.widgets import DataTable, Static
+from textual.widgets import Static
 
 from job_watch import config
 from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows
 from job_watch.tui.format import when
+from job_watch.tui.table import Column, OfferTable, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
 from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
 from job_watch.tui.watch import WatchScreen
 
@@ -46,25 +45,6 @@ def save_theme(name: str) -> None:
     config.UI_SETTINGS_PATH.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
 
-def tone(app: App, name: str, fallback: str = "") -> str:
-    """A color variable of the active theme ("success", "foreground-muted"...) as an opaque hex
-    color for rich text (a transparent color is blended on the theme background). Never fails: a
-    value that is not an RGB color (the ansi themes give terminal color names such as "ansi_green"
-    or "ansi_default 50%") gives the fallback style, no color by default."""
-    try:
-        color = Color.parse(app.theme_variables[name])
-        if color.a < 1:
-            color = Color.parse(app.theme_variables["background"]) + color
-    except (KeyError, ColorParseError):
-        return fallback
-    return fallback if color.ansi is not None else color.hex
-
-
-def match_tone(match: float, blocking: list[str]) -> str | None:
-    """Theme variable of a match percent: error with a blocking gap, success >= 70, warning >= 50."""
-    return "error" if blocking else "success" if match >= 70 else "warning" if match >= 50 else None
-
-
 def home_text(app: App, numbers: HomeNumbers) -> Text:
     """The numbers of the home screen, plain text (titles from the web are never read as markup)."""
     muted, text = tone(app, "foreground-muted", "dim"), Text()
@@ -87,14 +67,6 @@ def home_text(app: App, numbers: HomeNumbers) -> Text:
     return text
 
 
-def match_cell(app: App, match: float | None, blocking: list[str]) -> Text:
-    if match is None:
-        return Text("-", style=tone(app, "foreground-muted", "dim"), justify="right")
-    name = match_tone(match, blocking)
-    return Text(f"{match:.0f}%" + (" !" if blocking else ""), style=tone(app, name) if name else "",
-                justify="right")
-
-
 class HomeScreen(TabScreen):
     TAB = "home"
 
@@ -113,76 +85,34 @@ class HomeScreen(TabScreen):
         self.query_one("#numbers", Static).update(home_text(self.app, home_numbers()))
 
 
-def text_widths(available: int, fixed: list[int], company: int, title: int, padding: int = 2) -> tuple[int, int]:
-    """Widths of the Company and Title columns: at most their wanted widths (longest text, capped by the
-    config), narrower when the other columns (fixed widths, always shown in full) would not fit in the
-    available width; padding: cells added around each column. At least 1 character each ("…"): in a
-    very narrow terminal the fixed columns alone no longer fit, and the table scrolls sideways."""
-    free = available - sum(width + padding for width in fixed) - 2 * padding
-    if free >= company + title:
-        return company, title
-    company_width = max(1, min(company, free * company // max(1, company + title)))
-    return company_width, max(1, min(title, free - company_width))
-
-
-def cut(text: str, width: int) -> Text:
-    """Plain text cut to width cells, with "…" when longer (the full text is for the detail screen)."""
-    cell = Text(text, no_wrap=True)
-    cell.truncate(width, overflow="ellipsis")
-    return cell
-
-
 class OffersScreen(TabScreen):
     TAB = "offers"
+    COLUMNS = [Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
+               Column("Title", config.TUI_TITLE_WIDTH), Column("Source"), Column("First seen")]
 
     def body(self) -> ComposeResult:
         yield Static(id="count")
-        yield DataTable(id="offers", cursor_type="row")
+        yield OfferTable(self.COLUMNS, id="offers")
 
     def on_mount(self) -> None:
         self.draw()
-        self.query_one("#offers", DataTable).focus()
+        self.query_one("#offers", OfferTable).focus()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
-
-    def on_resize(self) -> None:
-        self.draw()
 
     def on_screen_resume(self) -> None:
         """Read the offers again each time the tab is shown (a run may have changed them)."""
         self.draw()
 
-    def table_width(self) -> int:
-        """Width inside the table for the columns (border and vertical scrollbar left out); 0 before layout."""
-        table = self.query_one("#offers", DataTable)
-        return max(0, table.region.width - table.styles.gutter.width - table.styles.scrollbar_size_vertical)
-
     def draw(self) -> None:
-        """Fill the table (again after a theme change: the match colors come from the theme; and after a
-        resize: Company and Title get narrower so that the other columns always stay visible)."""
-        rows, table = offer_rows(), self.query_one("#offers", DataTable)
-        cursor = table.cursor_row
-        table.clear(columns=True)
-        labels = ("Match", "Score", "Company", "Title", "Source", "First seen")
-        wanted_company = min(config.TUI_COMPANY_WIDTH, max([len(labels[2]), *(cell_len(r.company) for r in rows)]))
-        wanted_title = min(config.TUI_TITLE_WIDTH, max([len(labels[3]), *(cell_len(r.title) for r in rows)]))
-        # Full dates first; relative dates only when Company and Title would get too little room
-        for relative_only in (False, True):
-            cells = [(match_cell(self.app, row.match, row.blocking), Text(str(row.score), justify="right"),
-                      row.company, row.title, Text(row.source), Text(when(row.fetched, relative_only=relative_only)))
-                     for row in rows]
-            fixed = [max([len(labels[i]), *(c[i].cell_len for c in cells)]) for i in (0, 1, 4, 5)]
-            company, title = wanted_company, wanted_title
-            if self.table_width():
-                company, title = text_widths(self.table_width(), fixed, company, title, 2 * table.cell_padding)
-            if company + title >= min(config.TUI_TEXT_MIN_WIDTH, wanted_company + wanted_title):
-                break
-        for label, width in zip(labels, (fixed[0], fixed[1], company, title, fixed[2], fixed[3])):
-            table.add_column(label, width=width)
-        for (match, score, company_name, title_text, source, seen), row in zip(cells, rows):
-            table.add_row(match, score, cut(company_name, company), cut(title_text, title), source, seen,
-                          key=str(row.id))
-        if rows:
-            table.move_cursor(row=min(cursor, len(rows) - 1))
+        """Fill the table (again after a theme change: the match colors come from the theme). In a narrow
+        terminal, First seen shows the relative date only."""
+        rows = offer_rows()
+
+        def cells(row, relative_only):
+            return (match_cell(self.app, row.match, row.blocking), Text(str(row.score), justify="right"),
+                    row.company, row.title, Text(row.source), Text(when(row.fetched, relative_only=relative_only)))
+        self.query_one("#offers", OfferTable).show([cells(r, False) for r in rows], [str(r.id) for r in rows],
+                                                   narrow_rows=[cells(r, True) for r in rows])
         matched = sum(r.match is not None for r in rows)
         self.query_one("#count", Static).update(Text(               # one line, cut in a narrow terminal
             f"{len(rows)} kept offers with score >= {config.MIN_SCORE}, {matched} matched; best match first "

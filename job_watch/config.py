@@ -27,6 +27,8 @@ UI_THEME_DEFAULT = "tokyo-night"
 # terminal is too narrow for every column
 TUI_COMPANY_WIDTH = 20
 TUI_TITLE_WIDTH = 45
+# Note column of the Watch results (stored, blocking gaps, why an offer was not matched), cut with "…"
+TUI_NOTE_WIDTH = 40
 # Below this width for Company and Title together, the First seen column shows the relative date
 # only ("2 weeks ago") to leave them more room
 TUI_TEXT_MIN_WIDTH = 30
