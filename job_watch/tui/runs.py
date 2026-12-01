@@ -34,7 +34,8 @@ from job_watch.offers.graph import build_graph, planned_steps
 from job_watch.registry.store import load_registry
 from job_watch.tui.add_company import AddCompanyScreen
 from job_watch.tui.companies import CompaniesScreen
-from job_watch.tui.data import QueueItem, docs_mark, generate_documents, queue_items, to_make
+from job_watch.tui.data import (QueueItem, check_all_links, docs_mark, generate_documents, links_to_check,
+                               queue_items, to_make)
 from job_watch.tui.table import SPINNER_SECONDS, Column, OfferTable, match_cell, spinner_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
@@ -46,7 +47,8 @@ WHAT_WORDS = {"cv": "CV", "letter": "Letter", "both": "CV and letter"}
 COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time"),
                    Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]
 # Steps of a collection after the sources: no row in the table, said on the progress line
-AFTER_SOURCES = {"triage": "Triaging new RSS offers…", "score": "Scoring new offers…", "save": "Saving…"}
+AFTER_SOURCES = {"triage": "Triaging new RSS offers…", "score": "Scoring new offers…", "save": "Saving…",
+                 "links": "Checking offer links…"}
 REASONS = {"no_text": "no ad text stored", "no_requirement": "no requirement found in the ad",
            "requirements_only": "requirements only"}
 
@@ -223,10 +225,10 @@ class RunScreen(TabScreen):
             self.query_one("#run-now", Static).update(Text(f"Stopping after the current {self.STOP_AFTER}..."))
             self.refresh_bindings()
 
-    def start(self, total: int, message: str, worker) -> None:
+    def start(self, total: int, message: str, worker, kind: str = "") -> None:
         """Common start of a task: the app lock, the zone cleared, the progress bar, the indicator."""
         self.running = True
-        self.app.set_task(self.KIND, total)
+        self.app.set_task(kind or self.KIND, total)
         self.stop_requested.clear()
         self.lines.clear()
         self.query_one("#run-lines", Static).update("")
@@ -284,10 +286,11 @@ class RunScreen(TabScreen):
 class CollectScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "collect", "collect", COLLECT_COLUMNS, "company"
     START_ACTIONS = ("collect",)
-    SETTING_ACTIONS = ("rss", "sites", "companies", "add")
+    SETTING_ACTIONS = ("rss", "sites", "companies", "add", "links")
     BINDINGS = [Binding("c", "collect", "Collect"), Binding("r", "rss", "RSS"),
                 Binding("w", "sites", "Career sites"), Binding("o", "companies", "Companies"),
-                Binding("a", "add", "Add a company"), Binding("s", "stop", "Stop after this company")]
+                Binding("a", "add", "Add a company"), Binding("k", "links", "Check all links"),
+                Binding("s", "stop", "Stop after this one")]
 
     def __init__(self):
         super().__init__()
@@ -298,6 +301,8 @@ class CollectScreen(RunScreen):
     def reset(self) -> None:
         self.current, self.steps, self.finished_steps = None, {}, []
         self.query_one("#run-summary", Static).update("")
+        if self.app.task != "links":
+            self.query_one("#run-results", OfferTable).full_widths = False
 
     def settings(self) -> ComposeResult:
         """One compact line: "Sources: [x] RSS (r)  [x] Career sites (w): 1 of 39 companies (o)"."""
@@ -377,6 +382,65 @@ class CollectScreen(RunScreen):
         self.start(planned_steps(sources, companies), f"Collecting from {label}...",
                    lambda: self.worker(sources, companies))
 
+    def action_links(self) -> None:
+        """k: check the link of every active offer (closed when its page is gone), the longest ago first."""
+        if self.app.task:
+            return
+        offers = links_to_check()
+        if not offers:
+            self.notify("No active offer with a link to check.", timeout=4)
+            return
+        self.STOP_AFTER = "link"
+        self.query_one("#run-results", OfferTable).full_widths = True     # rows added one by one
+        self.start(len(offers), f"Checking {len(offers)} offer links...", self.links_worker, kind="links")
+
+    def links_worker(self) -> None:
+        call = self.app.call_from_thread
+        try:
+            checked, every = check_all_links(
+                on_start=lambda index, offer: call(self.link_started, offer),
+                on_done=lambda offer, check: call(self.link_done, offer, check),
+                stop=self.stop_requested.is_set)
+            call(self.links_finished, checked, every, "")
+        except (Exception, SystemExit) as error:
+            call(self.links_finished, 0, False, f"{type(error).__name__}: {error}")
+
+    def link_started(self, offer: dict) -> None:
+        """The link being checked in the first row, fixed at the top (its cells changed in place)."""
+        key = str(offer["id"])
+        self.steps[key] = {"label": offer["company"], "start": time.monotonic(), "seconds": 0.0,
+                           "status": "running", "note": f"{offer['title'][:50]}: checking..."}
+        self.current = key
+        table = self.query_one("#run-results", OfferTable)
+        if "current" in table.keys:
+            table.update_row("current", self.step_cells(key))
+        else:
+            self.draw_results()                 # the first link: the table starts with its row
+
+    def link_done(self, offer: dict, check) -> None:
+        """A link checked: one row added at the end, in the order the checks end; the others never move."""
+        key = str(offer["id"])
+        step = self.steps[key]
+        step.update(status=check.result, note=f"{offer['title'][:50]}: {check.note}",
+                    seconds=time.monotonic() - step["start"])
+        self.finished_steps.append(key)
+        self.current = None
+        self.advance()
+        self.query_one("#run-results", OfferTable).append_row(key, self.step_cells(key))
+
+    def links_finished(self, checked: int, every: bool, error: str) -> None:
+        results = [self.steps[key]["status"] for key in self.finished_steps]
+        counts = f"{checked} checked, {results.count('closed')} closed, {results.count('unknown')} unknown"
+        self.STOP_AFTER = "company"
+        if error:
+            self.end(f"Stopped: {error}")
+        elif not every:
+            self.end("Stopped after the current link.")
+        else:
+            self.end("Done.")
+        ended = "Done" if every and not error else "Stopped"
+        self.query_one("#run-summary", Static).update(Text(f"{ended}: {counts}"))
+
     def worker(self, sources: list[str], companies: list[str] | None) -> None:
         call = self.app.call_from_thread
         report.open_log()
@@ -448,9 +512,10 @@ class CollectScreen(RunScreen):
         if step["status"] == "running":
             state = spinner_cell(self.app, self.tick)
             seconds = time.monotonic() - step["start"]
-        else:
-            ok = step["status"] == "done"
-            state = Text("✓" if ok else "✗", style=tone(self.app, "success" if ok else "error"), justify="right")
+        else:                                   # a source done / failed; a link working / closed / unknown
+            mark, color = {"done": ("✓", "success"), "ok": ("✓", "success"), "failed": ("✗", "error"),
+                           "closed": ("✗", "error")}.get(step["status"], ("?", "warning"))
+            state = Text(mark, style=tone(self.app, color), justify="right")
             seconds = step["seconds"]
         return state, step["label"], duration(seconds), step["note"]
 
@@ -461,11 +526,14 @@ class CollectScreen(RunScreen):
         if self.current is not None:
             rows.insert(0, self.step_cells(self.current))
             keys.insert(0, "current")
-        self.query_one("#run-results", OfferTable).show(rows, keys)
+        table = self.query_one("#run-results", OfferTable)
+        table.fixed_rows = 1 if self.current is not None else 0    # the step in progress stays in sight
+        table.show(rows, keys)
 
     def show_what(self) -> None:
         total, ticked = len(self.all_companies()), len(self.ticked_companies())
-        self.query_one("#run-what", Static).update(Text("c  Collect new offers from the ticked sources"))
+        self.query_one("#run-what", Static).update(Text("c  Collect new offers from the ticked sources   "
+                                                        "k  Check all links"))
         self.query_one("#companies-count", Static).update(Text(f"{ticked} of {total} companies (o)"))
 
 

@@ -783,7 +783,7 @@ def test_collect_collect_through_the_real_graph_without_network(databases, monke
             assert str(screen.query_one("#run-summary").render()) == \
                 "Done: 0 listed, 0 new stored: 0 scored, 0 rejected (0 already known)"
             progress = screen.query_one("#run-progress")
-            assert progress.progress == progress.total == len(feeds) + 2
+            assert progress.progress == progress.total == len(feeds) + 3         # and the link checks
     asyncio.run(run())
 
 
@@ -1755,6 +1755,9 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
             assert str(table.get_row_at(0)[1]) == "-"                            # greyed, no match colors
             assert "Dismissed (x to restore)" in str(offers.query_one("#preview-text").render())
             assert str(offers.query_one("#count").render()).startswith("Showing 1 dismissed offer")
+            await pilot.press("f")                                               # the closed ones: none
+            await pilot.pause()
+            assert marks(table) == []
             await pilot.press("f")                                               # all
             await pilot.pause()
             assert [m[1] for m in marks(table)] == ["Job [b]", "Job [c]", "Job [a]"]
@@ -1844,7 +1847,7 @@ def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(datab
             await pilot.pause()
             screen = app.screen
             assert _actions(screen) == ("Actions   [s] Score  [m] Match (Score first)  [v] CV (Match first)  "
-                                        "[t] Letter (Match first)  [b] CV and letter (Match first)")
+                                        "[t] Letter (Match first)  [b] CV and letter (Match first)  [k] Check link")
             assert screen.check_action("act", ("score",)) is True and screen.check_action("act", ("cv",)) is None
             await pilot.press("v")                                               # greyed: said, nothing runs
             await pilot.pause()
@@ -2130,9 +2133,9 @@ def test_space_and_one_row_changes_never_build_the_table_again(databases, monkey
             assert len(builds) == built and table.scroll_y == 12                 # no rebuild, no scroll
             assert str(table.get_row_at(30)[0]) == "✓●" and table.cursor_row == 31 and table.row_count == rows
             assert str(offers.query_one("#count").render()).endswith("· 1 selected")
-            await pilot.press("f", "f")                                          # the view "all": a rebuild, once
+            await pilot.press("f", "f", "f")                                     # the view "all": a rebuild, once
             await pilot.pause()
-            assert len(builds) == built + 2 and batches                          # in one rendering each
+            assert len(builds) == built + 3 and batches                          # in one rendering each
             built = len(builds)
             await pilot.press("x")                                               # dismissed, still in "all"
             await pilot.pause()
@@ -2264,4 +2267,111 @@ def test_generate_turns_the_row_in_offers_and_stops_after_the_current_offer(data
             assert str(generate.query_one("#run-now").render()).startswith("Stopped after the current offer:")
             assert str(generate.query_one("#run-now").render()).endswith("; 1 not written.")
             assert app.working == {} and app.task is None
+    asyncio.run(run())
+
+
+def _fake_links(monkeypatch, closed_first=1):
+    """matching.links.check_link faked: the first closed_first calls find the page gone, the others working."""
+    from job_watch.matching import links
+    from job_watch.web.link_check import LinkCheck
+    calls = []
+
+    def check(url, list_url="", renderer=None):
+        calls.append(url)
+        return LinkCheck(result="closed", note="HTTP 404") if len(calls) <= closed_first else LinkCheck(result="ok", note="HTTP 200")
+    monkeypatch.setattr(links, "check_link", check)
+    return calls
+
+
+def test_collect_k_checks_every_link_and_the_closed_view_shows_them(databases, monkeypatch):
+    calls = _fake_links(monkeypatch)
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            collect = await _collect(app, pilot)
+            await pilot.press("k")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            summary = str(collect.query_one("#run-summary").render())
+            assert summary == f"Done: {len(calls)} checked, 1 closed, 0 unknown" and not app.task
+            await pilot.press("1")
+            await pilot.pause()
+            numbers = str(app.screen.query_one("#numbers").render())
+            assert "1 closed" in numbers and "Links last fully checked" in numbers and "never" not in numbers
+            await pilot.press("2", "f", "f")                                     # the closed view
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            assert table.row_count == 1
+            assert "Closed: no longer online (HTTP 404)" in str(app.screen.query_one("#preview-text").render())
+    asyncio.run(run())
+
+
+def test_detail_k_checks_the_link_of_its_offer(databases, monkeypatch):
+    calls = _fake_links(monkeypatch, closed_first=0)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            await pilot.press("k")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(calls) == 1
+            assert str(app.screen.query_one("#detail-progress").render()) == "✓ Link working (HTTP 200)."
+    asyncio.run(run())
+
+
+def test_collect_k_adds_one_row_per_link_in_the_order_they_end(databases, monkeypatch):
+    """5 links: the link in progress in the first row (fixed at the top), each link checked added below in
+    the order the checks end, the rows shown never rebuilt, reordered or removed during the task."""
+    import threading
+    from job_watch.tui import runs
+    from job_watch.tui import table as table_module
+    from job_watch.web.link_check import LinkCheck
+    storage.save_offers([_offer(f"l{i}", f"Co{i}", 50, "2026-11-30") for i in range(5)])
+    gates = [threading.Event() for _ in range(5)]
+    results = ["ok", "closed", "unknown", "ok", "closed"]
+
+    def check_all(on_start=None, on_done=None, stop=None):
+        offers = runs.links_to_check()[:5]
+        for index, offer in enumerate(offers):
+            on_start(index, offer)
+            gates[index].wait(10)
+            on_done(offer, LinkCheck(result=results[index], note=f"note {index}"))
+        return len(offers), True
+    monkeypatch.setattr(runs, "check_all_links", check_all)
+    builds = []
+    real = table_module.OfferTable.show
+    monkeypatch.setattr(table_module.OfferTable, "show", lambda self, *a, **k: builds.append(1) or real(self, *a, **k))
+
+    def rows(table):
+        return [(str(table.get_row_at(i)[0]).strip(), str(table.get_row_at(i)[3])) for i in range(table.row_count)]
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            collect = await _collect(app, pilot)
+            table = collect.query_one("#run-results")
+            await pilot.press("k")
+            await pilot.pause(0.2)
+            assert table.row_count == 1 and rows(table)[0][1].endswith("checking...") and table.fixed_rows == 1
+            built, shown = len(builds), []
+            for index in range(4):
+                gates[index].set()
+                await pilot.pause(0.2)
+                now = rows(table)
+                assert now[0][1] == f"Job [l{index + 1}]: checking..."     # the next one, at the top
+                assert now[1:len(shown) + 1] == shown                        # the rows shown never move
+                assert now[len(shown) + 1][1].endswith(f"note {index}")      # one more, at the end
+                shown = now[1:]
+            assert len(builds) == built                                      # never rebuilt meanwhile
+            gates[4].set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert [mark for mark, _ in rows(table)] == ["✓", "✗", "?", "✓", "✗"] and table.fixed_rows == 0
+            assert str(collect.query_one("#run-summary").render()) == "Done: 5 checked, 2 closed, 1 unknown"
+            assert str(collect.query_one("#run-now").render()) == "Done."
     asyncio.run(run())

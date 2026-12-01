@@ -102,6 +102,7 @@ class OfferTable(DataTable):
         self.narrow_rows: list[tuple] | None = None
         self.keys: list[str] = []
         self.showing_narrow = False             # the narrow rows are shown (a narrow terminal)
+        self.full_widths = False                # text columns at their widest from the start (a growing list)
 
     def show(self, rows: list[tuple], keys: list[str], narrow_rows: list[tuple] | None = None) -> None:
         self.rows_data, self.keys, self.narrow_rows = list(rows), list(keys), narrow_rows
@@ -118,6 +119,19 @@ class OfferTable(DataTable):
         for column, value in zip(self.spec, shown):
             self.update_cell(key, column.label, cut(value, self.columns[column.label].width) if column.widest
                              else value)
+
+    def append_row(self, key: str, row: tuple) -> None:
+        """One row added at the end, the table not built again (a growing list: set full_widths, the
+        widths are kept); the view follows the new row when it showed the end of the list before."""
+        following = self.scroll_y >= self.max_scroll_y
+        self.rows_data.append(row)
+        self.keys.append(key)
+        if self.narrow_rows is not None:
+            self.narrow_rows.append(row)
+        self.add_row(*(cut(value, self.columns[column.label].width) if column.widest else value
+                       for column, value in zip(self.spec, row)), key=key)
+        if following:
+            self.call_after_refresh(self.scroll_end, animate=False)
 
     def set_cell(self, key: str, label: str, value: Text | str) -> None:
         """Change one cell (e.g. the loading indicator) without drawing the whole table again."""
@@ -141,7 +155,8 @@ class OfferTable(DataTable):
         self.clear(columns=True)
         texts = [i for i, column in enumerate(self.spec) if column.widest]
         others = [i for i, column in enumerate(self.spec) if not column.widest]
-        wanted = [min(self.spec[i].widest, max([cell_len(self.spec[i].label), *(cell_len(str(r[i])) for r in self.rows_data)]))
+        wanted = [self.spec[i].widest if self.full_widths else
+                  min(self.spec[i].widest, max([cell_len(self.spec[i].label), *(cell_len(str(r[i])) for r in self.rows_data)]))
                   for i in texts]
         for rows in (self.rows_data, self.narrow_rows) if self.narrow_rows is not None else (self.rows_data,):
             fixed = [max([cell_len(self.spec[i].label), *(r[i].cell_len for r in rows)]) for i in others]
