@@ -7,6 +7,7 @@ matching/store.py, which checks MATCH_CHAIN first: the app shows personal data l
 from pydantic import BaseModel
 
 from job_watch import config
+from job_watch.application.document import Generated, generated_for
 from job_watch.matching.run import stored_matching
 from job_watch.matching.store import scores, set_status, statuses
 from job_watch.offers import storage
@@ -23,6 +24,7 @@ class OfferRow(BaseModel):
     match: float | None = None      # match percent, None when not matched yet
     blocking: list[str] = []        # blocking gaps of the matching
     status: str = "new"             # new (never opened), seen, dismissed, closed
+    docs: str = ""                  # documents already generated: "CV · L", "CV", "L", ""
 
 
 class HomeNumbers(BaseModel):
@@ -40,16 +42,31 @@ def offer_rows(min_score: int | None = None) -> list[OfferRow]:
     """Kept offers with a score of at least min_score (MIN_SCORE by default), best match first, the
     offers not matched last; equal matches by score, then the most recently first seen."""
     min_score = config.MIN_SCORE if min_score is None else min_score
-    matched, done = scores(), statuses()
+    matched, done, kept = scores(), statuses(), storage.kept_offers(min_score=min_score)
     rows = [OfferRow(id=o["id"], title=o["title"], company=o["company"], source=o.get("source") or "",
                      score=o["score"], fetched=(o.get("fetched") or "")[:10],
                      match=matched.get((o["company"], o["key"]), (None, []))[0],
                      blocking=matched.get((o["company"], o["key"]), (None, []))[1],
                      status=done.get((o["company"], o["key"]), "new"))
-            for o in storage.kept_offers(min_score=min_score)]
+            for o in kept]
+    for row, generated in zip(rows, generated_for(kept)):
+        row.docs = docs_mark(generated)
     rows.sort(key=lambda r: r.match is None)                  # stable: the score order of kept_offers is kept
     rows.sort(key=lambda r: -(r.match or 0))
     return rows
+
+
+def docs_mark(generated: Generated) -> str:
+    """The Docs column: "CV · L" (both), "CV", "L" (the letter only), "" (none yet)."""
+    return " · ".join(mark for mark, there in (("CV", generated.cv), ("L", generated.letter)) if there)
+
+
+def docs_words(generated: Generated) -> str:
+    if generated.cv and generated.letter:
+        return "CV and letter generated"
+    if generated.cv or generated.letter:
+        return f"{'CV' if generated.cv else 'Letter'} generated"
+    return "No CV or letter yet"
 
 
 def home_numbers() -> HomeNumbers:
@@ -123,6 +140,7 @@ class Preview(BaseModel):
     match: float | None = None
     blocking: list[str] = []
     status: str = "new"
+    generated: Generated = Generated()          # its CV and letter already written, and their folder
     counts: dict[str, dict[str, int]] = {}      # kind ("must", "nice") -> verdict -> number
     missing: list[str] = []                     # must requirements missing (labels)
     why_no_details: str = ""                    # why the requirements are not shown
@@ -137,7 +155,8 @@ def preview(offer_id: int) -> Preview | None:
     found = Preview(title=offer["title"], company=offer["company"], location=offer.get("location") or "",
                     source=offer.get("source") or "", link=offer.get("link") or offer.get("list_url") or "",
                     score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking,
-                    status=statuses().get((offer["company"], offer["key"]), "new"))
+                    status=statuses().get((offer["company"], offer["key"]), "new"),
+                    generated=generated_for([offer])[0])
     results, why = stored_matching(offer)
     if results is None:
         return found.model_copy(update={"why_no_details": why})

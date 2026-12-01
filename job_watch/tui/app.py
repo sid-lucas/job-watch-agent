@@ -16,7 +16,7 @@ from textual.widgets import DataTable, Static
 
 from job_watch import config, quota
 from job_watch.tui.data import (VIEWS, HomeNumbers, OfferRow, Preview, home_numbers, in_view, offer_rows, preview,
-                                showing_line, toggle_dismissed)
+                                docs_words, showing_line, toggle_dismissed)
 from job_watch.tui.format import when
 from job_watch.tui.detail import DetailScreen
 from job_watch.tui.table import Column, OfferTable, link_text, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
@@ -103,6 +103,8 @@ def preview_text(app: App, found: Preview | None) -> Text:
     text.append(" · ".join(part for part in (found.company, found.location, found.source) if part) + "\n", style=muted)
     words, color = STATUS_WORDS.get(found.status, (found.status, None))
     text.append(words + "\n", style=tone(app, color) if color else muted)
+    generated = found.generated.cv or found.generated.letter
+    text.append(docs_words(found.generated) + "\n", style=tone(app, "success") if generated else muted)
     text.append(f"First seen {when(found.fetched)}\n\n", style=muted)
     text.append("Score ")
     text.append(f"{found.score if found.score is not None else '-'}", style="bold")
@@ -129,7 +131,7 @@ def preview_text(app: App, found: Preview | None) -> Text:
 class OffersScreen(TabScreen):
     TAB = "offers"
     COLUMNS = [Column(" "), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
-               Column("Title", config.TUI_TITLE_WIDTH), Column("Source"), Column("First seen")]
+               Column("Title", config.TUI_TITLE_WIDTH), Column("Docs"), Column("Source"), Column("First seen")]
     BINDINGS = [Binding("enter", "open_detail", "Detail", show=True), Binding("l", "open_link", "Open link"),
                 Binding("x", "dismiss", "Dismiss/restore"), Binding("f", "filter", "Filter"),
                 Binding("p", "preview", "Preview")]
@@ -229,7 +231,8 @@ class OffersScreen(TabScreen):
             new = Text("●", style=tone(self.app, "accent")) if row.status == "new" else Text("")
             match = Text("-", style=muted, justify="right") if grey else match_cell(self.app, row.match, row.blocking)
             return (new, match, Text(str(row.score), style=grey, justify="right"), Text(row.company, style=grey),
-                    Text(row.title, style=grey), Text(row.source, style=grey),
+                    Text(row.title, style=grey), Text(row.docs, style=grey or tone(self.app, "success")),
+                    Text(row.source, style=grey),
                     Text(when(row.fetched, relative_only=relative_only), style=grey))
         self.query_one("#offers", OfferTable).show([cells(r, False) for r in rows], [str(r.id) for r in rows],
                                                    narrow_rows=[cells(r, True) for r in rows])

@@ -386,3 +386,27 @@ def test_the_former_catalog_name_is_refused_with_a_clear_message(monkeypatch, tm
         read_catalog()
     new.write_text("## Projets\n### b\n- ligne: - *B*\n", encoding="utf-8")       # both: the new one is read
     assert [p.id for p in read_catalog().projects] == ["b"]
+
+
+def test_which_documents_were_generated_for_each_offer(tmp_path, monkeypatch):
+    """From the folders of data/personal/applications/ (named as output_folder does), the files never read."""
+    from job_watch.application.document import Generated, generated_for
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    offers = [{"company": "Bank SA", "title": "Security Engineer (80-100%)"}, {"company": "Watch", "title": "SRE"},
+              {"company": "Lab", "title": "Analyst"}, {"company": "None", "title": "Missing"}]
+    assert generated_for(offers) == [Generated()] * 4                             # no folder yet
+    def folder(name, *files):
+        path = config.APPLICATIONS_DIR / name
+        path.mkdir(parents=True)
+        for file in files:
+            (path / file).write_text("x")
+        return path
+    folder("2026-11-20_bank-sa_security-engineer", "CV.pdf")
+    newest = folder("2026-11-30_bank-sa_security-engineer", "CV.typ", "CV.pdf", "LETTER.typ", "LETTER.pdf")
+    folder("2026-11-29_watch_sre", "LETTER.pdf")
+    folder("2026-11-28_lab_analyst", "CV.typ", "notes.md")                           # not compiled: none
+    folder("bank-sa_security-engineer", "CV.pdf")                                     # not a dated folder
+    assert generated_for(offers) == [
+        Generated(folder=str(newest), cv=True, letter=True), Generated(folder=str(config.APPLICATIONS_DIR /
+                                                                              "2026-11-29_watch_sre"), letter=True),
+        Generated(), Generated()]

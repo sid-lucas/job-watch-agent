@@ -417,7 +417,9 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
             continue
         if relative in ("scripts/show_offers.py", "job_watch/tui/data.py"):     # the match percent only
             imports -= {"job_watch.matching.store", "job_watch.matching.store.scores",
-                        "job_watch.matching.store.statuses", "job_watch.matching.store.set_status"}   # and the statuses
+                        "job_watch.matching.store.statuses", "job_watch.matching.store.set_status",   # the statuses
+                        "job_watch.application.document", "job_watch.application.document.Generated",
+                        "job_watch.application.document.generated_for"}   # whether a CV or letter exists
         assert not any(i.startswith(("job_watch.matching.store", "job_watch.matching.compare",
                                      "job_watch.matching.profile", "job_watch.application")) for i in imports), relative
 

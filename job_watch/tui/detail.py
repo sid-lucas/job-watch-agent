@@ -10,7 +10,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Static
 
 from job_watch.tui.ad_text import clean_ad
-from job_watch.tui.data import Detail, mark_seen, offer_detail, toggle_dismissed
+from job_watch.tui.data import Detail, docs_words, mark_seen, offer_detail, toggle_dismissed
 from job_watch.tui.format import when
 from job_watch.tui.table import link_text, match_cell, tone
 from job_watch.tui.tabs import TabScreen
@@ -69,6 +69,10 @@ class DetailScreen(TabScreen):
         words, color = {"dismissed": ("Dismissed (x to restore)", "warning")}.get(offer.status, ("", None))
         if words:
             head.append(f"\n{words}", style=tone(self.app, color))
+        generated = offer.generated
+        head.append(f"\n{docs_words(generated)}", style=tone(self.app, "success") if generated.folder else muted)
+        if generated.folder:
+            head.append(f": {generated.folder}", style=muted)
         self.query_one("#detail-head", Static).update(head)
         self.query_one("#detail-link", Static).update(link_text(offer.link, self.app))
         self.query_one("#detail-scores", Static).update(self.scores_text())

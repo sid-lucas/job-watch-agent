@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import unicodedata
 
+from pydantic import BaseModel
+
 from job_watch import config
 
 
@@ -111,6 +113,41 @@ def output_folder(offer: dict, today: date | None = None) -> Path:
     if config.APPLICATIONS_DIR.resolve() not in folder.parents:
         raise DocumentError(f"output folder outside {config.APPLICATIONS_DIR}: {folder}")
     return folder
+
+
+class Generated(BaseModel):
+    """What step 3 already wrote for an offer: whether its CV and its letter exist (their PDF), and the
+    folder; the files are never read here (for the terminal app)."""
+    folder: str = ""
+    cv: bool = False
+    letter: bool = False
+
+
+_DATED = re.compile(r"^\d{4}-\d{2}-\d{2}_")
+
+
+def generated_for(offers: list[dict]) -> list[Generated]:
+    """For each offer, its most recent folder of data/personal/applications/ (<date>_<company>_<title>,
+    the name output_folder gives) that holds its CV (CV.pdf) or its letter (any other PDF of the folder;
+    the templates folder never brings PDF files); Generated() when none."""
+    if not config.APPLICATIONS_DIR.is_dir():
+        return [Generated() for _ in offers]
+    by_name: dict[str, list[Path]] = {}
+    for folder in config.APPLICATIONS_DIR.iterdir():
+        if folder.is_dir() and _DATED.match(folder.name):
+            by_name.setdefault(folder.name[11:], []).append(folder)
+    cv_name = config.CV_TEMPLATE_PATH.with_suffix(".pdf").name
+    found = []
+    for offer in offers:
+        name = f"{slug(offer['company'], 30)}_{slug(offer['title'], 50)}"
+        result = Generated()
+        for folder in sorted(by_name.get(name, []), key=lambda f: f.name, reverse=True):
+            pdfs = {path.name for path in folder.glob("*.pdf")}
+            if pdfs:
+                result = Generated(folder=str(folder), cv=cv_name in pdfs, letter=bool(pdfs - {cv_name}))
+                break
+        found.append(result)
+    return found
 
 
 _PATH_LITERAL = re.compile(r'"([^"\n]+\.[A-Za-z0-9]{1,5})"')

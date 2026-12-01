@@ -79,7 +79,7 @@ def test_the_app_shows_home_then_the_offers_tab_keyboard_only(databases):
             table = app.screen.query_one("#offers")
             assert table.row_count == 3 and [str(c) for c in table.get_row_at(0)][:5] == ["●", "80%", "40", "Bank", "Job [b]"]
             assert str(table.get_row_at(1)[1]) == "60% !"                       # blocking gap marked
-            assert str(table.get_row_at(1)[6]) == "28 Nov 2026 · " + when("2026-11-28").split(" · ")[1]
+            assert str(table.get_row_at(1)[7]) == "28 Nov 2026 · " + when("2026-11-28").split(" · ")[1]
             await pilot.press("1")
             await pilot.pause()
             assert app.screen.query("#numbers")
@@ -224,12 +224,12 @@ def test_long_company_and_title_are_cut_and_every_column_stays_visible(databases
             await pilot.press("2")
             await pilot.pause()
             screen, table = app.screen, app.screen.query_one("#offers")
-            assert [str(c.label) for c in table.columns.values()] == [" ", "Match", "Score", "Company", "Title", "Source",
+            assert [str(c.label) for c in table.columns.values()] == [" ", "Match", "Score", "Company", "Title", "Docs", "Source",
                                                                      "First seen"]
             widths = [c.width for c in table.columns.values()]
             assert sum(widths) + 2 * table.cell_padding * len(widths) <= table.available()
             assert widths[3] <= 20 and widths[4] <= 45
-            assert widths[6] == max(len(str(table.get_row_at(i)[6])) for i in range(table.row_count))  # whole dates
+            assert widths[7] == max(len(str(table.get_row_at(i)[7])) for i in range(table.row_count))  # whole dates
             row = [str(c) for c in table.get_row_at(table.get_row_index("6"))]
             assert row[3].endswith("…") and len(row[3]) == widths[3] and "Very"[:widths[3] - 1] in row[3]
             assert row[4].endswith("…") and len(row[4]) == widths[4]
@@ -238,7 +238,7 @@ def test_long_company_and_title_are_cut_and_every_column_stays_visible(databases
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("width, relative", [(160, False), (100, False), (90, True), (70, True)])
+@pytest.mark.parametrize("width, relative", [(160, False), (120, False), (90, True), (70, True)])
 def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, relative):
     storage.save_offers([_offer("long", "Very Long Company Name Holding SA", 45, "2026-11-30")
                          | {"title": "Senior Security Engineer, Cloud and Platform Protection [x] (80-100%)"}])
@@ -249,7 +249,7 @@ def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, rela
             await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
-            seen = str(table.get_row_at(table.get_row_index("6"))[6])
+            seen = str(table.get_row_at(table.get_row_index("6"))[7])
             assert seen == when("2026-11-30", relative_only=relative)
             assert (" · " in seen) is not relative
     asyncio.run(run())
@@ -1604,7 +1604,7 @@ def test_offers_preview_follows_the_selection_with_the_offer_in_full(monkeypatch
             await pilot.pause()
             text = str(app.screen.query_one("#preview-text").render())
             assert text.startswith(long_title + "\nBank · Geneva · career_site\nNew: not opened yet\n"
-                                   "First seen 30 Nov 2026")                                         # in full
+                                   "No CV or letter yet\nFirst seen 30 Nov 2026")                   # in full
             assert "Score 90   Match 100%" in text and "must 1 covered, 0 partial, 0 missing" in text
             assert str(app.screen.query_one("#preview-link").render()) == "https://bank.example/jobs/a"   # its own line
             await pilot.press("down")                                            # the selection moves
@@ -1787,3 +1787,34 @@ def test_dismiss_from_the_detail_and_an_opened_dismissed_offer_stays_dismissed(d
     offer_id = next(r.id for r in tui_data.offer_rows() if r.title == "Job [b]")
     tui_data.mark_seen(offer_id)
     assert tui_data.offer_status(offer_id) == "dismissed"                         # opening never restores it
+
+
+def test_the_documents_generated_for_an_offer_in_the_table_the_preview_and_the_detail(databases, monkeypatch, tmp_path):
+    from job_watch.tui.detail import DetailScreen
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    folder = config.APPLICATIONS_DIR / "2026-11-30_watch_job"                          # offer c: Watch, "Job [c]"
+    folder.mkdir(parents=True)
+    (folder / "CV.pdf").write_text("x")
+    (folder / "LETTER.pdf").write_text("x")
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(170, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            docs = {str(table.get_row_at(i)[4]): str(table.get_row_at(i)[5]) for i in range(table.row_count)}
+            assert docs == {"Job [b]": "", "Job [c]": "CV · L", "Job [a]": ""}
+            assert table.get_row_at(1)[5].style == tone(app, "success")
+            await pilot.press("down")
+            await pilot.pause()
+            assert "\nCV and letter generated\n" in str(app.screen.query_one("#preview-text").render())
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, DetailScreen)
+            assert f"CV and letter generated: {folder}" in str(app.screen.query_one("#detail-head").render())
+            await pilot.press("escape", "up")
+            await pilot.pause()
+            assert "\nNo CV or letter yet\n" in str(app.screen.query_one("#preview-text").render())
+    asyncio.run(run())
