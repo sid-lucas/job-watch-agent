@@ -2096,3 +2096,51 @@ def test_a_turning_row_never_moves_the_scroll_the_cursor_or_the_rows(databases, 
             await pilot.pause()
             assert (table.scroll_y, table.cursor_row, table.row_count) == (20, 32, rows)   # no jump either
     asyncio.run(run())
+
+
+def test_space_and_one_row_changes_never_build_the_table_again(databases, monkeypatch):
+    import contextlib
+    from job_watch.tui import table as table_module
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    storage.save_offers([_offer(f"x{i}", "Bank", 21 + i % 60, "2026-11-30") for i in range(80)])
+    builds, batches = [], []
+    real = table_module.OfferTable.show
+    monkeypatch.setattr(table_module.OfferTable, "show", lambda self, *a, **k: builds.append(1) or real(self, *a, **k))
+
+    async def run():
+        app = JobWatchApp()
+        real_batch = app.batch_update
+
+        @contextlib.contextmanager
+        def batch():
+            batches.append(1)
+            with real_batch():
+                yield
+        monkeypatch.setattr(app, "batch_update", batch)
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            await pilot.press(*["down"] * 30)
+            table.scroll_to(y=12, animate=False)                                 # the wheel, away from the cursor
+            await pilot.pause()
+            built, rows = len(builds), table.row_count
+            await pilot.press("space")
+            await pilot.pause()
+            assert len(builds) == built and table.scroll_y == 12                 # no rebuild, no scroll
+            assert str(table.get_row_at(30)[0]) == "✓●" and table.cursor_row == 31 and table.row_count == rows
+            assert str(offers.query_one("#count").render()).endswith("· 1 selected")
+            await pilot.press("f", "f")                                          # the view "all": a rebuild, once
+            await pilot.pause()
+            assert len(builds) == built + 2 and batches                          # in one rendering each
+            built = len(builds)
+            await pilot.press("x")                                               # dismissed, still in "all"
+            await pilot.pause()
+            assert len(builds) == built and str(table.get_row_at(31)[1]) == "-"  # its row in place, greyed
+            await pilot.press("f")                                               # active
+            await pilot.pause()
+            built, rows = len(builds), table.row_count
+            await pilot.press("x")                                               # dismissed: it leaves the view
+            await pilot.pause()
+            assert len(builds) == built + 1 and table.row_count == rows - 1
+    asyncio.run(run())

@@ -101,10 +101,23 @@ class OfferTable(DataTable):
         self.rows_data: list[tuple] = []
         self.narrow_rows: list[tuple] | None = None
         self.keys: list[str] = []
+        self.showing_narrow = False             # the narrow rows are shown (a narrow terminal)
 
     def show(self, rows: list[tuple], keys: list[str], narrow_rows: list[tuple] | None = None) -> None:
         self.rows_data, self.keys, self.narrow_rows = list(rows), list(keys), narrow_rows
         self.draw()
+
+    def update_row(self, key: str, row: tuple, narrow: tuple | None = None) -> None:
+        """Change every cell of one row in place (a row read again): the table is not built again, its
+        cursor and scroll stay; a value longer than its column is cut, the widths are kept."""
+        index = self.keys.index(key)
+        self.rows_data[index] = row
+        if self.narrow_rows is not None and narrow is not None:
+            self.narrow_rows[index] = narrow
+        shown = narrow if self.showing_narrow and narrow is not None else row
+        for column, value in zip(self.spec, shown):
+            self.update_cell(key, column.label, cut(value, self.columns[column.label].width) if column.widest
+                             else value)
 
     def set_cell(self, key: str, label: str, value: Text | str) -> None:
         """Change one cell (e.g. the loading indicator) without drawing the whole table again."""
@@ -136,6 +149,7 @@ class OfferTable(DataTable):
                 else list(wanted)
             if sum(widths) >= min(config.TUI_TEXT_MIN_WIDTH, sum(wanted)):
                 break
+        self.showing_narrow = rows is self.narrow_rows
         width = dict(zip(texts, widths)) | dict(zip(others, fixed))
         for i, column in enumerate(self.spec):
             self.add_column(column.label, width=width[i], key=column.label)

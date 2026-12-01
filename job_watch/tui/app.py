@@ -15,7 +15,8 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import DataTable, Static
 
 from job_watch import config, quota
-from job_watch.tui.data import (VIEWS, HomeNumbers, OfferRow, Preview, home_numbers, in_view, offer_rows, preview,
+from job_watch.tui.data import (VIEWS, HomeNumbers, OfferRow, Preview, home_numbers, in_view, offer_row, offer_rows,
+                                preview,
                                 docs_words, showing_line, toggle_dismissed)
 from job_watch.tui.format import when
 from job_watch.tui.detail import DetailScreen
@@ -154,6 +155,8 @@ class OffersScreen(TabScreen):
         super().__init__()
         self.preview_shown: bool | None = None      # None: by the width; True / False: chosen with p
         self.shown: Preview | None = None           # the offer of the preview
+        self.rows: dict[int, OfferRow] = {}         # every row read last (the shown and the filtered out)
+        self.turning: set[int] = set()              # the offers an action ran on (their rows read again at its end)
         self.view = "active"                        # the filter: active (new and seen), dismissed, all
 
     def body(self) -> ComposeResult:
@@ -177,6 +180,7 @@ class OffersScreen(TabScreen):
         being computed, in place of its value; the first column (✓ ●) never changes."""
         if not self.app.working:
             return
+        self.turning |= set(self.app.working)
         self.tick += 1
         table = self.query_one("#offers", OfferTable)
         for offer_id, column in self.app.working.items():           # one cell each: never the table
@@ -194,9 +198,12 @@ class OffersScreen(TabScreen):
                         + Text(" running…", style=tone(self.app, "foreground-muted", "dim")))
 
     def task_changed(self) -> None:
-        """A task started or ended: the rows read again (the value computed shows)."""
+        """A task started or ended: the rows whose action ended are read again, one by one (the value
+        computed shows); the table is not built again."""
         super().task_changed()
-        self.draw()
+        for offer_id in self.turning - set(self.app.working):
+            self.refresh_row(offer_id)
+        self.turning = set(self.app.working)
 
     def on_resize(self) -> None:
         self.place_preview()
@@ -249,18 +256,21 @@ class OffersScreen(TabScreen):
             return
         self.app.selection ^= {offer_id}
         table = self.query_one("#offers", OfferTable)
-        row = table.cursor_row
-        self.draw()
-        table.move_cursor(row=min(row + 1, table.row_count - 1))
+        row = self.rows.get(offer_id)
+        if row is not None:                         # its first cell only: never the table
+            table.set_cell(str(offer_id), " ", self.mark(row))
+        self.show_count()
+        table.move_cursor(row=min(table.cursor_row + 1, table.row_count - 1))
 
     def action_dismiss(self) -> None:
         """x: dismiss the selected offer, or restore it; the selection stays at the same place."""
         if self.selected() is None:
             return
-        status = toggle_dismissed(self.selected())
+        offer_id = self.selected()
+        status = toggle_dismissed(offer_id)
         self.notify("Dismissed: hidden from the active offers (f to see them)." if status == "dismissed"
                     else "Restored.", timeout=3)
-        self.draw()
+        self.refresh_row(offer_id)                  # its row only, unless it leaves the view
 
     def action_filter(self) -> None:
         """f: active (new and seen) -> dismissed -> all."""
@@ -278,34 +288,60 @@ class OffersScreen(TabScreen):
         """Read the offers again each time the tab is shown (a run may have changed them)."""
         self.draw()
 
-    def draw(self) -> None:
-        """Fill the table (again after a theme change: the match colors come from the theme). In a narrow
-        terminal, First seen shows the relative date only."""
-        every = offer_rows()
-        rows = in_view(every, self.view)
+    def mark(self, row: OfferRow) -> Text:
+        """The first cell: ✓ ticked for Generate, ● new (never opened)."""
+        mark = Text("✓" if row.id in self.app.selection else " ", style=f"bold {tone(self.app, 'accent')}")
+        mark.append("●" if row.status == "new" else " ", style=tone(self.app, "accent"))
+        return mark
+
+    def cells(self, row: OfferRow, relative_only: bool) -> tuple:
+        """The cells of one row; a dismissed offer greyed (shown by the filter)."""
         muted = tone(self.app, "foreground-muted", "dim")
+        grey = muted if row.status == "dismissed" else ""
+        match = Text("-", style=muted, justify="right") if grey else match_cell(self.app, row.match, row.blocking)
+        return (self.mark(row), match, Text(str(row.score), style=grey, justify="right"), Text(row.company, style=grey),
+                Text(row.title, style=grey), Text(row.docs, style=grey or tone(self.app, "success")),
+                Text(row.source, style=grey), Text(when(row.fetched, relative_only=relative_only), style=grey))
 
+    def refresh_row(self, offer_id: int) -> None:
+        """One offer read again: its cells changed in place; the whole table only when it enters or leaves
+        the view (or is no longer shown)."""
+        row = offer_row(offer_id)
+        table = self.query_one("#offers", OfferTable)
+        if row is None or (row.status in dict(VIEWS)[self.view]) != (str(offer_id) in table.keys):
+            self.draw()
+            return
+        if str(offer_id) not in table.keys:
+            return
+        self.rows[offer_id] = row
+        table.update_row(str(offer_id), self.cells(row, False), self.cells(row, True))
+        self.show_count()
+        if self.selected() == offer_id:
+            self.show_preview()
+
+    def show_count(self) -> None:
+        """The line above the table, from the rows read last (no read of the databases)."""
+        rows = [row for row in self.rows.values() if row.status in dict(VIEWS)[self.view]]
+        matched = sum(row.match is not None for row in rows)
+        dismissed = sum(row.status == "dismissed" for row in self.rows.values())
         selection = self.app.selection
-
-        def cells(row, relative_only):
-            """Selected for Generate: ✓; a new offer (never opened): ●; a dismissed one greyed (the filter)."""
-            grey = muted if row.status == "dismissed" else ""
-            new = Text("✓" if row.id in selection else " ", style=f"bold {tone(self.app, 'accent')}")
-            new.append("●" if row.status == "new" else " ", style=tone(self.app, "accent"))
-            match = Text("-", style=muted, justify="right") if grey else match_cell(self.app, row.match, row.blocking)
-            return (new, match, Text(str(row.score), style=grey, justify="right"), Text(row.company, style=grey),
-                    Text(row.title, style=grey), Text(row.docs, style=grey or tone(self.app, "success")),
-                    Text(row.source, style=grey),
-                    Text(when(row.fetched, relative_only=relative_only), style=grey))
-        self.query_one("#offers", OfferTable).show([cells(r, False) for r in rows], [str(r.id) for r in rows],
-                                                   narrow_rows=[cells(r, True) for r in rows])
-        matched = sum(r.match is not None for r in rows)
-        dismissed = sum(r.status == "dismissed" for r in every)
         selected = f" · {len(selection)} selected" if selection else ""
         self.query_one("#count", Static).update(Text(               # one line, cut in a narrow terminal
             showing_line(len(rows), matched, self.view, dismissed) + selected, no_wrap=True, overflow="ellipsis"))
-        self.place_preview()
-        self.show_preview()
+
+    def draw(self) -> None:
+        """Fill the table, in one rendering (no intermediate position shown): when the list changes (the
+        filter, the tab shown again, a row entering or leaving the view, a theme change). In a narrow
+        terminal, First seen shows the relative date only."""
+        every = offer_rows()
+        self.rows = {row.id: row for row in every}
+        rows = in_view(every, self.view)
+        with self.app.batch_update():
+            self.query_one("#offers", OfferTable).show([self.cells(r, False) for r in rows], [str(r.id) for r in rows],
+                                                       narrow_rows=[self.cells(r, True) for r in rows])
+            self.show_count()
+            self.place_preview()
+            self.show_preview()
 
 
 class PlannedScreen(TabScreen):

@@ -46,17 +46,27 @@ def offer_rows(min_score: int | None = None) -> list[OfferRow]:
     offers not matched last; equal matches by score, then the most recently first seen."""
     min_score = config.MIN_SCORE if min_score is None else min_score
     matched, done, kept = scores(), statuses(), storage.kept_offers(min_score=min_score)
-    rows = [OfferRow(id=o["id"], title=o["title"], company=o["company"], source=o.get("source") or "",
-                     score=o["score"], fetched=(o.get("fetched") or "")[:10],
-                     match=matched.get((o["company"], o["key"]), (None, []))[0],
-                     blocking=matched.get((o["company"], o["key"]), (None, []))[1],
-                     status=done.get((o["company"], o["key"]), "new"))
-            for o in kept]
-    for row, generated in zip(rows, generated_for(kept)):
-        row.docs = docs_mark(generated)
+    rows = [_row(o, matched, done, generated) for o, generated in zip(kept, generated_for(kept))]
     rows.sort(key=lambda r: r.match is None)                  # stable: the score order of kept_offers is kept
     rows.sort(key=lambda r: -(r.match or 0))
     return rows
+
+
+def _row(offer: dict, matched: dict, done: dict, generated: Generated) -> OfferRow:
+    match, blocking = matched.get((offer["company"], offer["key"]), (None, []))
+    return OfferRow(id=offer["id"], title=offer["title"], company=offer["company"], source=offer.get("source") or "",
+                    score=offer["score"], fetched=(offer.get("fetched") or "")[:10], match=match, blocking=blocking,
+                    status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated))
+
+
+def offer_row(offer_id: int) -> OfferRow | None:
+    """One line of the offers table read again (after an action on it); None when it is no longer shown
+    (not stored, rejected, not scored, or below MIN_SCORE)."""
+    offer = storage.offer_by_id(offer_id)
+    if (offer is None or offer.get("status") != "new" or offer.get("score") is None
+            or offer["score"] < config.MIN_SCORE):
+        return None
+    return _row(offer, scores(), statuses(), generated_for([offer])[0])
 
 
 def docs_mark(generated: Generated) -> str:
