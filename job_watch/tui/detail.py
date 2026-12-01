@@ -2,18 +2,29 @@
 offer in full, its link (one line, cut with "…", clickable to the whole URL; l opens it in the browser),
 its score with the criteria that counted and their quotes, its match with each requirement, its
 verdict and its proof in the profile (personal data, shown locally only), and the text of the ad.
-Actions (score, match, CV, letter) come with the next lot."""
+Actions, in the order of their steps: score (the criteria, for an offer not scored) -> match -> CV,
+letter or both; an action whose step before is missing stays shown, greyed, with the reason ("Score
+first", "Match first"), and a key pressed anyway says it. One long task at a time in the app: an action
+runs in a worker thread as the task of the app (task bar), with its result shown here at its end."""
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
+from textual.events import Key
 from textual.widgets import Static
 
+from job_watch import report
+
 from job_watch.tui.ad_text import clean_ad
-from job_watch.tui.data import Detail, docs_words, mark_seen, offer_detail, toggle_dismissed
+from job_watch.tui.data import (Detail, Steps, docs_words, generate_documents, mark_seen, match_offer, offer_detail,
+                                offer_steps, score_offer, toggle_dismissed)
 from job_watch.tui.format import when
-from job_watch.tui.table import link_text, match_cell, tone
-from job_watch.tui.tabs import TabScreen
+from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
+from job_watch.tui.tabs import TabScreen, blocked_reason
+
+# The actions of the detail: (action, key, label)
+ACTIONS = (("score", "s", "Score"), ("match", "m", "Match"), ("cv", "v", "CV"), ("letter", "t", "Letter"),
+           ("both", "b", "CV and letter"))
 
 VERDICT_TONES = {"covered": "success", "partial": "warning", "missing": "error", "unknown": "foreground-muted"}
 
@@ -21,23 +32,30 @@ VERDICT_TONES = {"covered": "success", "partial": "warning", "missing": "error",
 class DetailScreen(TabScreen):
     TAB = "offers"
     BINDINGS = [Binding("escape", "app.close", "Back"), Binding("l", "open_link", "Open link"),
-                Binding("x", "dismiss", "Dismiss/restore")]
+                Binding("x", "dismiss", "Dismiss/restore"),
+                *(Binding(key, f"act('{action}')", label) for action, key, label in ACTIONS)]
 
     def __init__(self, offer_id: int):
         super().__init__()
         self.offer_id = offer_id
         self.detail: Detail | None = None
+        self.steps: Steps | None = None
+        self.running = ""                           # the action running from this screen
+        self.stage, self.tick = "", 0
 
     def body(self) -> ComposeResult:
         with VerticalScroll(id="detail-body"):
             yield Static(id="detail-head")
             yield Static(id="detail-link", classes="link-line")
+            yield Static(id="detail-actions", classes="detail-section")
+            yield Static(id="detail-progress")
             yield Static(id="detail-scores", classes="detail-section")
             yield Static(id="detail-requirements", classes="detail-section")
             yield Static(id="detail-ad", classes="detail-section")
 
     def on_mount(self) -> None:
         mark_seen(self.offer_id)                    # opened: no longer new (a dismissed offer stays dismissed)
+        self.set_interval(SPINNER_SECONDS, self.spin)
         self.draw()
         self.query_one("#detail-body").focus()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
@@ -45,7 +63,103 @@ class DetailScreen(TabScreen):
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         if action == "open_link":
             return True if self.detail and self.detail.preview.link else None
+        if action == "act":
+            return None if self.reason(parameters[0]) else True
         return True
+
+    def reason(self, action: str) -> str:
+        """Why an action cannot run now ("" when it can): a task running, or its step before missing."""
+        if self.app.task:
+            return "Running…" if self.running else blocked_reason(self.app.task)
+        steps = self.steps
+        if steps is None:
+            return "This offer is no longer stored"
+        if action == "score":
+            return "Already scored" if steps.scored else ""
+        if action == "match":
+            return "Score first" if not steps.scored else "Already matched" if steps.matched else ""
+        return "" if steps.matched else "Match first"
+
+    def task_changed(self) -> None:
+        super().task_changed()
+        if self.detail is not None:
+            self.query_one("#detail-actions", Static).update(self.actions_text())
+
+    def on_key(self, event: Key) -> None:
+        """A greyed action key pressed anyway: a short notification says why."""
+        for action, key, _label in ACTIONS:
+            if event.key == key and self.reason(action):
+                event.stop()
+                self.notify(self.reason(action), severity="warning", timeout=4)
+
+    def action_act(self, action: str) -> None:
+        if self.reason(action):
+            return
+        task = {"score": "score-offer", "match": "match-offer"}.get(action, "generate")
+        self.running, self.stage = action, {"score": "Scoring", "match": "Matching"}.get(action, "Generating") + "…"
+        self.app.set_task(task, 1)
+        self.query_one("#detail-progress", Static).update("")
+        self.run_worker(lambda: self.act_worker(action), thread=True, exclusive=True, group="detail")
+
+    def act_worker(self, action: str) -> None:
+        """The action, in a worker thread; its lines go to the progress line, never to the terminal."""
+        call = self.app.call_from_thread
+
+        def log(line: str) -> None:
+            call(setattr, self, "stage", line.strip()[:100])
+        try:
+            with report.echo_to(log):
+                if action == "score":
+                    problem = score_offer(self.offer_id, log=log)
+                    result = ("✓ Scored." if not problem else f"Not scored: {problem}.", not problem)
+                elif action == "match":
+                    problem = match_offer(self.offer_id, log=log)
+                    result = ("✓ Matched." if not problem else f"Not matched: {problem}.", not problem)
+                else:
+                    done = generate_documents(self.offer_id, action, log=log)
+                    result = self.generation_message(action, done)
+        except (Exception, SystemExit) as error:            # SystemExit: a cloud model in a local chain...
+            result = (f"Stopped: {type(error).__name__}: {error}", False)
+        call(self.act_done, *result)
+
+    @staticmethod
+    def generation_message(action: str, done) -> tuple[str, bool]:
+        if done.failure:
+            return f"Nothing written: {done.failure}", False
+        what = {"cv": "CV", "letter": "Letter", "both": "CV and letter"}[action]
+        failures = [f for f in (f"CV: {done.cv_failure}" if done.cv_failure else "",
+                                f"letter: {done.letter_failure}" if done.letter_failure else "") if f]
+        if failures:
+            return f"Failed: {'; '.join(failures)}", False
+        holes = f" · {done.holes} text(s) to write by hand (in red in the PDF)" if done.holes else ""
+        return f"✓ {what} written: {done.folder}{holes}", True
+
+    def act_done(self, message: str, ok: bool) -> None:
+        self.running = ""
+        self.app.set_task(None)
+        self.draw()
+        self.query_one("#detail-progress", Static).update(
+            Text(message, style=tone(self.app, "success" if ok else "warning")))
+
+    def spin(self) -> None:
+        if self.running:
+            self.tick += 1
+            text = Text(SPINNER[self.tick % len(SPINNER)], style=tone(self.app, "accent"))
+            self.query_one("#detail-progress", Static).update(text + Text(f" {self.stage}", no_wrap=True,
+                                                                             overflow="ellipsis"))
+
+    def actions_text(self) -> Text:
+        """Each action with its key: available in the accent color, else greyed with its reason."""
+        muted, accent = tone(self.app, "foreground-muted", "dim"), f"bold {tone(self.app, 'accent')}"
+        text = Text("Actions ", style="bold")
+        for action, key, label in ACTIONS:
+            why = self.reason(action)
+            text.append("  ")
+            text.append(f"[{key}]", style=muted if why else accent)
+            text.append(f" {label}", style=muted if why else "")
+            if why and not self.app.task:
+                text.append(f" ({why})", style=muted)
+        return text
 
     def action_dismiss(self) -> None:
         status = toggle_dismissed(self.offer_id)
@@ -58,6 +172,7 @@ class DetailScreen(TabScreen):
 
     def draw(self) -> None:
         self.detail = offer_detail(self.offer_id)
+        self.steps = offer_steps(self.offer_id)
         muted = tone(self.app, "foreground-muted", "dim")
         if self.detail is None:
             self.query_one("#detail-head", Static).update(Text("This offer is no longer stored.", style=muted))
@@ -75,6 +190,7 @@ class DetailScreen(TabScreen):
             head.append(f": {generated.folder}", style=muted)
         self.query_one("#detail-head", Static).update(head)
         self.query_one("#detail-link", Static).update(link_text(offer.link, self.app))
+        self.query_one("#detail-actions", Static).update(self.actions_text())
         self.query_one("#detail-scores", Static).update(self.scores_text())
         self.query_one("#detail-requirements", Static).update(self.requirements_text())
         self.query_one("#detail-ad", Static).update(self.ad_text())

@@ -577,3 +577,18 @@ def test_only_new_offers_get_a_verdict_the_known_ones_pass_as_they_are(criteria,
     assert scored[0] == unscored                                               # passed on as it is
     assert "status" in scored[1]
     assert "score_offers: 1 new offers: 1 asked, " in capsys.readouterr().out
+
+
+def test_score_one_offer_not_scored_then_it_is_already_scored(criteria):
+    """The Score action of the app: the criteria of one offer without answers to the current questions."""
+    from job_watch.offers.rescore import score_one
+    storage.save_offers([{**rss_offer("https://rss.example/soc", "SOC Analyst"), "domain": "Technology/IT"}])
+    offer = storage.kept_offers()[0]
+    assert offer.get("criteria_answers") is None
+    lines = []
+    assert score_one(offer["id"], log=lines.append) == "" and len(criteria.prompts) == 1
+    stored = storage.offer_by_id(offer["id"])
+    assert stored["criteria_questions"] == config.SETTINGS.questions_id and stored["criteria_answers"]
+    assert any("SOC" in reason for reason in stored["reasons"]) and lines                     # its verdict stored
+    assert score_one(offer["id"]) == "already scored" and len(criteria.prompts) == 1          # no second call
+    assert score_one(999) == "this offer is no longer stored"

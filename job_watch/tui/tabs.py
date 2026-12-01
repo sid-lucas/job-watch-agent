@@ -9,9 +9,11 @@ from textual.widgets import Footer, Header, Static
 from job_watch import config, quota
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, tone
 
-# The long tasks of the app, one at a time (app.task): what the task bar says while one runs, and the
-# tab where it runs
-TASKS = {"collect": ("Collecting", "Collect"), "match": ("Matching", "Match")}
+# The long tasks of the app, one at a time (app.task): (what the task bar says, its name, the tab where it
+# runs, whether it can be stopped there)
+TASKS = {"collect": ("Collecting", "collect", "Collect", True), "match": ("Matching", "match", "Match", True),
+         "score-offer": ("Scoring", "score", "Offers", False), "match-offer": ("Matching", "match", "Offers", False),
+         "generate": ("Generating", "generation", "Offers", False)}
 
 # The tabs, always shown at the top: (mode, label); the key of each one is its number
 TABS = (("home", "Home"), ("offers", "Offers"), ("collect", "Collect"), ("match", "Match"), ("generate", "Generate"))
@@ -79,7 +81,8 @@ def blocked_reason(task: str | None, own: str = "") -> str:
     """Why a long task cannot start now: another one runs (own: the task of the asking tab)."""
     if not task or task == own:
         return ""
-    return f"A {task} is running — wait for it or stop it in {TASKS[task][1]}"
+    _verb, name, tab, stoppable = TASKS[task]
+    return f"A {name} is running — wait for it" + (f" or stop it in {tab}" if stoppable else f" ({tab})")
 
 
 class TaskBar(Static):

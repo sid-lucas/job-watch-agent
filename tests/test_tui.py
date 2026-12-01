@@ -12,6 +12,7 @@ from job_watch import config
 from job_watch.matching import store
 from job_watch.offers import storage
 from job_watch.tui import data
+from job_watch.tui import data as tui_data
 from job_watch.tui import app as tui_app
 from job_watch.tui.app import JobWatchApp, tone
 from job_watch.tui.format import when
@@ -1631,7 +1632,7 @@ def _matched(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(llm, "_client", Clients())
-    storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {
+    storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {"domain": "Technology/IT",   # kept: not scored yet
         "description": "About you. Strong Python skills. German is a plus.", "link": LONG_LINK,
         "reasons": ["SOC (+25): 'security platform'", "Is the main workplace in Geneva? (+15): 'Geneva'"]},
         _offer("b", "Watch", 50, "2026-11-29")])
@@ -1818,3 +1819,93 @@ def test_the_documents_generated_for_an_offer_in_the_table_the_preview_and_the_d
             await pilot.pause()
             assert "\nNo CV or letter yet\n" in str(app.screen.query_one("#preview-text").render())
     asyncio.run(run())
+
+
+def _actions(screen) -> str:
+    return str(screen.query_one("#detail-actions").render())
+
+
+def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(databases, monkeypatch):
+    """The offers of the fixture are not scored (no answers to the current questions), not matched."""
+    from job_watch.tui import detail
+    scored = []
+
+    def score(offer_id, log=None):
+        log("criteria: 'Job [b]' gemini:g, 2.0 s")
+        scored.append(offer_id)
+        return ""
+    monkeypatch.setattr(detail, "score_offer", score)
+    monkeypatch.setattr(detail, "offer_steps", lambda offer_id: tui_data.Steps(scored=bool(scored), matched=False))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            screen = app.screen
+            assert _actions(screen) == ("Actions   [s] Score  [m] Match (Score first)  [v] CV (Match first)  "
+                                        "[t] Letter (Match first)  [b] CV and letter (Match first)")
+            assert screen.check_action("act", ("score",)) is True and screen.check_action("act", ("cv",)) is None
+            await pilot.press("v")                                               # greyed: said, nothing runs
+            await pilot.pause()
+            assert [n.message for n in app._notifications] == ["Match first"]
+            await pilot.press("s")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert scored and str(screen.query_one("#detail-progress").render()) == "✓ Scored."
+            assert _actions(screen).startswith("Actions   [s] Score (Already scored)  [m] Match  [v] CV (Match first)")
+            assert app.task is None
+    asyncio.run(run())
+
+
+def test_a_generation_from_the_detail_is_the_task_of_the_app(monkeypatch, tmp_path):
+    import threading
+    import time
+    from job_watch.application.run import Generation
+    from job_watch.tui import detail
+    _matched(monkeypatch, tmp_path)                                              # the offer matched, not scored
+    holding, release, asked = threading.Event(), threading.Event(), []
+
+    def generate(offer_id, what, log=None):
+        asked.append(what)
+        log("CV: local call started")
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return Generation(folder="/tmp/applications/2026-12-01_bank_job_1", holes=1)
+    monkeypatch.setattr(detail, "generate_documents", generate)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            screen = app.screen
+            assert "[m] Match (Score first)" in _actions(screen) and "[b] CV and letter (" not in _actions(screen)
+            await pilot.press("b")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            await pilot.pause(0.2)
+            assert app.task == "generate" and asked == ["both"]
+            assert str(screen.query_one("#detail-progress").render())[2:] == "CV: local call started"
+            assert screen.check_action("act", ("cv",)) is None                   # one task at a time
+            match = await _match(app, pilot)
+            assert str(match.query_one("#run-blocked").render()) == "A generation is running — wait for it (Offers)"
+            await pilot.press("2")
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#detail-progress").render()) == \
+                "✓ CV and letter written: /tmp/applications/2026-12-01_bank_job_1 · 1 text(s) to write by hand (in red in the PDF)"
+            assert app.task is None
+    asyncio.run(run())
+
+
+def test_a_generation_for_an_offer_not_matched_writes_nothing(databases, monkeypatch, tmp_path):
+    from job_watch.application.run import generate
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    assert generate(10_000, "cv").failure == "this offer is no longer stored"
+    offer_id = data.offer_rows()[0].id
+    assert generate(offer_id, "cv").failure == "Match first (not matched yet)"
+    assert not (tmp_path / "applications").exists()

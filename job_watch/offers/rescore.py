@@ -165,3 +165,32 @@ def rescore(write: bool = True, ask_missing: bool = False, log: Callable[[str], 
                          offers_asked=offers_asked, listed=len(listed_rows), listed_changes=listed_changes,
                          listed_not_rescored=listed_skipped, listed_asked=listed_asked,
                          kept_without_detail=kept_without_detail)
+
+
+def score_one(offer_id: int, log: Callable[[str], None] | None = None) -> str:
+    """Ask the criteria of one stored offer that is not scored (no answers to the current questions:
+    one LLM call, public data), store the answers and its verdict. "" when scored, else why not."""
+    offer = storage.offer_by_id(offer_id)
+    if offer is None:
+        return "this offer is no longer stored"
+    if offer_verdict(offer) is not None:
+        return "already scored"
+    asked = ask(offer_query(offer), full_ad=full_ad_of(offer), log=log)
+    if asked is None:
+        return "deferred: only local models left (try again later)"
+    offer.update(asked.model_dump())
+    found = offer_verdict(offer)
+    conn = storage.connect()
+    try:
+        conn.execute("UPDATE offers SET criteria_questions = ?, criteria_answers = ?, criteria_model = ?, full_ad = ? "
+                     "WHERE company = ? AND key = ?",
+                     (asked.criteria_questions, _answers_json(asked), asked.criteria_model, int(asked.full_ad),
+                      offer["company"], offer["key"]))
+        if found is not None:
+            conn.execute("UPDATE offers SET status = ?, score = ?, reasons = ? WHERE company = ? AND key = ?",
+                         (found.status, found.score, json.dumps(found.reasons, ensure_ascii=False),
+                          offer["company"], offer["key"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return "" if found is not None else "no answer from the models (try again later)"

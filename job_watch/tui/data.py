@@ -8,7 +8,10 @@ from pydantic import BaseModel
 
 from job_watch import config
 from job_watch.application.document import Generated, generated_for
-from job_watch.matching.run import stored_matching
+from job_watch.application.run import Generation, What, generate
+from job_watch.matching.run import match_with_profile, stored_matching
+from job_watch.offers.rescore import score_one
+from job_watch.offers.scoring import offer_verdict
 from job_watch.matching.store import scores, set_status, statuses
 from job_watch.offers import storage
 
@@ -196,3 +199,42 @@ def offer_detail(offer_id: int) -> Detail | None:
              for r in results or []]
     return Detail(id=offer_id, preview=found, reasons=offer.get("reasons") or [], status=offer.get("status") or "",
                   requirements=lines, description=offer.get("description") or "")
+
+
+class Steps(BaseModel):
+    """Where an offer stands: score (criteria) -> match -> CV / letter (each needs the step before)."""
+    scored: bool
+    matched: bool                               # its stored match is usable (requirements and profile as then)
+    why_not_matched: str = ""
+
+
+def offer_steps(offer_id: int) -> Steps | None:
+    offer = storage.offer_by_id(offer_id)
+    if offer is None:
+        return None
+    results, why = stored_matching(offer)
+    return Steps(scored=offer_verdict(offer) is not None, matched=results is not None, why_not_matched=why)
+
+
+def score_offer(offer_id: int, log=None) -> str:
+    """The criteria asked for an offer not scored (1 LLM call, public data); "" or why not."""
+    return score_one(offer_id, log=log)
+
+
+def match_offer(offer_id: int, log=None) -> str:
+    """The requirements of the ad, then the comparison with the profile (local); "" or why not."""
+    offer = storage.offer_by_id(offer_id)
+    if offer is None:
+        return "this offer is no longer stored"
+    runs = match_with_profile([offer], log=log)
+    run = runs[0] if runs else None
+    if run is None or run.status != "matched":
+        return {"no_text": "no ad text stored", "no_requirement": "no requirement found in the ad",
+                "requirements_failed": "the requirements could not be extracted",
+                "comparison_failed": "the comparison failed"}.get(run.status if run else "", "not matched")
+    return ""
+
+
+def generate_documents(offer_id: int, what: What, log=None) -> Generation:
+    """The CV, the letter or both (application/run.py: the app never holds the profile or the catalog)."""
+    return generate(offer_id, what, log=log)
