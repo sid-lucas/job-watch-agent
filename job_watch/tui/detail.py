@@ -17,7 +17,7 @@ from textual.widgets import Static
 
 from job_watch import report
 
-from job_watch.tui.ad_text import clean_ad
+from job_watch.tui.ad_text import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, docs_words, generate_documents, mark_seen, match_offer, offer_detail,
                                 offer_steps, score_offer, toggle_dismissed)
 from job_watch.tui.format import when
@@ -249,10 +249,10 @@ class DetailScreen(TabScreen):
             text.append(f"{line.kind:<5} ", style=muted)
             text.append(f"{line.verdict:<8} ", style=tone(self.app, VERDICT_TONES.get(line.verdict, "")) or "")
             text.append(line.label)
-            if line.proof:
-                text.append(f"  — {line.proof}", style=muted)
+            if line.proof:                          # a line of the profile: its Markdown left out (display only)
+                text.append(f"  — {plain_line(line.proof)}", style=muted)
             text.append("\n")
             if line.reason:
-                text.append(f"               {line.reason}\n", style=muted)
+                text.append(f"               {plain_line(line.reason)}\n", style=muted)
         text.rstrip()
         return text

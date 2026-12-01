@@ -91,3 +91,11 @@ def test_spaces_empty_lines_and_an_empty_ad():
 def test_a_short_ad_without_any_long_line_is_never_taken_for_a_footer():
     short = "Skip to main content\nAccept all cookies\n## About you\nStrong Python skills.\nShare this job\nLinkedIn"
     assert lines(short) == ["# About you", "Strong Python skills."]
+
+
+def test_one_line_of_the_profile_without_its_markdown():
+    from job_watch.tui.ad_text import plain_line
+    assert plain_line("L24 **Apprenti informaticien** — CFC, __Lausanne__ &amp; Genève") == \
+        "L24 Apprenti informaticien — CFC, Lausanne & Genève"
+    assert plain_line("## L3 Python  \\*expert\\* <b>[Pro]</b>") == "L3 Python *expert* [Pro]"
+    assert plain_line("") == ""

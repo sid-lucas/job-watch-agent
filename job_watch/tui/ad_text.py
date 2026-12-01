@@ -62,6 +62,13 @@ def _unmarked(raw: str) -> tuple[str, bool]:
     return line, heading
 
 
+def plain_line(text: str) -> str:
+    """One line shown alone (a line of the profile given as a proof): the same marks removed as in an
+    ad (entities, tags, **, __, escapes, a heading mark), its spaces collapsed; display only."""
+    line, _heading = _unmarked(re.sub(r"</?[a-zA-Z][^>]*>", " ", html.unescape(text or "")))
+    return line
+
+
 def clean_ad(text: str) -> list[AdLine]:
     """The lines of the ad to show (see the module docstring)."""
     text = re.sub(r"</?[a-zA-Z][^>]*>", " ", html.unescape(text or ""))

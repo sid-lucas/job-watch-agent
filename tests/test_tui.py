@@ -1939,3 +1939,26 @@ def test_the_folder_of_the_documents_once_short_and_o_opens_it(databases, monkey
             assert app.screen.check_action("open_folder", ()) is None
             assert "No CV or letter yet" in str(app.screen.query_one("#detail-head").render())
     asyncio.run(run())
+
+
+def test_the_proofs_of_the_profile_are_shown_without_markdown(databases, monkeypatch):
+    from job_watch.tui import detail
+    real = detail.offer_detail
+
+    def with_markdown(offer_id):
+        found = real(offer_id)
+        found.requirements = [tui_data.RequirementLine(kind="must", label="IT apprenticeship", verdict="covered",
+                                                       proof="L24 **Apprenti informaticien** — CFC",
+                                                       reason="The line **proves** it")]
+        return found
+    monkeypatch.setattr(detail, "offer_detail", with_markdown)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            lines = str(app.screen.query_one("#detail-requirements").render()).splitlines()
+            assert lines[1] == "must  covered  IT apprenticeship  — L24 Apprenti informaticien — CFC"
+            assert lines[2].strip() == "The line proves it"
+    asyncio.run(run())
