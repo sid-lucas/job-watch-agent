@@ -31,7 +31,7 @@ def databases(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
     monkeypatch.setattr(config, "REGISTRY_PATH", tmp_path / "career_sites.json")
     config.REGISTRY_PATH.write_text(json.dumps({                                   # 2 career sites to collect
-        "Bank": {"status": "ok", "jobs_url": "https://bank.example/jobs"},
+        "Bank": {"status": "ok", "jobs_url": "https://bank.example/jobs", "aliases": ["Banque de Genève"]},
         "Gone": {"status": "blocked", "jobs_url": "https://gone.example/jobs"},
         "Watch": {"status": "ok", "jobs_url": "https://watch.example/jobs"}}))
     storage.save_offers([_offer("a", "Bank", 50, "2026-11-01T10:00:00"), _offer("b", "Bank", 40, "2026-11-02T10:00:00"),
@@ -624,7 +624,7 @@ def test_collect_companies_are_ticked_in_a_list_on_top_of_the_tab(databases):
             companies = app.screen.query_one("#companies")
             assert [str(companies.get_option_at_index(i).prompt) for i in range(companies.option_count)] == \
                 ["Bank", "Watch"] and set(companies.selected) == {"Bank", "Watch"}  # all ticked by default
-            await pilot.press("space")                                           # untick Bank (highlighted)
+            await pilot.press("down", "space")                                   # the list, untick Bank
             await pilot.press("escape")
             await pilot.pause()
             assert app.screen is screen and screen.unticked == {"Bank"} and screen.ticked_companies() == ["Watch"]
@@ -632,14 +632,14 @@ def test_collect_companies_are_ticked_in_a_list_on_top_of_the_tab(databases):
             await pilot.press("o")
             await pilot.pause()
             assert set(app.screen.query_one("#companies").selected) == {"Watch"}     # kept in memory
-            await pilot.press("n", "escape")                                     # untick all
+            await pilot.press("ctrl+n", "escape")                                # untick all
             await pilot.pause()
             assert screen.ticked_companies() == [] and screen.ticked_sources() == ["rss"]
             await pilot.press("r")
             await pilot.pause()
             assert str(screen.query_one("#run-blocked").render()) == \
                 "Nothing to collect: no company ticked (o to choose them)."
-            await pilot.press("o", "a", "escape")                                # tick all again
+            await pilot.press("o", "ctrl+a", "escape")                           # tick all again
             await pilot.pause()
             assert screen.ticked_companies() == ["Bank", "Watch"] and screen.check_action("collect", ()) is True
     asyncio.run(run())
@@ -903,3 +903,49 @@ def test_the_showing_line_with_no_database(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
     assert data.showing_line(0, 0).startswith("Showing 0 offers with score >= ")
     assert "(0 hidden)" in data.showing_line(0, 0) and not (tmp_path / "none.db").exists()
+
+
+def test_collect_companies_search_by_name_or_alias_with_counter(databases):
+    from textual.widgets import Input
+    from job_watch.tui.companies import CompaniesScreen, matches
+
+    assert matches("geneve", "Bank", ["Banque de Genève"]) and matches("WAT", "Watch", [])
+    assert matches("", "Bank", []) and not matches("rolex", "Bank", ["Banque de Genève"])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            collect = await _collect(app, pilot)
+            await pilot.press("o")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, CompaniesScreen) and isinstance(screen.focused, Input)   # type at once
+            counter = lambda: str(screen.query_one("#companies-selected").render())            # noqa: E731
+            shown = lambda: [str(o.prompt) for o in screen.query_one("#companies")._options]   # noqa: E731
+            assert counter() == "2 of 2 selected"
+            await pilot.press(*"GENÈVE")                                         # an alias, other case and accent
+            await pilot.pause()
+            assert shown() == ["Bank"] and counter() == "1 shown, 2 of 2 selected"
+            await pilot.press("ctrl+n")                                          # the companies shown only
+            await pilot.pause()
+            assert counter() == "1 shown, 1 of 2 selected"
+            await pilot.press("escape")                                          # clears the search, stays open
+            await pilot.pause()
+            assert app.screen is screen and shown() == ["Bank", "Watch"] and counter() == "1 of 2 selected"
+            assert set(screen.query_one("#companies").selected) == {"Watch"}
+            await pilot.press("space")                                           # in the search: a space, no tick
+            assert screen.query_one("#company-search").value == " " and counter() == "1 of 2 selected"
+            await pilot.press("backspace", "down", "space")                      # the list: tick Bank again
+            await pilot.pause()
+            assert counter() == "2 of 2 selected"
+            await pilot.press("w")                                               # a letter in the list: the search
+            await pilot.pause()
+            assert isinstance(screen.focused, Input) and screen.query_one("#company-search").value == "w"
+            assert shown() == ["Watch"]
+            await pilot.press("down", "up")                                      # up on the first line: the search
+            assert isinstance(screen.focused, Input)
+            await pilot.press("ctrl+a")                                          # never "go to start" of the input
+            await pilot.press("escape", "escape")                                # clear, then close
+            await pilot.pause()
+            assert app.screen is collect and collect.unticked == set()
+    asyncio.run(run())

@@ -281,7 +281,9 @@ class CollectScreen(RunScreen):
         checkbox.value = not checkbox.value
 
     def action_companies(self) -> None:
-        self.app.push_screen(CompaniesScreen(self.all_companies(), set(self.unticked)), self.companies_chosen)
+        registry = load_registry()
+        companies = [(name, registry[name].get("aliases") or []) for name in self.all_companies()]
+        self.app.push_screen(CompaniesScreen(companies, set(self.unticked)), self.companies_chosen)
 
     def companies_chosen(self, unticked: set[str] | None) -> None:
         if unticked is not None:

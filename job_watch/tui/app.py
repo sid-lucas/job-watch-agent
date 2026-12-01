@@ -167,6 +167,8 @@ class JobWatchApp(App):
     #sources Checkbox { width: auto; margin-right: 2; }
     #companies-box { width: 70; max-width: 100%; height: 80%; margin: 2 4; padding: 1 2; background: $surface;
                      border: round $accent; }
+    #companies-selected { height: 1; margin-bottom: 1; text-style: bold; }
+    #company-search { margin-bottom: 1; }
     #companies-help { height: auto; margin-bottom: 1; color: $foreground-muted; }
     #companies { height: 1fr; }
     CompaniesScreen { align: center middle; }
