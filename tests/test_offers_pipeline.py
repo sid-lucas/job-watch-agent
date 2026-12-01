@@ -445,7 +445,8 @@ def test_rss_offers_are_deferred_when_only_local_models_are_left(criteria, only_
               for n, title in enumerate(["SOC Analyst", "Developer", "Tester"])]
     scored = score_offers({"offers": offers})["offers"]
     assert [o["title"] for o in scored] == ["SOC Analyst"] and len(criteria.prompts) == 1
-    assert "1 RSS offers asked, 2 deferred to the next run" in capsys.readouterr().out
+    assert "score_offers: 3 new offers: 1 asked, 1 kept, 0 rejected, 2 deferred to the next run" in \
+        capsys.readouterr().out
     save_results({"offers": scored})
     assert storage.known_offers() == {("Bank", "url:https://rss.example/0")}         # the others stay new
 
@@ -524,11 +525,13 @@ def _two_companies(monkeypatch):
         collected.append(company)
         if company == "Watch":
             raise RuntimeError("no job list")
-        return SimpleNamespace(offers=[1, 2, 3], new_keys=["a"], new_kept=[], stop="finish", failed_chunks=0,
-                               deferred=[])
+        listed = [SimpleNamespace(key="a", rejected_by=["rejected: domain not kept | 'HR'"]),    # filtered out
+                  SimpleNamespace(key="b", rejected_by=[]), SimpleNamespace(key="c", rejected_by=[])]   # c: known
+        return SimpleNamespace(offers=listed, new_keys=["a", "b"], new_kept=[listed[1]], stop="finish",
+                               failed_chunks=0, deferred=[])
     monkeypatch.setattr(career_sites, "collect_company", collect_company)
     monkeypatch.setattr(career_sites, "collect_details", lambda c, log: SimpleNamespace(details=[], deferred=[]))
-    monkeypatch.setattr(career_sites, "to_offers", lambda collection, details, fetched: [])
+    monkeypatch.setattr(career_sites, "to_offers", lambda collection, details, fetched: [{"key": "b"}])
     return collected
 
 
@@ -537,11 +540,13 @@ def test_each_company_reports_its_steps_to_the_app(monkeypatch, capsys):
     events = []
     career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"],
                                      "on_step": lambda *event: events.append(event)})
-    assert events == [("site:Bank", "Bank", "running", "reading the job list..."),
-                      ("site:Bank", "Bank", "running", "3 listed, 0 new kept: opening their pages..."),
-                      ("site:Bank", "Bank", "done", "3 listed, 1 new, 0 kept, 0 detailed"),
-                      ("site:Watch", "Watch", "running", "reading the job list..."),
-                      ("site:Watch", "Watch", "failed", "RuntimeError: no job list")]
+    assert events == [("site:Bank", "Bank", "running", "reading the job list...", None),
+                      ("site:Bank", "Bank", "running", "3 listed, 1 new kept: opening their pages...", None),
+                      ("site:Bank", "Bank", "done", "3 listed, 2 new, 1 kept, 0 detailed",
+                       {"listed": 3, "known": 1, "filtered": {"domain": 1, "criteria": 0}, "deferred": 0,
+                        "to_store": 1}),                                   # listed = known + filtered + to_store
+                      ("site:Watch", "Watch", "running", "reading the job list...", None),
+                      ("site:Watch", "Watch", "failed", "RuntimeError: no job list", None)]
 
 
 def test_stop_skips_the_companies_left_and_keeps_what_was_collected(monkeypatch, capsys):
@@ -557,3 +562,18 @@ def test_without_the_app_options_nothing_changes(monkeypatch, capsys):
     career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})
     out = capsys.readouterr().out
     assert "[1/2] Bank" in out and "[2/2] Watch" in out and "stopped" not in out
+
+
+def test_only_new_offers_get_a_verdict_the_known_ones_pass_as_they_are(criteria, capsys):
+    """An offer already stored is never asked, scored or stored again (no quota spent on it)."""
+    from job_watch.offers.nodes import save_results, score_offers
+    known = {**rss_offer("https://rss.example/old", "SOC Analyst"), "domain": "Technology/IT"}
+    save_results({"offers": score_offers({"offers": [known]})["offers"]})
+    asked_before = len(criteria.prompts)
+    fresh = {**rss_offer("https://rss.example/new", "Pentester"), "domain": "Technology/IT"}
+    unscored = {k: v for k, v in known.items() if k not in ("score", "reasons", "status")}
+    scored = score_offers({"offers": [unscored, fresh]})["offers"]
+    assert len(criteria.prompts) == asked_before + 1                           # the new offer only
+    assert scored[0] == unscored                                               # passed on as it is
+    assert "status" in scored[1]
+    assert "score_offers: 1 new offers: 1 asked, " in capsys.readouterr().out

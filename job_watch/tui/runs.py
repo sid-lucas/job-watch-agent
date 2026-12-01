@@ -35,7 +35,7 @@ from job_watch.tui.tabs import TabScreen, blocked_reason
 COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
            Column("Time"), Column("Note", config.TUI_NOTE_WIDTH)]
 COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time"),
-                   Column("Note", config.TUI_NOTE_WIDTH)]
+                   Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]
 # Steps of a collection after the sources: no row in the table, said on the progress line
 AFTER_SOURCES = {"triage": "Triaging new RSS offers…", "score": "Scoring new offers…", "save": "Saving…"}
 REASONS = {"no_text": "no ad text stored", "no_requirement": "no requirement found in the ad",
@@ -75,15 +75,50 @@ def result_cells(app, run: OfferRun) -> tuple:
             note(run))
 
 
-def collect_summary(result: dict) -> str:
-    """What a collection found, on the new offers only: "200 offers seen, 3 new stored (197 already
-    known), 2 scored, 1 rejected" (scored: new offers kept with their score; the offers already known
-    are not stored again)."""
-    offers, new_keys = result.get("offers", []), set(map(tuple, result.get("new_offers", [])))
-    new = [o for o in offers if (o["company"], o["key"]) in new_keys]
-    kept = sum(o.get("status") == "new" for o in new)
-    return (f"{len(offers)} offers seen, {len(new)} new stored ({len(offers) - len(new)} already known), "
-            f"{kept} scored, {len(new) - kept} rejected")
+def where_offers_go(counts: dict, stored: tuple[int, int] | None = None) -> str:
+    """Where the offers of a source (or of the whole collection) went, in the same words everywhere:
+    "13 listed, 11 filtered out (domain), 2 new stored: 1 scored, 1 rejected (0 already known)".
+    filtered out: set aside at the listing, never stored; stored: (scored, rejected), the new offers
+    stored with their verdict (scored: kept with a score), None before the save ("new to score")."""
+    parts = [f"{counts['listed']} listed"]
+    filtered = {reason: n for reason, n in counts["filtered"].items() if n}
+    if filtered:
+        why = next(iter(filtered)) if len(filtered) == 1 else ", ".join(f"{n} {r}" for r, n in filtered.items())
+        parts.append(f"{sum(filtered.values())} filtered out ({why})")
+    if counts["deferred"]:
+        parts.append(f"{counts['deferred']} deferred to the next run")
+    if stored is None:
+        parts.append(f"{counts['to_store']} new to score")
+    else:
+        parts.append(f"{sum(stored)} new stored: {stored[0]} scored, {stored[1]} rejected")
+    return ", ".join(parts) + f" ({counts['known']} already known)"
+
+
+def stored_from(key: str, result: dict) -> tuple[int, int]:
+    """(scored, rejected) of the new offers stored from one source ("rss:<feed>", "site:<company>")."""
+    new_keys = set(map(tuple, result.get("new_offers", [])))
+    kind, _, name = key.partition(":")
+    mine = [o for o in result.get("offers", []) if (o["company"], o["key"]) in new_keys
+            and (o.get("source") == name if kind == "rss" else
+                 o.get("source") == "career_site" and o["company"] == name)]
+    scored = sum(o.get("status") == "new" for o in mine)
+    return scored, len(mine) - scored
+
+
+def after_save(counts: dict, stored: tuple[int, int]) -> dict:
+    """The counts of a source once saved: what was to store and is not (criteria deferred, or a
+    duplicate of another source) counts as deferred."""
+    return counts | {"deferred": counts["deferred"] + max(0, counts["to_store"] - sum(stored))}
+
+
+def total_counts(all_counts: list[dict]) -> dict:
+    total = {"listed": 0, "known": 0, "filtered": {}, "deferred": 0, "to_store": 0}
+    for counts in all_counts:
+        for name in ("listed", "known", "deferred", "to_store"):
+            total[name] += counts[name]
+        for reason, n in counts["filtered"].items():
+            total["filtered"][reason] = total["filtered"].get(reason, 0) + n
+    return total
 
 
 class RunScreen(TabScreen):
@@ -364,13 +399,13 @@ class CollectScreen(RunScreen):
         try:
             with report.echo_to(lambda line: call(self.add_line, line)):
                 result = build_graph().invoke(state)
-            call(self.finished, collect_summary(result), "")
+            call(self.finished, result, "")
         except (Exception, SystemExit) as error:
-            call(self.finished, "", f"{type(error).__name__}: {error}")
+            call(self.finished, None, f"{type(error).__name__}: {error}")
         finally:
             report.close_log()                  # never open while a match runs: its lines are personal
 
-    def step_event(self, key: str, label: str, status: str, note: str) -> None:
+    def step_event(self, key: str, label: str, status: str, note: str, counts: dict | None = None) -> None:
         """A source (RSS feed, company) gets a row; the steps after the sources (triage, criteria, save)
         are said on the progress line only."""
         if key in AFTER_SOURCES:
@@ -380,7 +415,7 @@ class CollectScreen(RunScreen):
                 self.advance()
             return
         step = self.steps.setdefault(key, {"label": label, "start": time.monotonic(), "seconds": 0.0})
-        step.update(status=status, note=note)
+        step.update(status=status, note=where_offers_go(counts) if counts else note, counts=counts)
         if status == "running":
             self.current = key
         else:
@@ -390,8 +425,22 @@ class CollectScreen(RunScreen):
             self.advance()
         self.draw_results()
 
-    def finished(self, summary: str, error: str) -> None:
-        """The summary under the table; the progress line says how the run ended."""
+    def finished(self, result: dict | None, error: str) -> None:
+        """Each source row says where its offers went once saved, the summary under the table adds them
+        up; the progress line says how the run ended."""
+        summary = ""
+        if result is not None:
+            saved = []
+            for key, step in self.steps.items():
+                if step.get("counts"):
+                    stored = stored_from(key, result)
+                    step["counts"] = after_save(step["counts"], stored)
+                    step["note"] = where_offers_go(step["counts"], stored)
+                    saved.append((step["counts"], stored))
+            new_keys = set(map(tuple, result.get("new_offers", [])))
+            new = [o for o in result.get("offers", []) if (o["company"], o["key"]) in new_keys]
+            scored = sum(o.get("status") == "new" for o in new)
+            summary = where_offers_go(total_counts([counts for counts, _ in saved]), (scored, len(new) - scored))
         if error:
             self.end(f"Stopped: {error}")
         elif self.stop_requested.is_set():

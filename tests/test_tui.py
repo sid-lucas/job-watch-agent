@@ -567,7 +567,8 @@ def _fake_graph(gate=None):
         on_step = state["on_step"]
         if "rss" in state["sources"]:
             on_step("rss:jobs", "RSS jobs", "running", "reading the feed...")
-            on_step("rss:jobs", "RSS jobs", "done", "12 offers")
+            on_step("rss:jobs", "RSS jobs", "done", "10 offers",
+                    {"listed": 10, "known": 10, "filtered": {}, "deferred": 0, "to_store": 0})
         for company, fails in (("Bank", False), ("Watch", True)):
             if "career_sites" not in state["sources"] or state["stop"]():
                 break
@@ -575,15 +576,19 @@ def _fake_graph(gate=None):
             report.say(f"  [1/2] {company}: https://x.ch")
             if gate:
                 gate(company)
-            on_step(f"site:{company}", company, "failed" if fails else "done",
-                    "RuntimeError: no job list" if fails else "3 listed, 1 new, 1 kept, 1 detailed")
+            if fails:
+                on_step(f"site:{company}", company, "failed", "RuntimeError: no job list")
+            else:
+                on_step(f"site:{company}", company, "done", "13 listed, 13 new, 2 kept, 2 detailed",
+                        {"listed": 13, "known": 0, "filtered": {"domain": 11, "criteria": 0}, "deferred": 0,
+                         "to_store": 2})
         for key, label in (("score", "Criteria"), ("save", "Save")):
             on_step(key, label, "running", "")
             on_step(key, label, "done", "")
-        known = [{"company": "Old", "key": f"k{i}", "status": "new"} for i in range(10)]
+        known = [{"company": "Old", "key": f"k{i}", "source": "jobs", "status": "new"} for i in range(10)]
         return {"new_offers": [("Bank", "a"), ("Bank", "b")],
-                "offers": [{"company": "Bank", "key": "a", "status": "new"},
-                           {"company": "Bank", "key": "b", "status": "rejected"}, *known]}
+                "offers": [{"company": "Bank", "key": "a", "source": "career_site", "status": "new"},
+                           {"company": "Bank", "key": "b", "source": "career_site", "status": "rejected"}, *known]}
     return SimpleNamespace(invoke=invoke), seen
 
 
@@ -689,7 +694,8 @@ def test_collect_collect_shows_each_step_with_the_indicator_and_writes_the_journ
             assert [str(c.label) for c in table.columns.values()] == ["State", "Source", "Time", "Note"]
             rows = [[str(c) for c in table.get_row_at(i)] for i in range(table.row_count)]
             assert [(r[0], r[1], r[3]) for r in rows] == [
-                ("✓", "RSS jobs", "12 offers"), ("✓", "Bank", "3 listed, 1 new, 1 kept, 1 detailed"),
+                ("✓", "RSS jobs", "10 listed, 0 new stored: 0 scored, 0 rejected (10 already known)"),
+                ("✓", "Bank", "13 listed, 11 filtered out (domain), 2 new stored: 1 scored, 1 rejected (0 already known)"),
                 ("✗", "Watch", "RuntimeError: no job list")]                        # the sources only
             assert table.get_row_at(0)[0].style == tone(app, "success")
             assert table.get_row_at(2)[0].style == tone(app, "error")
@@ -697,7 +703,7 @@ def test_collect_collect_shows_each_step_with_the_indicator_and_writes_the_journ
             assert (progress.total, progress.progress) == (5, 5)
             assert str(screen.query_one("#run-now").render()) == "Done."
             assert str(screen.query_one("#run-summary").render()) == \
-                "Done: 12 offers seen, 2 new stored (10 already known), 1 scored, 1 rejected"
+                "Done: 23 listed, 11 filtered out (domain), 2 new stored: 1 scored, 1 rejected (10 already known)"
             assert "[1/2] Watch: https://x.ch" in str(screen.query_one("#run-lines").render())
             assert screen.spinner is None and not screen.running
     asyncio.run(run())
@@ -745,7 +751,8 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
             assert [str(table.get_row_at(i)[1]) for i in range(table.row_count)] == ["Bank"]
             assert str(screen.query_one("#run-now").render()) == \
                 "Stopped after the current company: the companies left wait for the next run."
-            assert str(screen.query_one("#run-summary").render()).startswith("Stopped: 12 offers seen, 2 new stored")
+            assert str(screen.query_one("#run-summary").render()) == \
+                "Stopped: 13 listed, 11 filtered out (domain), 2 new stored: 1 scored, 1 rejected (0 already known)"
     asyncio.run(run())
     assert seen["sources"] == ["career_sites"]
 
@@ -769,7 +776,7 @@ def test_collect_collect_through_the_real_graph_without_network(databases, monke
             feeds = [f"RSS {feed.name}" for feed in config.SETTINGS.rss_feeds]
             assert labels == feeds
             assert str(screen.query_one("#run-summary").render()) == \
-                "Done: 0 offers seen, 0 new stored (0 already known), 0 scored, 0 rejected"
+                "Done: 0 listed, 0 new stored: 0 scored, 0 rejected (0 already known)"
             progress = screen.query_one("#run-progress")
             assert progress.progress == progress.total == len(feeds) + 2
     asyncio.run(run())
@@ -1032,4 +1039,64 @@ def test_collect_says_the_steps_after_the_sources_on_the_progress_line(databases
                 assert str(screen.query_one("#run-now").render()) == said
                 screen.step_event(key, key, "done", "")
             assert screen.query_one("#run-results").row_count == 0                   # no row: not a source
+    asyncio.run(run())
+
+
+def test_where_offers_go_in_the_same_words_for_a_source_and_the_summary():
+    from job_watch.tui.runs import after_save, total_counts, where_offers_go
+    bcf = {"listed": 13, "known": 0, "filtered": {"domain": 11, "criteria": 0}, "deferred": 0, "to_store": 2}
+    assert where_offers_go(bcf) == "13 listed, 11 filtered out (domain), 2 new to score (0 already known)"
+    assert where_offers_go(bcf, (1, 1)) == \
+        "13 listed, 11 filtered out (domain), 2 new stored: 1 scored, 1 rejected (0 already known)"
+    rss = {"listed": 20, "known": 15, "filtered": {}, "deferred": 0, "to_store": 5}
+    rss = after_save(rss, (2, 1))                                            # 2 not stored: deferred
+    assert where_offers_go(rss, (2, 1)) == \
+        "20 listed, 2 deferred to the next run, 3 new stored: 2 scored, 1 rejected (15 already known)"
+    other = {"listed": 4, "known": 1, "filtered": {"domain": 1, "criteria": 2}, "deferred": 0, "to_store": 0}
+    assert where_offers_go(total_counts([bcf, other]), (1, 1)) == \
+        "17 listed, 14 filtered out (12 domain, 2 criteria), 2 new stored: 1 scored, 1 rejected (1 already known)"
+
+
+@pytest.mark.parametrize("ending", ["done", "stopped", "error"])
+def test_the_footer_keys_are_normal_again_as_soon_as_a_collect_ends(databases, monkeypatch, ending):
+    import threading
+    import time
+    from types import SimpleNamespace
+    from textual.widgets._footer import FooterKey
+    from job_watch.tui import runs
+    holding, release = threading.Event(), threading.Event()
+
+    def invoke(state):
+        state["on_step"]("site:Bank", "Bank", "running", "reading the job list...")
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if ending == "error":
+            raise RuntimeError("the graph failed")
+        return {"offers": [], "new_offers": []}
+    monkeypatch.setattr(runs, "build_graph", lambda: SimpleNamespace(invoke=invoke))
+    monkeypatch.setattr(runs, "planned_steps", lambda sources, companies=None: 3)
+
+    def greyed(app):
+        return {k.key: k.has_class("-disabled") for k in app.screen.query(FooterKey)}
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            await _collect(app, pilot)
+            await pilot.press("c")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            await pilot.pause()
+            assert greyed(app)["c"] and not greyed(app)["s"]                     # during the task
+            if ending == "stopped":
+                await pilot.press("s")
+            app.app_focus = False                                    # the keyboard is in another window
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            await pilot.pause()
+            keys = greyed(app)                                                   # still in the other window
+            assert not keys["c"] and not keys["r"] and not keys["w"] and not keys["o"] and keys["s"]
     asyncio.run(run())

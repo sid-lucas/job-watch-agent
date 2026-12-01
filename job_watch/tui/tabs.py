@@ -82,8 +82,13 @@ class TabScreen(Screen):
         yield Footer()
 
     def task_changed(self) -> None:
-        """A long task started or ended (here or in another tab): keys, messages and task bar of this tab."""
+        """A long task started or ended (here or in another tab): keys, messages and task bar of this tab.
+        The footer is drawn again even when the app has no focus: Textual skips that redraw then, and the
+        user looking at the terminal while the keyboard is in another window saw the keys of the task
+        that had ended."""
         self.refresh_bindings()
+        footer = self.query_one(Footer)
+        footer.call_later(footer.recompose)          # in the footer's own context (its compose binds data)
         self.query_one(TaskBar).draw()
 
     def body(self) -> ComposeResult:

@@ -31,6 +31,8 @@ TUI_COMPANY_WIDTH = 20
 TUI_TITLE_WIDTH = 45
 # Note column of the Watch results (stored, blocking gaps, why an offer was not matched), cut with "…"
 TUI_NOTE_WIDTH = 40
+# Note column of the Collect table: where the offers of each source went (a long sentence)
+TUI_SOURCE_NOTE_WIDTH = 100
 # Below this width for Company and Title together, the First seen column shows the relative date
 # only ("2 weeks ago") to leave them more room
 TUI_TEXT_MIN_WIDTH = 30

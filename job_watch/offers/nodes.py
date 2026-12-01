@@ -53,12 +53,14 @@ def without_board_salary(description: str) -> str:
     return rest if first.strip().casefold().startswith("salary:") else description
 
 
-def step(state: JobState, key: str, label: str, status: str, note: str = "") -> None:
+def step(state: JobState, key: str, label: str, status: str, note: str = "", counts: dict | None = None) -> None:
     """Progress of one step of the run for the terminal app (state "on_step"; nothing without it).
     key: "rss:<feed>", "site:<company>", "triage", "score", "save"; status: "running" (again to change
-    the note), "done", "failed"; note: what it does or what it gave (public run information)."""
+    the note), "done", "failed"; note: what it does or what it gave (public run information).
+    counts, when a source is done: where its offers go, {"listed", "known", "filtered": {reason: n},
+    "deferred", "to_store"} (listed = known + filtered + deferred + to_store)."""
     if state.get("on_step"):
-        state["on_step"](key, label, status, note)
+        state["on_step"](key, label, status, note, counts)
 
 
 def wants(state: JobState, source: str) -> bool:
@@ -73,6 +75,7 @@ def fetch_rss(state: JobState) -> dict:
         return {"offers": state.get("offers", [])}
     fetched = datetime.now(timezone.utc).isoformat()
     offers: list[Offer] = []
+    known = storage.known_offers() if state.get("on_step") else set()     # counts for the app only
     for feed in config.SETTINGS.rss_feeds:
         step(state, f"rss:{feed.name}", f"RSS {feed.name}", "running", "reading the feed...")
         entries = feedparser.parse(feed.url).entries
@@ -91,7 +94,10 @@ def fetch_rss(state: JobState) -> dict:
                 fetched=fetched,
             ))
         say(f"fetch_rss: {feed.name}: {len(entries)} offers")
-        step(state, f"rss:{feed.name}", f"RSS {feed.name}", "done", f"{len(entries)} offers")
+        read = offers[len(offers) - len(entries):]
+        already = sum((o["company"], o["key"]) in known for o in read)
+        step(state, f"rss:{feed.name}", f"RSS {feed.name}", "done", f"{len(entries)} offers",
+             {"listed": len(entries), "known": already, "filtered": {}, "deferred": 0, "to_store": len(entries) - already})
     return {"offers": state.get("offers", []) + offers}
 
 
@@ -121,8 +127,8 @@ def score_offers(state: JobState) -> dict:
     """Node: the criteria of the user on each offer (offers/scoring.py).
 
     New RSS offers whose domain is kept are asked now (one LLM call each, on the feed description);
-    career-site offers come with their answers (listing or detail page). Known offers are never
-    asked again: they are not stored again either.
+    career-site offers come with their answers (listing or detail page). Only new offers get a
+    verdict: the offers already stored are passed on as they are (never asked, scored or stored again).
     """
     known = storage.known_offers()
 
@@ -132,9 +138,13 @@ def score_offers(state: JobState) -> dict:
 
     total = sum(to_ask(o) for o in state["offers"])
     step(state, "score", "Criteria", "running", f"criteria of {total} new RSS offers..." if total else "scores...")
-    offers, asked, deferred = [], 0, 0
+    offers, asked, deferred, new = [], 0, 0, 0
     for original in state["offers"]:
         offer = dict(original)  # work on a copy, never modify the input state
+        if (offer["company"], offer["key"]) in known:
+            offers.append(offer)
+            continue
+        new += 1
         if to_ask(offer):
             asked += 1
             answers = ask(offer_query(offer), full_ad=False, progress=f"{asked}/{total}",
@@ -146,10 +156,11 @@ def score_offers(state: JobState) -> dict:
         verdict = offer_verdict(offer) or NOT_SCORED
         offer.update(status=verdict.status, score=verdict.score, reasons=verdict.reasons)
         offers.append(offer)
-    kept = sum(1 for o in offers if o["status"] == "new")
-    say(f"score_offers: {asked - deferred} RSS offers asked, {deferred} deferred to the next run, "
-          f"{kept} kept, {len(offers) - kept} rejected")
-    step(state, "score", "Criteria", "done", f"{kept} kept, {len(offers) - kept} rejected"
+    scored = [o for o in offers if (o["company"], o["key"]) not in known]
+    kept = sum(1 for o in scored if o["status"] == "new")
+    say(f"score_offers: {new} new offers: {asked - deferred} asked, {kept} kept, {len(scored) - kept} rejected, "
+        f"{deferred} deferred to the next run")
+    step(state, "score", "Criteria", "done", f"{kept} kept, {len(scored) - kept} rejected"
          + (f", {deferred} deferred to the next run" if deferred else ""))
     return {"offers": offers}
 

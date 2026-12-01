@@ -147,6 +147,19 @@ def open_missing_details(write: bool = True) -> MissingDetails:
     return report
 
 
+def source_counts(collection: CompanyCollection, to_store: int) -> dict:
+    """Where the offers of one company list go (terminal app): already known, filtered out at the
+    listing (by reason: domain not kept, or a reject criterion), deferred to the next run, to store."""
+    new = set(collection.new_keys)
+    aside = [o for o in collection.offers if o.key in new and o.rejected_by]
+    domain = sum(o.rejected_by[0].startswith("rejected: domain not kept") for o in aside)
+    deferred = len(set(collection.deferred))
+    return {"listed": len(collection.offers),
+            "known": len(collection.offers) - len(new | set(collection.deferred)),
+            "filtered": {"domain": domain, "criteria": len(aside) - domain}, "deferred": deferred,
+            "to_store": to_store}
+
+
 def log(line: str) -> None:
     say(f"    {line}")
 
@@ -187,7 +200,8 @@ def fetch_career_sites(state: JobState) -> dict:
                 found = to_offers(collection, details, fetched)
                 log(f"{len(details.details)} detailed, {len(found) - len(details.details)} without detail")
                 step(state, key, company, "done", f"{len(collection.offers)} listed, {len(collection.new_keys)} new, "
-                     f"{len(collection.new_kept)} kept, {len(details.details)} detailed")
+                     f"{len(collection.new_kept)} kept, {len(details.details)} detailed",
+                     source_counts(collection, len(found)))
                 offers += found
                 collections.append(collection)
             except Exception as error:      # one company must not stop the others
