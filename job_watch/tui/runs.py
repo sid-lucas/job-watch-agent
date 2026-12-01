@@ -36,6 +36,8 @@ COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column(
            Column("Time"), Column("Note", config.TUI_NOTE_WIDTH)]
 COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time"),
                    Column("Note", config.TUI_NOTE_WIDTH)]
+# Steps of a collection after the sources: no row in the table, said on the progress line
+AFTER_SOURCES = {"triage": "Triaging new RSS offers…", "score": "Scoring new offers…", "save": "Saving…"}
 REASONS = {"no_text": "no ad text stored", "no_requirement": "no requirement found in the ad",
            "requirements_only": "requirements only"}
 
@@ -73,6 +75,17 @@ def result_cells(app, run: OfferRun) -> tuple:
             note(run))
 
 
+def collect_summary(result: dict) -> str:
+    """What a collection found, on the new offers only: "200 offers seen, 3 new stored (197 already
+    known), 2 scored, 1 rejected" (scored: new offers kept with their score; the offers already known
+    are not stored again)."""
+    offers, new_keys = result.get("offers", []), set(map(tuple, result.get("new_offers", [])))
+    new = [o for o in offers if (o["company"], o["key"]) in new_keys]
+    kept = sum(o.get("status") == "new" for o in new)
+    return (f"{len(offers)} offers seen, {len(new)} new stored ({len(offers) - len(new)} already known), "
+            f"{kept} scored, {len(new) - kept} rejected")
+
+
 class RunScreen(TabScreen):
     """A tab that runs one long task (KIND) in a worker thread. The app runs one long task at a time
     (app.task): while one runs, the actions of every run tab are greyed; s stops the task of this tab."""
@@ -99,6 +112,7 @@ class RunScreen(TabScreen):
             yield Static(id="run-now", classes="run-line")
             yield Static(id="run-lines")
             yield OfferTable(self.COLUMNS, id="run-results")
+            yield Static(id="run-summary", classes="run-summary")
 
     def gemini_chain(self) -> list[tuple[str, str, bool]]:
         """The chain whose Gemini models this tab uses (their requests of today are shown)."""
@@ -268,6 +282,7 @@ class CollectScreen(RunScreen):
 
     def reset(self) -> None:
         self.current, self.steps, self.finished_steps = None, {}, []
+        self.query_one("#run-summary", Static).update("")
 
     def gemini_chain(self) -> list[tuple[str, str, bool]]:
         return config.MODEL_CHAIN               # triage and criteria; the list agent and the details too
@@ -349,13 +364,21 @@ class CollectScreen(RunScreen):
         try:
             with report.echo_to(lambda line: call(self.add_line, line)):
                 result = build_graph().invoke(state)
-            call(self.finished, len(result.get("new_offers", [])), "")
+            call(self.finished, collect_summary(result), "")
         except (Exception, SystemExit) as error:
-            call(self.finished, 0, f"{type(error).__name__}: {error}")
+            call(self.finished, "", f"{type(error).__name__}: {error}")
         finally:
             report.close_log()                  # never open while a match runs: its lines are personal
 
     def step_event(self, key: str, label: str, status: str, note: str) -> None:
+        """A source (RSS feed, company) gets a row; the steps after the sources (triage, criteria, save)
+        are said on the progress line only."""
+        if key in AFTER_SOURCES:
+            if status == "running":
+                self.query_one("#run-now", Static).update(Text(AFTER_SOURCES[key]))
+            elif key != "triage":                            # the planned steps (graph.planned_steps)
+                self.advance()
+            return
         step = self.steps.setdefault(key, {"label": label, "start": time.monotonic(), "seconds": 0.0})
         step.update(status=status, note=note)
         if status == "running":
@@ -364,18 +387,19 @@ class CollectScreen(RunScreen):
             step["seconds"] = time.monotonic() - step["start"]
             self.finished_steps.append(key)
             self.current = None
-            if key != "triage":                              # the planned steps (graph.planned_steps)
-                self.advance()
+            self.advance()
         self.draw_results()
 
-    def finished(self, new_offers: int, error: str) -> None:
+    def finished(self, summary: str, error: str) -> None:
+        """The summary under the table; the progress line says how the run ended."""
         if error:
             self.end(f"Stopped: {error}")
         elif self.stop_requested.is_set():
-            self.end(f"Stopped after the current company: {new_offers} new offers stored; "
-                     f"the companies left wait for the next run.")
+            self.end("Stopped after the current company: the companies left wait for the next run.")
         else:
-            self.end(f"Done: {new_offers} new offers stored.")
+            self.end("Done.")
+        ended = "Done" if not error and not self.stop_requested.is_set() else "Stopped"
+        self.query_one("#run-summary", Static).update(Text(f"{ended}: {summary}") if summary else "")
 
     def current_start(self) -> float:
         return self.steps[self.current]["start"]

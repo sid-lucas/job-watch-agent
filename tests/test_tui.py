@@ -577,9 +577,13 @@ def _fake_graph(gate=None):
                 gate(company)
             on_step(f"site:{company}", company, "failed" if fails else "done",
                     "RuntimeError: no job list" if fails else "3 listed, 1 new, 1 kept, 1 detailed")
-        on_step("score", "Criteria", "done", "2 kept, 0 rejected")
-        on_step("save", "Save", "done", "2 new offers stored, 10 already known")
-        return {"new_offers": [("Bank", "a"), ("Bank", "b")]}
+        for key, label in (("score", "Criteria"), ("save", "Save")):
+            on_step(key, label, "running", "")
+            on_step(key, label, "done", "")
+        known = [{"company": "Old", "key": f"k{i}", "status": "new"} for i in range(10)]
+        return {"new_offers": [("Bank", "a"), ("Bank", "b")],
+                "offers": [{"company": "Bank", "key": "a", "status": "new"},
+                           {"company": "Bank", "key": "b", "status": "rejected"}, *known]}
     return SimpleNamespace(invoke=invoke), seen
 
 
@@ -686,13 +690,14 @@ def test_collect_collect_shows_each_step_with_the_indicator_and_writes_the_journ
             rows = [[str(c) for c in table.get_row_at(i)] for i in range(table.row_count)]
             assert [(r[0], r[1], r[3]) for r in rows] == [
                 ("✓", "RSS jobs", "12 offers"), ("✓", "Bank", "3 listed, 1 new, 1 kept, 1 detailed"),
-                ("✗", "Watch", "RuntimeError: no job list"), ("✓", "Criteria", "2 kept, 0 rejected"),
-                ("✓", "Save", "2 new offers stored, 10 already known")]
+                ("✗", "Watch", "RuntimeError: no job list")]                        # the sources only
             assert table.get_row_at(0)[0].style == tone(app, "success")
             assert table.get_row_at(2)[0].style == tone(app, "error")
             progress = screen.query_one("#run-progress")
             assert (progress.total, progress.progress) == (5, 5)
-            assert str(screen.query_one("#run-now").render()) == "Done: 2 new offers stored."
+            assert str(screen.query_one("#run-now").render()) == "Done."
+            assert str(screen.query_one("#run-summary").render()) == \
+                "Done: 12 offers seen, 2 new stored (10 already known), 1 scored, 1 rejected"
             assert "[1/2] Watch: https://x.ch" in str(screen.query_one("#run-lines").render())
             assert screen.spinner is None and not screen.running
     asyncio.run(run())
@@ -737,9 +742,10 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
             release.set()
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert [str(table.get_row_at(i)[1]) for i in range(table.row_count)] == ["Bank", "Criteria", "Save"]
-            assert str(screen.query_one("#run-now").render()).startswith(
-                "Stopped after the current company: 2 new offers stored;")
+            assert [str(table.get_row_at(i)[1]) for i in range(table.row_count)] == ["Bank"]
+            assert str(screen.query_one("#run-now").render()) == \
+                "Stopped after the current company: the companies left wait for the next run."
+            assert str(screen.query_one("#run-summary").render()).startswith("Stopped: 12 offers seen, 2 new stored")
     asyncio.run(run())
     assert seen["sources"] == ["career_sites"]
 
@@ -761,8 +767,9 @@ def test_collect_collect_through_the_real_graph_without_network(databases, monke
             table = screen.query_one("#run-results")
             labels = [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
             feeds = [f"RSS {feed.name}" for feed in config.SETTINGS.rss_feeds]
-            assert labels == [*feeds, "Criteria", "Save"]
-            assert str(screen.query_one("#run-now").render()) == "Done: 0 new offers stored."
+            assert labels == feeds
+            assert str(screen.query_one("#run-summary").render()) == \
+                "Done: 0 offers seen, 0 new stored (0 already known), 0 scored, 0 rejected"
             progress = screen.query_one("#run-progress")
             assert progress.progress == progress.total == len(feeds) + 2
     asyncio.run(run())
@@ -1011,4 +1018,18 @@ def test_no_gemini_line_without_gemini_in_the_chain(databases, monkeypatch):
         async with app.run_test(size=(160, 30)) as pilot:
             collect = await _collect(app, pilot)
             assert not collect.query_one("#gemini").display
+    asyncio.run(run())
+
+
+def test_collect_says_the_steps_after_the_sources_on_the_progress_line(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            for key, said in (("triage", "Triaging new RSS offers…"), ("score", "Scoring new offers…"),
+                              ("save", "Saving…")):
+                screen.step_event(key, key, "running", "")
+                assert str(screen.query_one("#run-now").render()) == said
+                screen.step_event(key, key, "done", "")
+            assert screen.query_one("#run-results").row_count == 0                   # no row: not a source
     asyncio.run(run())
