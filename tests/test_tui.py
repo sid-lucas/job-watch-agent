@@ -125,3 +125,61 @@ def test_an_unknown_or_broken_saved_theme_falls_back_to_the_default(databases):
     assert tui_app.saved_theme({"tokyo-night", "nord"}) == "tokyo-night"
     config.UI_SETTINGS_PATH.write_text('{"theme": "nope"}', encoding="utf-8")
     assert tui_app.saved_theme({"tokyo-night", "nord"}) == "tokyo-night"
+
+
+def _all_themes() -> list[str]:
+    async def names():
+        app = JobWatchApp()
+        async with app.run_test():
+            return sorted(app.available_themes)
+    return asyncio.run(names())
+
+
+@pytest.mark.parametrize("theme", _all_themes())
+def test_every_theme_draws_home_and_offers_even_after_a_change(databases, theme):
+    """Saved theme at launch, then another theme chosen while the offers table is shown (ansi themes:
+    terminal color names, not RGB)."""
+    config.UI_SETTINGS_PATH.write_text(json.dumps({"theme": theme}), encoding="utf-8")
+    other = "ansi-light" if theme != "ansi-light" else "tokyo-night"
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            assert app.theme == theme and "Offers in the database" in str(app.screen.query_one("#numbers").render())
+            await pilot.press("o")
+            await pilot.pause()
+            assert app.screen.query_one("#offers").row_count == 3
+            app.theme = other
+            await pilot.pause()
+            app.save_screenshot(path=str(config.UI_SETTINGS_PATH.parent), filename="shot.svg")   # full draw
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen.query("#numbers")
+    asyncio.run(run())                    # an error in the app is raised again here
+    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": other}
+
+
+def test_ansi_values_give_no_color_instead_of_failing(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test() as pilot:
+            app.theme = "ansi-light"
+            await pilot.pause()
+            assert tone(app, "foreground-muted", "dim") == "dim" and tone(app, "success") == ""
+            assert tone(app, "no-such-variable", "dim") == "dim"
+    asyncio.run(run())
+
+
+def test_a_saved_theme_that_cannot_be_drawn_falls_back_to_the_default(databases, monkeypatch):
+    config.UI_SETTINGS_PATH.write_text('{"theme": "nord"}', encoding="utf-8")
+    real = tui_app.tone
+    monkeypatch.setattr(tui_app, "tone", lambda app, name, fallback="": "not_a_color" if app.theme == "nord"
+                        else real(app, name, fallback))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            assert app.theme == "tokyo-night" and app.screen.query("#numbers")
+    asyncio.run(run())

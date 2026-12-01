@@ -11,12 +11,12 @@ import json
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.color import Color
+from textual.color import Color, ColorParseError
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
 
 from job_watch import config
-from job_watch.tui.data import HomeNumbers, home_numbers, offer_rows
+from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows
 from job_watch.tui.format import when
 
 
@@ -43,13 +43,18 @@ def save_theme(name: str) -> None:
     config.UI_SETTINGS_PATH.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
 
-def tone(app: App, name: str) -> str:
+def tone(app: App, name: str, fallback: str = "") -> str:
     """A color variable of the active theme ("success", "foreground-muted"...) as an opaque hex
-    color for rich text (a transparent color is blended on the theme background)."""
-    color = Color.parse(app.theme_variables[name])
-    if color.a < 1:
-        color = Color.parse(app.theme_variables["background"]) + color
-    return color.hex
+    color for rich text (a transparent color is blended on the theme background). Never fails: a
+    value that is not an RGB color (the ansi themes give terminal color names such as "ansi_green"
+    or "ansi_default 50%") gives the fallback style, no color by default."""
+    try:
+        color = Color.parse(app.theme_variables[name])
+        if color.a < 1:
+            color = Color.parse(app.theme_variables["background"]) + color
+    except (KeyError, ColorParseError):
+        return fallback
+    return fallback if color.ansi is not None else color.hex
 
 
 def match_tone(match: float, blocking: list[str]) -> str | None:
@@ -59,7 +64,7 @@ def match_tone(match: float, blocking: list[str]) -> str | None:
 
 def home_text(app: App, numbers: HomeNumbers) -> Text:
     """The numbers of the home screen, plain text (titles from the web are never read as markup)."""
-    muted, text = tone(app, "foreground-muted"), Text()
+    muted, text = tone(app, "foreground-muted", "dim"), Text()
     lines = [("Offers in the database", f"{numbers.total}"),
              ("Kept (scored, not rejected)", f"{numbers.kept}"),
              (f"Shown (score >= {config.MIN_SCORE})", f"{numbers.shown}"),
@@ -81,7 +86,7 @@ def home_text(app: App, numbers: HomeNumbers) -> Text:
 
 def match_cell(app: App, match: float | None, blocking: list[str]) -> Text:
     if match is None:
-        return Text("-", style=tone(app, "foreground-muted"), justify="right")
+        return Text("-", style=tone(app, "foreground-muted", "dim"), justify="right")
     name = match_tone(match, blocking)
     return Text(f"{match:.0f}%" + (" !" if blocking else ""), style=tone(app, name) if name else "",
                 justify="right")
@@ -154,8 +159,26 @@ class JobWatchApp(App):
 
     def on_mount(self) -> None:
         self.theme = saved_theme(set(self.available_themes))
+        if not self.theme_renders():
+            self.theme = config.UI_THEME_DEFAULT
         self.theme_loaded = True
         self.push_screen("home")
+
+    def theme_renders(self) -> bool:
+        """Whether the rich text of the screens can be drawn with the active theme (a saved theme that
+        cannot is replaced by the default one at launch, instead of failing at every launch)."""
+        try:
+            sample = HomeNumbers(total=1, kept=1, shown=1, rejected=0, matched=1,
+                                 best=OfferRow(id=1, title="t", company="c", source="s", score=1, fetched="",
+                                               match=80.0, blocking=["b"]))
+            for text in (home_text(self, sample), match_cell(self, 80.0, []), match_cell(self, 55.0, []),
+                         match_cell(self, 60.0, ["b"]), match_cell(self, None, [])):
+                for style in (text.style, *(span.style for span in text.spans)):
+                    if isinstance(style, str) and style:
+                        self.console.get_style(style)       # strict: rich would replace it silently
+        except Exception:                       # any rendering error: the default theme is used
+            return False
+        return True
 
     def watch_theme(self, name: str) -> None:
         """Keep a theme chosen in the app; never the startup default before the saved one is loaded."""
