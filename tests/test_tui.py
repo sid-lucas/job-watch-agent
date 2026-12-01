@@ -29,6 +29,11 @@ def databases(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
     monkeypatch.setattr(config, "MIN_SCORE", 20)
     monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
+    monkeypatch.setattr(config, "REGISTRY_PATH", tmp_path / "career_sites.json")
+    config.REGISTRY_PATH.write_text(json.dumps({                                   # 2 career sites to collect
+        "Bank": {"status": "ok", "jobs_url": "https://bank.example/jobs"},
+        "Gone": {"status": "blocked", "jobs_url": "https://gone.example/jobs"},
+        "Watch": {"status": "ok", "jobs_url": "https://watch.example/jobs"}}))
     storage.save_offers([_offer("a", "Bank", 50, "2026-11-01T10:00:00"), _offer("b", "Bank", 40, "2026-11-02T10:00:00"),
                          _offer("c", "Watch", 30, "2026-11-28T09:30:00", source="swissdevjobs"),
                          _offer("d", "Bank", 10, "2026-11-03"), _offer("e", "Bank", 90, "2026-11-04", status="rejected")])
@@ -578,19 +583,86 @@ def _fake_graph(gate=None):
     return SimpleNamespace(invoke=invoke), seen
 
 
-def test_collect_t_changes_the_sources_of_a_collection(databases):
+def test_collect_sources_are_checkboxes_and_c_is_greyed_with_nothing_ticked(databases):
     async def run():
         app = JobWatchApp()
-        async with app.run_test(size=(120, 30)) as pilot:
+        async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            what = lambda: str(screen.query_one("#run-what").render())           # noqa: E731
-            assert "c  Collect new offers from RSS and career sites" in what()
-            await pilot.press("t")
-            assert "from RSS only" in what()
-            await pilot.press("t")
-            assert "from career sites only" in what()
-            await pilot.press("t")
-            assert "from RSS and career sites" in what()
+            rss, sites = screen.query_one("#source-rss"), screen.query_one("#source-sites")
+            assert rss.value and sites.value and str(rss.label) == "RSS" and str(sites.label) == "Career sites"
+            assert str(screen.query_one("#companies-count").render()) == \
+                "Career sites: 2 of 2 companies ticked (o to choose)"                # "ok" companies only
+            assert screen.ticked_sources() == ["rss", "career_sites"] and screen.check_action("collect", ()) is True
+            await pilot.press("r")
+            assert not rss.value and screen.ticked_sources() == ["career_sites"]
+            await pilot.press("w")
+            await pilot.pause()
+            blocked = screen.query_one("#run-blocked")
+            assert screen.check_action("collect", ()) is None and blocked.display
+            assert str(blocked.render()) == "Nothing to collect: tick RSS or Career sites."
+            assert screen.check_action("rss", ()) is True                       # the settings stay usable
+            await pilot.press("c")
+            await pilot.pause()
+            assert not screen.running and [n.message for n in app._notifications] == [
+                "Nothing to collect: tick RSS or Career sites."]
+            rss.focus()
+            await pilot.press("space")                                           # a checkbox with the keyboard
+            assert rss.value and screen.check_action("collect", ()) is True
+    asyncio.run(run())
+
+
+def test_collect_companies_are_ticked_in_a_list_on_top_of_the_tab(databases):
+    from job_watch.tui.companies import CompaniesScreen
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            await pilot.press("o")
+            await pilot.pause()
+            assert isinstance(app.screen, CompaniesScreen)
+            companies = app.screen.query_one("#companies")
+            assert [str(companies.get_option_at_index(i).prompt) for i in range(companies.option_count)] == \
+                ["Bank", "Watch"] and set(companies.selected) == {"Bank", "Watch"}  # all ticked by default
+            await pilot.press("space")                                           # untick Bank (highlighted)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen is screen and screen.unticked == {"Bank"} and screen.ticked_companies() == ["Watch"]
+            assert str(screen.query_one("#companies-count").render()).startswith("Career sites: 1 of 2")
+            await pilot.press("o")
+            await pilot.pause()
+            assert set(app.screen.query_one("#companies").selected) == {"Watch"}     # kept in memory
+            await pilot.press("n", "escape")                                     # untick all
+            await pilot.pause()
+            assert screen.ticked_companies() == [] and screen.ticked_sources() == ["rss"]
+            await pilot.press("r")
+            await pilot.pause()
+            assert str(screen.query_one("#run-blocked").render()) == \
+                "Nothing to collect: no company ticked (o to choose them)."
+            await pilot.press("o", "a", "escape")                                # tick all again
+            await pilot.pause()
+            assert screen.ticked_companies() == ["Bank", "Watch"] and screen.check_action("collect", ()) is True
+    asyncio.run(run())
+
+
+def test_collect_reads_only_the_ticked_sources_and_companies(databases, monkeypatch):
+    from job_watch.tui import runs
+    graph, seen = _fake_graph()
+    monkeypatch.setattr(runs, "build_graph", lambda: graph)
+    planned = []
+    monkeypatch.setattr(runs, "planned_steps", lambda sources, companies=None: planned.append(companies) or 4)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            screen.unticked = {"Bank"}
+            await pilot.press("r", "c")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert seen["sources"] == ["career_sites"] and seen["companies"] == ["Watch"]
+            assert planned == [["Watch"]]
+            assert screen.query_one("#source-rss").disabled is False                 # usable again after the task
     asyncio.run(run())
 
 
@@ -599,7 +671,7 @@ def test_collect_collect_shows_each_step_with_the_indicator_and_writes_the_journ
     from job_watch.tui import runs
     graph, seen = _fake_graph()
     monkeypatch.setattr(runs, "build_graph", lambda: graph)
-    monkeypatch.setattr(runs, "planned_steps", lambda sources: 5)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources, companies=None: 5)
     monkeypatch.setattr(config, "LOG_DIR", config.DB_PATH.parent / "logs")
 
     async def run():
@@ -643,21 +715,22 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
             time.sleep(0.01)
     graph, seen = _fake_graph(gate)
     monkeypatch.setattr(runs, "build_graph", lambda: graph)
-    monkeypatch.setattr(runs, "planned_steps", lambda sources: 4)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources, companies=None: 4)
     app = JobWatchApp()
 
     async def run():
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("t", "t")                                          # career sites only
+            await pilot.press("r")                                               # career sites only
             await pilot.press("c")
             while not holding.is_set():
                 await pilot.pause(0.01)
             table = screen.query_one("#run-results")
             assert table.keys[0] == "current" and str(table.get_row_at(0)[1]) == "Bank"
             assert str(table.get_row_at(0)[0]) in SPINNER and str(table.get_row_at(0)[3]) == "reading the job list..."
-            for key in ("collect", "sources"):
+            for key in ("collect", "rss", "sites", "companies"):
                 assert screen.check_action(key, ()) is None                     # one run at a time
+            assert screen.query_one("#source-rss").disabled                     # no change of the sources
             await pilot.press("s")
             assert str(screen.query_one("#run-now").render()) == "Stopping after the current company..."
             assert screen.check_action("stop", ()) is None                     # asked once
@@ -681,7 +754,7 @@ def test_collect_collect_through_the_real_graph_without_network(databases, monke
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("t")                                               # RSS only
+            await pilot.press("w")                                               # RSS only
             await pilot.press("c")
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -726,7 +799,7 @@ def test_one_long_task_at_a_time_in_the_whole_app(databases, three_waiting, monk
             time.sleep(0.01)
     graph, _seen = _fake_graph(gate)
     monkeypatch.setattr(runs, "build_graph", lambda: graph)
-    monkeypatch.setattr(runs, "planned_steps", lambda sources: 4)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources, companies=None: 4)
 
     async def run():
         app = JobWatchApp()
@@ -762,7 +835,7 @@ def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_show
             time.sleep(0.01)
     graph, _seen = _fake_graph(gate)
     monkeypatch.setattr(runs, "build_graph", lambda: graph)
-    monkeypatch.setattr(runs, "planned_steps", lambda sources: 4)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources, companies=None: 4)
     reason = "A collect is running — wait for it or stop it in Collect"
 
     def footer_key(app, key):

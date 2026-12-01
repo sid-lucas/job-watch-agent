@@ -32,9 +32,9 @@ def build_graph():
     return builder.compile()
 
 
-def planned_steps(sources: list[str]) -> int:
+def planned_steps(sources: list[str], companies: list[str] | None = None) -> int:
     """Steps of a run that end with "done" or "failed" whatever happens (progress of the terminal app):
-    each RSS feed, each career site collected, the criteria and the save."""
+    each RSS feed, each career site collected (companies: only these), the criteria and the save."""
     feeds = len(config.SETTINGS.rss_feeds) if "rss" in sources else 0
-    sites = len(registry_companies(load_registry(), None)) if "career_sites" in sources else 0
+    sites = len(registry_companies(load_registry(), companies)) if "career_sites" in sources else 0
     return feeds + sites + 2

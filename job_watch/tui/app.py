@@ -163,6 +163,13 @@ class JobWatchApp(App):
     .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
     .run-head { height: auto; margin: 1 2 0 2; }
     .run-blocked { height: auto; margin: 0 2; }
+    #sources { height: auto; margin: 1 2 0 2; }
+    #sources Checkbox { width: auto; margin-right: 2; }
+    #companies-box { width: 70; max-width: 100%; height: 80%; margin: 2 4; padding: 1 2; background: $surface;
+                     border: round $accent; }
+    #companies-help { height: auto; margin-bottom: 1; color: $foreground-muted; }
+    #companies { height: 1fr; }
+    CompaniesScreen { align: center middle; }
     #run-progress { margin: 1 2 0 2; }
     #task-bar { height: 1; padding: 0 2; color: $foreground-muted; }
     /* A greyed key of the footer: visibly greyed (the default "dim" does not reach the key and its label) */

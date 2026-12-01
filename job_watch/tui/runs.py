@@ -2,8 +2,8 @@
 thread, with a progress bar, the last 3 lines of the run and a table (the same table as the Offers tab):
 the item in progress first, with the loading indicator, then one row per finished item.
 
-- Collect: the collection of scripts/collect.py (RSS feeds, career sites), the sources chosen here; one
-  row per feed, company and step; stopped after the current company on request, what was collected is
+- Collect: the collection of scripts/collect.py (RSS feeds, career sites), the sources and the companies
+  ticked here (in memory only); one row per feed, company and step; stopped after the current company on request, what was collected is
   still saved. Written to the run journal (public run information), which is closed at its end.
 - Match: the offers waiting to be matched (score of at least MIN_SCORE, not matched yet), best score
   first, compared with the profile (local models only); stopped after the current offer on request. Its lines and results hold personal data: shown here only, never written to the
@@ -20,11 +20,15 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.events import Key
-from textual.widgets import ProgressBar, Static
+from textual.containers import Horizontal
+from textual.widgets import Checkbox, ProgressBar, Static
 
 from job_watch import config, report
 from job_watch.matching.run import OfferRun, match_with_profile, waiting_offers
+from job_watch.offers.career_sites import registry_companies
 from job_watch.offers.graph import build_graph, planned_steps
+from job_watch.registry.store import load_registry
+from job_watch.tui.companies import CompaniesScreen
 from job_watch.tui.table import SPINNER_SECONDS, Column, OfferTable, match_cell, spinner_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
@@ -32,9 +36,6 @@ COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column(
            Column("Time"), Column("Note", config.TUI_NOTE_WIDTH)]
 COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time"),
                    Column("Note", config.TUI_NOTE_WIDTH)]
-# Sources of a collection, changed with t: (sources of the graph, label)
-SOURCES = ((["rss", "career_sites"], "RSS and career sites"), (["rss"], "RSS only"),
-           (["career_sites"], "career sites only"))
 REASONS = {"no_text": "no ad text stored", "no_requirement": "no requirement found in the ad",
            "requirements_only": "requirements only"}
 
@@ -91,6 +92,7 @@ class RunScreen(TabScreen):
     def body(self) -> ComposeResult:
         with VerticalScroll(classes="run-body"):         # scrolls by itself in a very small terminal
             yield Static(id="run-what", classes="run-head")
+            yield from self.settings()
             yield Static(id="run-blocked", classes="run-blocked")
             yield ProgressBar(id="run-progress", show_eta=False)
             yield Static(id="run-now", classes="run-line")
@@ -127,8 +129,12 @@ class RunScreen(TabScreen):
     def nothing_to_do(self) -> str:
         return ""
 
+    def settings(self) -> ComposeResult:
+        """The settings of the task, under its description (none by default)."""
+        yield from ()
+
     def start_keys(self) -> set[str]:
-        """The keys of the actions that start a task or change its settings."""
+        """The keys of the actions that start a task."""
         return {key for binding in self.BINDINGS if binding.action in self.START_ACTIONS
                 for key in binding.key.split(",")}
 
@@ -146,9 +152,12 @@ class RunScreen(TabScreen):
             return True if self.running and not self.stop_requested.is_set() else None
         if action in self.START_ACTIONS:
             return None if self.app.task or self.reason() else True
+        if action in self.SETTING_ACTIONS:
+            return None if self.app.task else True
         return True
 
-    START_ACTIONS: tuple[str, ...] = ()
+    START_ACTIONS: tuple[str, ...] = ()         # start the task: greyed during a task, or with nothing to do
+    SETTING_ACTIONS: tuple[str, ...] = ()       # change its settings: greyed during a task only
 
     def action_stop(self) -> None:
         if self.running:
@@ -216,37 +225,96 @@ class RunScreen(TabScreen):
 
 class CollectScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "collect", "collect", COLLECT_COLUMNS, "company"
-    START_ACTIONS = ("collect", "sources")
-    BINDINGS = [Binding("c", "collect", "Collect"), Binding("t", "sources", "Sources"),
+    START_ACTIONS = ("collect",)
+    SETTING_ACTIONS = ("rss", "sites", "companies")
+    BINDINGS = [Binding("c", "collect", "Collect"), Binding("r", "rss", "RSS"),
+                Binding("w", "sites", "Career sites"), Binding("o", "companies", "Companies"),
                 Binding("s", "stop", "Stop after this company")]
 
     def __init__(self):
         super().__init__()
-        self.sources = 0                        # index in SOURCES
+        self.unticked: set[str] = set()         # companies left out of the next collection (in memory)
         self.steps: dict[str, dict] = {}        # each step by key: label, status, note, start, seconds
         self.finished_steps: list[str] = []     # finished keys, in order
 
     def reset(self) -> None:
         self.current, self.steps, self.finished_steps = None, {}, []
 
-    def action_sources(self) -> None:
-        self.sources = (self.sources + 1) % len(SOURCES)
+    def settings(self) -> ComposeResult:
+        with Horizontal(id="sources"):
+            yield Checkbox("RSS", True, id="source-rss")
+            yield Checkbox("Career sites", True, id="source-sites")
+        yield Static(id="companies-count", classes="run-line")
+
+    def all_companies(self) -> list[str]:
+        """The companies of the registry that can be collected, in registry order."""
+        return [company for company, _url in registry_companies(load_registry())]
+
+    def ticked_companies(self) -> list[str]:
+        return [company for company in self.all_companies() if company not in self.unticked]
+
+    def ticked_sources(self) -> list[str]:
+        """The sources of the next collection: career sites only with at least one company ticked."""
+        sources = ["rss"] if self.query_one("#source-rss", Checkbox).value else []
+        if self.query_one("#source-sites", Checkbox).value and self.ticked_companies():
+            sources.append("career_sites")
+        return sources
+
+    def nothing_to_do(self) -> str:
+        rss, sites = (self.query_one(f"#source-{name}", Checkbox).value for name in ("rss", "sites"))
+        if not rss and not sites:
+            return "Nothing to collect: tick RSS or Career sites."
+        if not rss and not self.ticked_companies():
+            return "Nothing to collect: no company ticked (o to choose them)."
+        return ""
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
         self.show_what()
+        self.task_changed()
+
+    def action_rss(self) -> None:
+        checkbox = self.query_one("#source-rss", Checkbox)
+        checkbox.value = not checkbox.value
+
+    def action_sites(self) -> None:
+        checkbox = self.query_one("#source-sites", Checkbox)
+        checkbox.value = not checkbox.value
+
+    def action_companies(self) -> None:
+        self.app.push_screen(CompaniesScreen(self.all_companies(), set(self.unticked)), self.companies_chosen)
+
+    def companies_chosen(self, unticked: set[str] | None) -> None:
+        if unticked is not None:
+            self.unticked = unticked
+        self.show_what()
+        self.task_changed()
+
+    def task_changed(self) -> None:
+        super().task_changed()
+        for checkbox in self.query(Checkbox):                # no change of the sources during a task
+            checkbox.disabled = bool(self.app.task)
 
     def action_collect(self) -> None:
-        if self.app.task:
+        if self.app.task or self.reason():
             return
-        sources, label = SOURCES[self.sources]
-        self.start(planned_steps(sources), f"Collecting from {label}...", lambda: self.worker(sources))
+        sources, ticked = self.ticked_sources(), self.ticked_companies()
+        companies = ticked if len(ticked) < len(self.all_companies()) else None    # None: every company
+        label = " and ".join({"rss": "RSS", "career_sites": f"{len(ticked)} career sites"}[s] for s in sources)
+        self.start(planned_steps(sources, companies), f"Collecting from {label}...",
+                   lambda: self.worker(sources, companies))
 
-    def worker(self, sources: list[str]) -> None:
+    def worker(self, sources: list[str], companies: list[str] | None) -> None:
         call = self.app.call_from_thread
         report.open_log()
-        report.note(f"run: terminal app, collect --sources {','.join(sources)}")
+        report.note(f"run: terminal app, collect --sources {','.join(sources)}"
+                    + (f" --companies {','.join(companies)}" if companies is not None else ""))
+        state = {"offers": [], "sources": sources, "stop": self.stop_requested.is_set,
+                 "on_step": lambda *event: call(self.step_event, *event)}
+        if companies is not None:
+            state["companies"] = companies
         try:
             with report.echo_to(lambda line: call(self.add_line, line)):
-                result = build_graph().invoke({"offers": [], "sources": sources, "stop": self.stop_requested.is_set,
-                                               "on_step": lambda *event: call(self.step_event, *event)})
+                result = build_graph().invoke(state)
             call(self.finished, len(result.get("new_offers", [])), "")
         except (Exception, SystemExit) as error:
             call(self.finished, 0, f"{type(error).__name__}: {error}")
@@ -299,8 +367,11 @@ class CollectScreen(RunScreen):
         self.query_one("#run-results", OfferTable).show(rows, keys)
 
     def show_what(self) -> None:
+        total, ticked = len(self.all_companies()), len(self.ticked_companies())
         self.query_one("#run-what", Static).update(Text(
-            f"c  Collect new offers from {SOURCES[self.sources][1]} (t to change the sources)"))
+            "c  Collect new offers from the ticked sources (r: RSS, w: career sites)"))
+        self.query_one("#companies-count", Static).update(Text(
+            f"Career sites: {ticked} of {total} companies ticked (o to choose)"))
 
 
 class MatchScreen(RunScreen):
