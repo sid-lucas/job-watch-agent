@@ -11,7 +11,6 @@ written here: save_results stores the offers and listed_offers together, at the 
 """
 import difflib
 import sqlite3
-import traceback
 from datetime import datetime, timezone
 
 from pydantic import BaseModel
@@ -23,6 +22,7 @@ from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
 from job_watch.offers.listed import connect as connect_listed, stored_asked
 from job_watch.offers.nodes import score_offers, wants
+from job_watch.report import failure, say
 from job_watch.offers.state import JobState, Offer
 from job_watch.registry.store import load_registry
 
@@ -135,7 +135,7 @@ def open_missing_details(write: bool = True) -> MissingDetails:
             report.skipped[skipped.reason] = report.skipped.get(skipped.reason, 0) + 1
         if not write:
             continue
-        print(f"  {company}: {len(plan.to_open)} pages to open, {len(plan.skipped)} offers without detail", flush=True)
+        say(f"  {company}: {len(plan.to_open)} pages to open, {len(plan.skipped)} offers without detail")
         details = collect_details(collection, log=log)
         report.deferred += len(details.deferred)
         waiting = set(details.deferred) | {s.key for s in plan.skipped if s.reason == "budget"}
@@ -148,26 +148,26 @@ def open_missing_details(write: bool = True) -> MissingDetails:
 
 
 def log(line: str) -> None:
-    print(f"    {line}", flush=True)
+    say(f"    {line}")
 
 
 def fetch_career_sites(state: JobState) -> dict:
     """Node: collect each company of the registry, then add its new kept offers to the state."""
     offers = list(state.get("offers", []))
     if not wants(state, "career_sites"):
-        print("fetch_career_sites: skipped")
+        say("fetch_career_sites: skipped")
         return {"offers": offers}
     registry = load_registry()
     companies = registry_companies(registry, state.get("companies"))
-    print(f"fetch_career_sites: {len(companies)} companies", flush=True)
+    say(f"fetch_career_sites: {len(companies)} companies")
     for line in why_not_collected(registry, state.get("companies") or []):
-        print(f"  not collected: {line}", flush=True)
+        say(f"  not collected: {line}")
     fetched = datetime.now(timezone.utc).isoformat()
     collections = list(state.get("collections", []))
     conn = connect_listed()
     try:
         for number, (company, url) in enumerate(companies, 1):
-            print(f"  [{number}/{len(companies)}] {company}: {url}", flush=True)
+            say(f"  [{number}/{len(companies)}] {company}: {url}")
             try:
                 collection = collect_company(company, url, conn, log=log)
                 log(f"{len(collection.offers)} offers listed, {len(collection.new_keys)} new, "
@@ -182,9 +182,7 @@ def fetch_career_sites(state: JobState) -> dict:
                 offers += found
                 collections.append(collection)
             except Exception as error:      # one company must not stop the others
-                print(f"  [{number}/{len(companies)}] {company}: FAILED {type(error).__name__}: {error}",
-                      flush=True)
-                traceback.print_exc(limit=3)
+                failure(f"  [{number}/{len(companies)}] {company}: FAILED {type(error).__name__}: {error}")
     finally:
         conn.close()
     # listed_offers is written by save_results, with the offers (one transaction)

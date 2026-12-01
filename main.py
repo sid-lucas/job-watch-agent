@@ -6,12 +6,14 @@
     python main.py --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
 """
 import argparse
+import sys
 from collections import Counter
 from pathlib import Path
 
 from job_watch import config
 from job_watch.offers.display import print_offer
 from job_watch.offers.graph import build_graph
+from job_watch.report import note, open_log, say
 
 SOURCES = ("rss", "career_sites")
 
@@ -41,13 +43,13 @@ def show_set_aside_at_listing(result: dict) -> None:
         by_domain = [o for o in aside if o.rejected_by[0].startswith("rejected: domain not kept ")]
         by_rule = [o for o in aside if o not in by_domain]
         if by_domain:
-            print(f"\nSet aside by the triage at {collection.company} ({len(by_domain)}): title | domain")
+            say(f"\nSet aside by the triage at {collection.company} ({len(by_domain)}): title | domain")
             for offer in by_domain:
-                print(f"  {offer.title[:90]} | {offer.domain}")
+                say(f"  {offer.title[:90]} | {offer.domain}")
         if by_rule:
-            print(f"\nSet aside by a reject criterion at {collection.company} ({len(by_rule)}): title | reason")
+            say(f"\nSet aside by a reject criterion at {collection.company} ({len(by_rule)}): title | reason")
             for offer in by_rule:
-                print(f"  {offer.title[:90]} | {'; '.join(r.removeprefix('rejected: ') for r in offer.rejected_by)}")
+                say(f"  {offer.title[:90]} | {'; '.join(r.removeprefix('rejected: ') for r in offer.rejected_by)}")
 
 
 def show_rejected_after_detail(result: dict) -> None:
@@ -58,11 +60,11 @@ def show_rejected_after_detail(result: dict) -> None:
                 and o["source"] == "career_site" and o.get("full_ad") and o["status"] == "rejected"]
     for company in dict.fromkeys(o["company"] for o in rejected):
         offers = [o for o in rejected if o["company"] == company]
-        print(f"\nRejected after the full ad at {company} ({len(offers)}): title | criterion | quote")
+        say(f"\nRejected after the full ad at {company} ({len(offers)}): title | criterion | quote")
         for offer in offers:
             for reason in offer["reasons"]:
                 criterion, _, quote = reason.removeprefix("rejected: ").partition(" | ")
-                print(f"  {offer['title'][:90]} | {criterion} | {quote}")
+                say(f"  {offer['title'][:90]} | {criterion} | {quote}")
 
 
 def show(result: dict) -> None:
@@ -70,7 +72,7 @@ def show(result: dict) -> None:
     new_pairs = set(map(tuple, result.get("new_offers", [])))
     new_offers = [o for o in result["offers"] if (o["company"], o["key"]) in new_pairs]
     if not new_offers:
-        print("\nNo new offers since last run.")
+        say("\nNo new offers since last run.")
         return
 
     kept = [o for o in new_offers if o["status"] == "new"]
@@ -78,18 +80,18 @@ def show(result: dict) -> None:
     good = sorted((o for o in kept if o["score"] >= config.MIN_SCORE),
                   key=lambda o: o["score"], reverse=True)
 
-    print(f"\n{len(new_offers)} new offers: {len(good)} above score {config.MIN_SCORE}, "
-          f"{len(kept) - len(good)} below, {len(rejected)} rejected")
+    say(f"\n{len(new_offers)} new offers: {len(good)} above score {config.MIN_SCORE}, "
+        f"{len(kept) - len(good)} below, {len(rejected)} rejected")
 
     for o in good[:config.MAX_DISPLAY]:
-        print_offer(o)
+        print_offer(o, out=say)
 
     if len(good) > config.MAX_DISPLAY:
-        print(f"\n... and {len(good) - config.MAX_DISPLAY} more above score {config.MIN_SCORE}")
+        say(f"\n... and {len(good) - config.MAX_DISPLAY} more above score {config.MIN_SCORE}")
 
     if rejected:
         reasons = Counter(r.split(" | ")[0].removeprefix("rejected: ") for o in rejected for r in o["reasons"])
-        print("\nRejection reasons: " + ", ".join(f"{r} ({n})" for r, n in reasons.most_common()))
+        say("\nRejection reasons: " + ", ".join(f"{r} ({n})" for r, n in reasons.most_common()))
 
 
 def main(argv: list[str] | None = None) -> dict:
@@ -98,6 +100,8 @@ def main(argv: list[str] | None = None) -> dict:
         config.DB_PATH = args.db
     if args.registry:
         config.REGISTRY_PATH = args.registry
+    open_log()
+    note(f"run: python main.py {' '.join(argv if argv is not None else sys.argv[1:])}".rstrip())
     state = {"offers": [], "sources": args.sources}
     if args.companies:
         state["companies"] = args.companies

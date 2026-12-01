@@ -204,6 +204,15 @@ Known limitations:
 - Offers table: columns Match, Score, Company, Title, Source, First seen. Company and Title are at most `TUI_COMPANY_WIDTH` (20) and `TUI_TITLE_WIDTH` (45) characters, cut with "…" (the full text is for the detail screen, lot 4). They get narrower when the terminal is narrow, so that the other columns always stay visible in full (computed again on resize, `text_widths()`); When Company and Title together would get less than `TUI_TEXT_MIN_WIDTH` (30) characters, First seen shows the relative date only (`2 weeks ago`), the full format otherwise; below about 50 terminal columns the fixed columns alone no longer fit and the table scrolls sideways.
 - Dates: short and relative everywhere, e.g. `30 Nov 2026 · 3 days ago` (`tui/format.py`).
 
+## Run journal
+
+- `job_watch/report.py`: the progress lines of the runs go through `say()` instead of `print`: the terminal shows exactly the same text as before (tests compare it with the output of the former code), and after `open_log()` the same lines are also appended to `logs/<date>.log`, with the time and the level, without the blank lines. Standard `logging` (logger `job_watch.run`, not propagated, file handler only).
+- The journal is opened by the entry points of the collection only: `main.py`, `scripts/collect_career_site.py`, `scripts/rescore.py`; each run starts with a journal-only line, its command line. Without `open_log()`, `say()` is a plain print.
+- `failure()`: an error that does not stop the run (a company that fails): the line, the short traceback on stderr as before, the full traceback in the journal.
+- `echo_to()`: sends the lines elsewhere than the terminal while a block runs (the terminal app, lot 3).
+- Public run information only (companies, counts, offer titles, errors): `logs/` is outside `data/personal/` and out of Git. Personal data (profile, matching answers, letters) never goes through the reporter; `print_offer` writes to it only from `main.py`, never with a match percent (`scripts/show_offers.py --by-match` keeps `print`).
+- Tests: `config.LOG_DIR` points to the temporary test directory (conftest), and each test checks that the real `logs/` was not used.
+
 ## Web access and security
 
 - `robots_status` returns `allowed`, `disallowed` (blocked domain or robots.txt rule) or `error` (robots.txt unreadable). `can_fetch` only accepts `allowed`. An error is never turned into a final `blocked`.

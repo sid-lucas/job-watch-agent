@@ -22,6 +22,7 @@ from langchain_mistralai import ChatMistralAI
 from langchain_ollama import ChatOllama
 
 from job_watch import config
+from job_watch.report import say
 
 load_dotenv()
 
@@ -446,8 +447,8 @@ def call_with_retry(func, *args, attempts: int = 2, wait_seconds: int = 5):
         try:
             return func(*args)
         except Exception as error:   # any provider error; the type is printed so bugs stay visible
-            print(f"          LLM error (all models), attempt {attempt}/{attempts}: "
-                  f"{type(error).__name__}: {str(error)[:80]}")
+            say(f"          LLM error (all models), attempt {attempt}/{attempts}: "
+                f"{type(error).__name__}: {str(error)[:80]}")
             if attempt < attempts:
                 time.sleep(wait_seconds)
     return None

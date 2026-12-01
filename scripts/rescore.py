@@ -15,11 +15,13 @@ stored before the criteria) are asked again: one LLM call each, on the stored te
 run, the criteria asked on the whole ad, and they are stored in offers.
 """
 import argparse
+import sys
 from pathlib import Path
 
 from job_watch import config
 from job_watch.offers.career_sites import open_missing_details
 from job_watch.offers.rescore import rescore, to_ask
+from job_watch.report import note, open_log, say
 
 
 def main():
@@ -40,39 +42,41 @@ def main():
             raise SystemExit(f"no database at {args.db}")
         config.DB_PATH = args.db
 
+    open_log()
+    note(f"run: python -m scripts.rescore {' '.join(sys.argv[1:])}".rstrip())
     if args.ask:
         offers, listed_offers = to_ask(args.reask_unrecorded)
         what = "without answers to the current questions" + (", or answered by an unrecorded model"
                                                              if args.reask_unrecorded else "")
-        print(f"--ask: {offers} offers and {listed_offers} listed offers {what}: {offers + listed_offers} LLM calls")
+        say(f"--ask: {offers} offers and {listed_offers} listed offers {what}: {offers + listed_offers} LLM calls")
         if args.dry_run:
-            print("dry run: nothing asked, nothing written")
+            say("dry run: nothing asked, nothing written")
             return
     report = rescore(write=not args.dry_run, ask_missing=args.ask, unrecorded=args.reask_unrecorded,
-                     log=lambda line: print(f"  {line}", flush=True))
+                     log=lambda line: say(f"  {line}"))
     if args.ask:
-        print(f"asked: {report.offers_asked} offers, {report.listed_asked} listed offers")
-    print(f"offers: {report.offers}, {len(report.offer_changes)} changed, "
-          f"{report.offers_not_rescored} not rescored (no answers to the current questions)")
+        say(f"asked: {report.offers_asked} offers, {report.listed_asked} listed offers")
+    say(f"offers: {report.offers}, {len(report.offer_changes)} changed, "
+        f"{report.offers_not_rescored} not rescored (no answers to the current questions)")
     for change in report.offer_changes:
-        print(f"  {change.company}: {change.title[:70]} | {change.before} -> {change.after}")
-    print(f"listed offers: {report.listed}, {len(report.listed_changes)} changed, "
-          f"{report.listed_not_rescored} not rescored")
+        say(f"  {change.company}: {change.title[:70]} | {change.before} -> {change.after}")
+    say(f"listed offers: {report.listed}, {len(report.listed_changes)} changed, "
+        f"{report.listed_not_rescored} not rescored")
     for change in report.listed_changes:
-        print(f"  {change.company}: {change.title[:70]} | {change.before} -> {change.after}")
+        say(f"  {change.company}: {change.title[:70]} | {change.before} -> {change.after}")
     if report.kept_without_detail:
-        print(f"{len(report.kept_without_detail)} listed offers now kept have no detail (set aside before it); "
-              "they are not fetched by this script")
+        say(f"{len(report.kept_without_detail)} listed offers now kept have no detail (set aside before it); "
+            "they are not fetched by this script")
     if args.open_details:
         details = open_missing_details(write=not args.dry_run)
         skipped = ", ".join(f"{reason} {count}" for reason, count in sorted(details.skipped.items())) or "none"
-        print(f"--open-details: {details.companies} companies, {details.pages_to_open} pages to open "
-              f"({details.pages_to_open} LLM calls at most), without detail: {skipped}")
+        say(f"--open-details: {details.companies} companies, {details.pages_to_open} pages to open "
+            f"({details.pages_to_open} LLM calls at most), without detail: {skipped}")
         if details.not_in_registry:
-            print(f"  not in the registry (left as they are): {', '.join(details.not_in_registry)}")
+            say(f"  not in the registry (left as they are): {', '.join(details.not_in_registry)}")
         if not args.dry_run:
-            print(f"  stored in offers: {details.stored}, deferred to the next run: {details.deferred}")
-    print("dry run: nothing written" if args.dry_run else "written")
+            say(f"  stored in offers: {details.stored}, deferred to the next run: {details.deferred}")
+    say("dry run: nothing written" if args.dry_run else "written")
 
 
 if __name__ == "__main__":

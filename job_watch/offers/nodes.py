@@ -12,6 +12,7 @@ from job_watch.offers.state import JobState, Offer
 from job_watch.offers.triage import TriageInput, triage_offers
 
 from job_watch.offers import storage
+from job_watch.report import say
 
 
 def to_iso(rss_date: str) -> str:
@@ -60,7 +61,7 @@ def wants(state: JobState, source: str) -> bool:
 def fetch_rss(state: JobState) -> dict:
     """Node: read the RSS feeds of user_config.py and convert each entry to an Offer (source: the feed name)."""
     if not wants(state, "rss"):
-        print("fetch_rss: skipped")
+        say("fetch_rss: skipped")
         return {"offers": state.get("offers", [])}
     fetched = datetime.now(timezone.utc).isoformat()
     offers: list[Offer] = []
@@ -80,7 +81,7 @@ def fetch_rss(state: JobState) -> dict:
                 published=to_iso(entry.get("published", "")),
                 fetched=fetched,
             ))
-        print(f"fetch_rss: {feed.name}: {len(entries)} offers")
+        say(f"fetch_rss: {feed.name}: {len(entries)} offers")
     return {"offers": state.get("offers", []) + offers}
 
 
@@ -94,10 +95,10 @@ def triage_rss(state: JobState) -> dict:
     if not todo:
         return {"offers": offers}
     verdicts = triage_offers([TriageInput(title=o["title"], location=o["location"], company=o["company"])
-                              for o in todo], log=lambda line: print(f"  {line}", flush=True))
+                              for o in todo], log=lambda line: say(f"  {line}"))
     for offer, verdict in zip(todo, verdicts):
         offer.update(domain=verdict.domain)
-    print(f"triage_rss: {len(todo)} new RSS offers triaged")
+    say(f"triage_rss: {len(todo)} new RSS offers triaged")
     return {"offers": offers}
 
 
@@ -124,7 +125,7 @@ def score_offers(state: JobState) -> dict:
         if to_ask(offer):
             asked += 1
             answers = ask(offer_query(offer), full_ad=False, progress=f"{asked}/{total}",
-                          log=lambda line: print(f"  {line}", flush=True))
+                          log=lambda line: say(f"  {line}"))
             if answers is None:
                 deferred += 1           # not stored: still new on the next run
                 continue
@@ -133,7 +134,7 @@ def score_offers(state: JobState) -> dict:
         offer.update(status=verdict.status, score=verdict.score, reasons=verdict.reasons)
         offers.append(offer)
     kept = sum(1 for o in offers if o["status"] == "new")
-    print(f"score_offers: {asked - deferred} RSS offers asked, {deferred} deferred to the next run, "
+    say(f"score_offers: {asked - deferred} RSS offers asked, {deferred} deferred to the next run, "
           f"{kept} kept, {len(offers) - kept} rejected")
     return {"offers": offers}
 
@@ -156,7 +157,7 @@ def deduplicate(state: JobState) -> dict:
         seen_keys.add(key)
         unique.append(offer)
 
-    print(f"deduplicate: {len(unique)} / {len(state['offers'])} offers unique")
+    say(f"deduplicate: {len(unique)} / {len(state['offers'])} offers unique")
     return {"offers": unique}
 
 
@@ -174,7 +175,7 @@ def save_results(state: JobState) -> dict:
             save_collection(conn, collection, commit=False)
 
     new_offers = storage.save_offers(state["offers"], before_commit=write_listed if collections else None)
-    print(f"save_results: {len(new_offers)} new offers stored, "
+    say(f"save_results: {len(new_offers)} new offers stored, "
           f"{len(state['offers']) - len(new_offers)} already known"
           + (f", {len(collections)} career-site lists recorded" if collections else ""))
     return {"new_offers": new_offers}

@@ -18,6 +18,8 @@ SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEE
 BASE_DIR = Path(__file__).parent.parent
 DB_PATH = BASE_DIR / "data" / "offers.db"
 REGISTRY_PATH = BASE_DIR / "data" / "career_sites.json"
+# Journal of the runs (job_watch/report.py): logs/<date>.log, public run information only, out of Git
+LOG_DIR = BASE_DIR / "logs"
 # Terminal app: display settings chosen in the app (theme), kept between two launches; not personal
 UI_SETTINGS_PATH = BASE_DIR / "data" / "ui_settings.json"
 UI_THEME_DEFAULT = "tokyo-night"

@@ -1,6 +1,6 @@
 """Test session setup: the real data/ directory is out of reach of every test.
 
-config.DB_PATH, config.REGISTRY_PATH and config.MATCH_DB_PATH point to a temporary directory from
+config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH and config.LOG_DIR point to a temporary directory from
 the start of the session, config.PROFILE_PATH to the fictitious profile, before any monkeypatch: restoring a patched value (monkeypatch.undo()) can only lead
 back to these temporary paths, never to data/.
 """
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from job_watch import config
+from job_watch import config, report
 
 _SESSION_DIR = Path(tempfile.mkdtemp(prefix="job-watch-tests-"))
 _REAL_DATA = config.BASE_DIR / "data"
@@ -23,11 +23,14 @@ config.CV_TEMPLATE_PATH = config.TEMPLATES_DIR / "CV.typ"
 config.CATALOG_PATH = _FIXTURES / "catalog_example.md"
 config.OLD_CATALOG_PATH = _SESSION_DIR / "personal" / "cv_catalog.md"
 config.APPLICATIONS_DIR = _SESSION_DIR / "personal" / "applications"
+config.LOG_DIR = _SESSION_DIR / "logs"                                                  # journal of the runs
 
 
 @pytest.fixture(autouse=True)
 def data_stays_out_of_reach():
     yield
+    report.close_log()                          # a test that opened the run journal leaves it closed
+    assert Path(config.LOG_DIR).resolve() != (config.BASE_DIR / "logs").resolve(), "a test used the real journal"
     for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.PROFILE_PATH,
                  config.CV_TEMPLATE_PATH, config.TEMPLATES_DIR, config.CATALOG_PATH, config.OLD_CATALOG_PATH,
                  config.APPLICATIONS_DIR):

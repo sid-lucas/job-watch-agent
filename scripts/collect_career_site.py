@@ -6,15 +6,17 @@ and offers together.
     python -u -m scripts.collect_career_site COMPANY URL [--db PATH] [--details]   # default: data/offers.db
 """
 import argparse
+import sys
 from pathlib import Path
 
 from job_watch import config
 from job_watch.list_agent.collect import collect_company, collect_details
 from job_watch.offers.listed import connect
+from job_watch.report import note, open_log, say
 
 
 def log(line: str) -> None:
-    print(f"  {line}", flush=True)
+    say(f"  {line}")
 
 
 def main():
@@ -25,34 +27,36 @@ def main():
     parser.add_argument("--details", action="store_true", help="open the pages of the new offers kept")
     args = parser.parse_args()
 
+    open_log()
+    note(f"run: python -m scripts.collect_career_site {' '.join(sys.argv[1:])}".rstrip())
     conn = connect(args.db)
     try:
         result = collect_company(args.company, args.url, conn, log=log)
     finally:
         conn.close()
-    print(f"{result.company}: {len(result.offers)} offers, {len(result.new_keys)} new, "
-          f"{len(result.new_kept)} new and kept; pages {result.pages_reached}, stop {result.stop}, "
-          f"failed chunks {result.failed_chunks}, {result.seconds}s")
-    print("models: " + (", ".join(f"{n} {c}" for n, c in result.model_calls.items()) or "no LLM call"))
+    say(f"{result.company}: {len(result.offers)} offers, {len(result.new_keys)} new, "
+        f"{len(result.new_kept)} new and kept; pages {result.pages_reached}, stop {result.stop}, "
+        f"failed chunks {result.failed_chunks}, {result.seconds}s")
+    say("models: " + (", ".join(f"{n} {c}" for n, c in result.model_calls.items()) or "no LLM call"))
     for offer in result.new_kept:
-        print(f"  kept: {offer.title[:70]!r} | {offer.location[:30]} | "
-              f"{'verified' if offer.verified else 'unverified'} | {offer.link or '-'}")
+        say(f"  kept: {offer.title[:70]!r} | {offer.location[:30]} | "
+            f"{'verified' if offer.verified else 'unverified'} | {offer.link or '-'}")
     if not args.details:
         return
 
     details = collect_details(result, log=log)
-    print(f"\ndetails: {len(details.details)} pages answered, {len(details.refused_pages)} pages refused, "
-          f"{len(details.failed_extractions)} criteria calls failed, {len(details.skipped)} offers not opened")
-    print("models: " + (", ".join(f"{n} {c}" for n, c in details.model_calls.items()) or "no LLM call"))
+    say(f"\ndetails: {len(details.details)} pages answered, {len(details.refused_pages)} pages refused, "
+        f"{len(details.failed_extractions)} criteria calls failed, {len(details.skipped)} offers not opened")
+    say("models: " + (", ".join(f"{n} {c}" for n, c in details.model_calls.items()) or "no LLM call"))
     for skipped in details.skipped:
-        print(f"  not opened: {skipped.title[:60]!r} {skipped.reason}")
+        say(f"  not opened: {skipped.title[:60]!r} {skipped.reason}")
     for page in details.refused_pages:
-        print(f"  refused: {page.key} {page.failure} ({page.detail})")
+        say(f"  refused: {page.key} {page.failure} ({page.detail})")
     for detail in details.details:
         answers = detail.asked.criteria_answers or []
         yes = [f"{a.id} {a.quote[:60]!r}" for a in answers if a.answer == "yes"]
-        print(f"  {detail.key}: {detail.asked.criteria_model or '-'}, whole ad: {detail.asked.full_ad}; "
-              f"yes: {'; '.join(yes) or 'none'}")
+        say(f"  {detail.key}: {detail.asked.criteria_model or '-'}, whole ad: {detail.asked.full_ad}; "
+            f"yes: {'; '.join(yes) or 'none'}")
 
 if __name__ == "__main__":
     main()
