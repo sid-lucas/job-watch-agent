@@ -26,6 +26,18 @@ CREATE TABLE IF NOT EXISTS matches (
 )
 """
 ADDED_COLUMNS = {"match_score": "REAL", "match_blocking": "TEXT", "match_basis": "TEXT"}
+# What the user did with an offer in the terminal app (personal: kept next to the matches, never in
+# offers.db). No row: "new" (never opened).
+STATUS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS offer_status (
+    company TEXT NOT NULL,
+    key     TEXT NOT NULL,
+    status  TEXT NOT NULL,           -- "seen" (its detail opened), "dismissed", "closed" (reserved)
+    changed TEXT,                    -- date and time of the change
+    PRIMARY KEY (company, key)
+)
+"""
+STATUSES = ("new", "seen", "dismissed", "closed")
 
 
 def connect() -> sqlite3.Connection:
@@ -34,6 +46,7 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(config.MATCH_DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute(SCHEMA)
+    conn.execute(STATUS_SCHEMA)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(matches)")}
     for name, kind in ADDED_COLUMNS.items():        # table created before these columns
         if name not in columns:
@@ -108,3 +121,34 @@ def scores() -> dict[tuple[str, str], tuple[float, list[str]]]:
     finally:
         conn.close()
     return {(r["company"], r["key"]): (r["match_score"], json.loads(r["match_blocking"] or "[]")) for r in rows}
+
+
+def statuses() -> dict[tuple[str, str], str]:
+    """(company, key) -> status of every offer the user opened or dismissed (the others are "new");
+    empty without a matching database (nothing is created)."""
+    if not config.MATCH_DB_PATH.exists():
+        local_models(config.MATCH_CHAIN)
+        return {}
+    conn = connect()
+    try:
+        rows = conn.execute("SELECT company, key, status FROM offer_status").fetchall()
+    finally:
+        conn.close()
+    return {(r["company"], r["key"]): r["status"] for r in rows}
+
+
+def set_status(company: str, key: str, status: str) -> None:
+    """Record what the user did with an offer ("new" removes the record)."""
+    if status not in STATUSES:
+        raise ValueError(f"unknown status {status!r}")
+    conn = connect()
+    try:
+        if status == "new":
+            conn.execute("DELETE FROM offer_status WHERE company = ? AND key = ?", (company, key))
+        else:
+            conn.execute("INSERT INTO offer_status (company, key, status, changed) VALUES (?, ?, ?, ?) "
+                         "ON CONFLICT (company, key) DO UPDATE SET status = excluded.status, changed = excluded.changed",
+                         (company, key, status, datetime.now().isoformat(timespec="seconds")))
+        conn.commit()
+    finally:
+        conn.close()

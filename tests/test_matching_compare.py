@@ -416,7 +416,8 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
         if relative in ("scripts/match_offers.py", "scripts/apply.py"):
             continue
         if relative in ("scripts/show_offers.py", "job_watch/tui/data.py"):     # the match percent only
-            imports -= {"job_watch.matching.store", "job_watch.matching.store.scores"}
+            imports -= {"job_watch.matching.store", "job_watch.matching.store.scores",
+                        "job_watch.matching.store.statuses", "job_watch.matching.store.set_status"}   # and the statuses
         assert not any(i.startswith(("job_watch.matching.store", "job_watch.matching.compare",
                                      "job_watch.matching.profile", "job_watch.application")) for i in imports), relative
 
@@ -428,3 +429,17 @@ def test_the_modules_that_read_personal_data_have_no_cloud_access():
                  "application/cv.py", "tui/data.py", "tui/app.py", "tui/tabs.py", "tui/runs.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_text.py", "quota.py"):
         imports = _imports(ROOT / "job_watch" / path)
         assert not imports & cloud, path
+
+
+def test_the_statuses_of_the_offers_are_kept_next_to_the_matches(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
+    assert store.statuses() == {} and not (tmp_path / "personal").exists()        # nothing created by a read
+    store.set_status("Bank", "a", "seen")
+    store.set_status("Bank", "b", "dismissed")
+    store.set_status("Bank", "a", "dismissed")
+    assert store.statuses() == {("Bank", "a"): "dismissed", ("Bank", "b"): "dismissed"}
+    store.set_status("Bank", "b", "new")                                          # new: no record
+    assert store.statuses() == {("Bank", "a"): "dismissed"}
+    with pytest.raises(ValueError):
+        store.set_status("Bank", "a", "applied")

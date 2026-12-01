@@ -75,16 +75,18 @@ def text_widths(available: int, fixed: list[int], wanted: list[int], padding: in
     return widths + [max(1, min(wanted[-1], free - sum(widths)))]
 
 
-def cut(text: str, width: int) -> Text:
-    """Plain text cut to width cells, with "…" when longer (the full text is for the detail screen)."""
-    cell = Text(text, no_wrap=True)
+def cut(text: str | Text, width: int) -> Text:
+    """Plain text (or styled Text) cut to width cells, with "…" when longer (the full text is for the
+    detail screen)."""
+    cell = text.copy() if isinstance(text, Text) else Text(text)
+    cell.no_wrap = True
     cell.truncate(width, overflow="ellipsis")
     return cell
 
 
 class Column(NamedTuple):
     label: str
-    widest: int = 0         # a text column (str cells), cut with "…" at this width; 0: shown in full (Text)
+    widest: int = 0         # a text column (str or Text cells), cut with "…" at this width; 0: shown in full
 
 
 class OfferTable(DataTable):
@@ -125,7 +127,7 @@ class OfferTable(DataTable):
         self.clear(columns=True)
         texts = [i for i, column in enumerate(self.spec) if column.widest]
         others = [i for i, column in enumerate(self.spec) if not column.widest]
-        wanted = [min(self.spec[i].widest, max([cell_len(self.spec[i].label), *(cell_len(r[i]) for r in self.rows_data)]))
+        wanted = [min(self.spec[i].widest, max([cell_len(self.spec[i].label), *(cell_len(str(r[i])) for r in self.rows_data)]))
                   for i in texts]
         for rows in (self.rows_data, self.narrow_rows) if self.narrow_rows is not None else (self.rows_data,):
             fixed = [max([cell_len(self.spec[i].label), *(r[i].cell_len for r in rows)]) for i in others]

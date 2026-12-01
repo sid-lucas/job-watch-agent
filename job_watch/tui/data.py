@@ -1,13 +1,14 @@
 """What the terminal app shows, read from the databases (read only, no model call).
 
-The offers come from offers.db (public data); the match percent from data/personal/matching.db,
-read by matching/store.py, which checks MATCH_CHAIN first: the app shows personal data locally only.
+The offers come from offers.db (public data); the match percent and what the user did with each offer
+(its status: new, seen, dismissed) from data/personal/matching.db, read and written by
+matching/store.py, which checks MATCH_CHAIN first: the app shows personal data locally only.
 """
 from pydantic import BaseModel
 
 from job_watch import config
 from job_watch.matching.run import stored_matching
-from job_watch.matching.store import scores
+from job_watch.matching.store import scores, set_status, statuses
 from job_watch.offers import storage
 
 
@@ -21,6 +22,7 @@ class OfferRow(BaseModel):
     fetched: str
     match: float | None = None      # match percent, None when not matched yet
     blocking: list[str] = []        # blocking gaps of the matching
+    status: str = "new"             # new (never opened), seen, dismissed, closed
 
 
 class HomeNumbers(BaseModel):
@@ -31,17 +33,19 @@ class HomeNumbers(BaseModel):
     matched: int                    # shown offers with a match percent
     best: OfferRow | None = None    # best match among them
     last_fetched: str | None = None
+    statuses: dict[str, int] = {}   # shown offers by status: new, seen, dismissed
 
 
 def offer_rows(min_score: int | None = None) -> list[OfferRow]:
     """Kept offers with a score of at least min_score (MIN_SCORE by default), best match first, the
     offers not matched last; equal matches by score, then the most recently first seen."""
     min_score = config.MIN_SCORE if min_score is None else min_score
-    matched = scores()
+    matched, done = scores(), statuses()
     rows = [OfferRow(id=o["id"], title=o["title"], company=o["company"], source=o.get("source") or "",
                      score=o["score"], fetched=(o.get("fetched") or "")[:10],
                      match=matched.get((o["company"], o["key"]), (None, []))[0],
-                     blocking=matched.get((o["company"], o["key"]), (None, []))[1])
+                     blocking=matched.get((o["company"], o["key"]), (None, []))[1],
+                     status=done.get((o["company"], o["key"]), "new"))
             for o in storage.kept_offers(min_score=min_score)]
     rows.sort(key=lambda r: r.match is None)                  # stable: the score order of kept_offers is kept
     rows.sort(key=lambda r: -(r.match or 0))
@@ -51,18 +55,57 @@ def offer_rows(min_score: int | None = None) -> list[OfferRow]:
 def home_numbers() -> HomeNumbers:
     counts, rows = storage.summary(), offer_rows()
     matched = [r for r in rows if r.match is not None]
+    active = [r for r in matched if r.status in ACTIVE]
     return HomeNumbers(total=counts["total"], kept=counts["kept"], shown=len(rows), rejected=counts["rejected"],
-                       matched=len(matched), best=matched[0] if matched else None,
-                       last_fetched=(counts["last_fetched"] or "")[:16] or None)
+                       matched=len(matched), best=active[0] if active else None,
+                       last_fetched=(counts["last_fetched"] or "")[:16] or None,
+                       statuses={s: sum(r.status == s for r in rows) for s in ("new", "seen", "dismissed")})
 
 
-def showing_line(shown: int, matched: int) -> str:
-    """What the offers table shows: the offers kept with a score of at least MIN_SCORE, out of every
-    offer stored (the others are hidden: rejected by the criteria, below the score, or not scored)."""
+# The views of the offers table, changed with f: (name, statuses shown)
+ACTIVE = ("new", "seen")
+VIEWS = (("active", ACTIVE), ("dismissed", ("dismissed",)), ("all", ("new", "seen", "dismissed", "closed")))
+
+
+def in_view(rows: list[OfferRow], view: str) -> list[OfferRow]:
+    shown = dict(VIEWS)[view]
+    return [row for row in rows if row.status in shown]
+
+
+def set_offer_status(offer_id: int, status: str) -> None:
+    offer = storage.offer_by_id(offer_id)
+    if offer is not None:
+        set_status(offer["company"], offer["key"], status)
+
+
+def offer_status(offer_id: int) -> str:
+    offer = storage.offer_by_id(offer_id)
+    return statuses().get((offer["company"], offer["key"]), "new") if offer else "new"
+
+
+def mark_seen(offer_id: int) -> None:
+    """The detail of a new offer was opened: seen (a dismissed offer stays dismissed)."""
+    if offer_status(offer_id) == "new":
+        set_offer_status(offer_id, "seen")
+
+
+def toggle_dismissed(offer_id: int) -> str:
+    """Dismiss an offer, or restore a dismissed one (as seen); its new status."""
+    status = "seen" if offer_status(offer_id) == "dismissed" else "dismissed"
+    set_offer_status(offer_id, status)
+    return status
+
+
+def showing_line(shown: int, matched: int, view: str = "active", dismissed: int = 0) -> str:
+    """What the offers table shows: the offers kept with a score of at least MIN_SCORE in the view of
+    the filter, out of every offer stored (the others are hidden: rejected by the criteria, below the
+    score, not scored, or dismissed in the active view)."""
     hidden = max(0, storage.summary()["total"] - shown)
     offers = "offer" if shown == 1 else "offers"
-    return (f"Showing {shown} {offers} with score >= {config.MIN_SCORE} ({hidden} hidden) — "
-            f"{matched} matched, best match first; ! = blocking gap")
+    kind = {"active": "", "dismissed": "dismissed ", "all": ""}[view]
+    why = f", {dismissed} dismissed" if view == "active" and dismissed else ""
+    return (f"Showing {shown} {kind}{offers} with score >= {config.MIN_SCORE} ({hidden} hidden{why}) — "
+            f"{matched} matched, best match first; ! = blocking gap · f: {view}")
 
 
 VERDICTS = ("covered", "partial", "missing", "unknown")
@@ -79,6 +122,7 @@ class Preview(BaseModel):
     fetched: str
     match: float | None = None
     blocking: list[str] = []
+    status: str = "new"
     counts: dict[str, dict[str, int]] = {}      # kind ("must", "nice") -> verdict -> number
     missing: list[str] = []                     # must requirements missing (labels)
     why_no_details: str = ""                    # why the requirements are not shown
@@ -92,7 +136,8 @@ def preview(offer_id: int) -> Preview | None:
     match, blocking = scores().get((offer["company"], offer["key"]), (None, []))
     found = Preview(title=offer["title"], company=offer["company"], location=offer.get("location") or "",
                     source=offer.get("source") or "", link=offer.get("link") or offer.get("list_url") or "",
-                    score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking)
+                    score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking,
+                    status=statuses().get((offer["company"], offer["key"]), "new"))
     results, why = stored_matching(offer)
     if results is None:
         return found.model_copy(update={"why_no_details": why})

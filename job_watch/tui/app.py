@@ -15,7 +15,8 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import DataTable, Static
 
 from job_watch import config, quota
-from job_watch.tui.data import HomeNumbers, OfferRow, Preview, home_numbers, offer_rows, preview, showing_line
+from job_watch.tui.data import (VIEWS, HomeNumbers, OfferRow, Preview, home_numbers, in_view, offer_rows, preview,
+                                showing_line, toggle_dismissed)
 from job_watch.tui.format import when
 from job_watch.tui.detail import DetailScreen
 from job_watch.tui.table import Column, OfferTable, link_text, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
@@ -55,6 +56,7 @@ def home_text(app: App, numbers: HomeNumbers) -> Text:
              (f"Shown (score >= {config.MIN_SCORE})", f"{numbers.shown}"),
              ("Matched against the profile", f"{numbers.matched} of {numbers.shown}"),
              ("Rejected by the criteria", f"{numbers.rejected}"),
+             ("Shown offers by status", " · ".join(f"{numbers.statuses.get(s, 0)} {s}" for s in ("new", "seen", "dismissed"))),
              ("Last collection", when(numbers.last_fetched))]
     for label, value in lines:
         text.append(f"{label:<32}", style=muted)
@@ -87,6 +89,11 @@ class HomeScreen(TabScreen):
         self.query_one("#numbers", Static).update(home_text(self.app, home_numbers()))
 
 
+# How a status is said in the preview and the detail: (words, theme color or None)
+STATUS_WORDS = {"new": ("New: not opened yet", "accent"), "seen": ("Seen", None),
+                "dismissed": ("Dismissed (x to restore)", "warning"), "closed": ("Closed", None)}
+
+
 def preview_text(app: App, found: Preview | None) -> Text:
     """The preview panel: the offer in full (plain text: titles from the web are never markup)."""
     if found is None:
@@ -94,6 +101,8 @@ def preview_text(app: App, found: Preview | None) -> Text:
     muted = tone(app, "foreground-muted", "dim")
     text = Text(found.title + "\n", style="bold")
     text.append(" · ".join(part for part in (found.company, found.location, found.source) if part) + "\n", style=muted)
+    words, color = STATUS_WORDS.get(found.status, (found.status, None))
+    text.append(words + "\n", style=tone(app, color) if color else muted)
     text.append(f"First seen {when(found.fetched)}\n\n", style=muted)
     text.append("Score ")
     text.append(f"{found.score if found.score is not None else '-'}", style="bold")
@@ -119,14 +128,16 @@ def preview_text(app: App, found: Preview | None) -> Text:
 
 class OffersScreen(TabScreen):
     TAB = "offers"
-    COLUMNS = [Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
+    COLUMNS = [Column(" "), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
                Column("Title", config.TUI_TITLE_WIDTH), Column("Source"), Column("First seen")]
     BINDINGS = [Binding("enter", "open_detail", "Detail", show=True), Binding("l", "open_link", "Open link"),
+                Binding("x", "dismiss", "Dismiss/restore"), Binding("f", "filter", "Filter"),
                 Binding("p", "preview", "Preview")]
 
     def __init__(self):
         super().__init__()
         self.preview_shown: bool | None = None      # None: by the width; True / False: chosen with p
+        self.view = "active"                        # the filter: active (new and seen), dismissed, all
 
     def body(self) -> ComposeResult:
         yield Static(id="count")
@@ -180,6 +191,21 @@ class OffersScreen(TabScreen):
         if self.selected() is not None:
             self.app.push_screen(DetailScreen(self.selected()))
 
+    def action_dismiss(self) -> None:
+        """x: dismiss the selected offer, or restore it; the selection stays at the same place."""
+        if self.selected() is None:
+            return
+        status = toggle_dismissed(self.selected())
+        self.notify("Dismissed: hidden from the active offers (f to see them)." if status == "dismissed"
+                    else "Restored.", timeout=3)
+        self.draw()
+
+    def action_filter(self) -> None:
+        """f: active (new and seen) -> dismissed -> all."""
+        names = [name for name, _ in VIEWS]
+        self.view = names[(names.index(self.view) + 1) % len(names)]
+        self.draw()
+
     def action_open_link(self) -> None:
         """l: the link of the selected offer in the browser (the whole URL)."""
         found = preview(self.selected()) if self.selected() is not None else None
@@ -193,16 +219,24 @@ class OffersScreen(TabScreen):
     def draw(self) -> None:
         """Fill the table (again after a theme change: the match colors come from the theme). In a narrow
         terminal, First seen shows the relative date only."""
-        rows = offer_rows()
+        every = offer_rows()
+        rows = in_view(every, self.view)
+        muted = tone(self.app, "foreground-muted", "dim")
 
         def cells(row, relative_only):
-            return (match_cell(self.app, row.match, row.blocking), Text(str(row.score), justify="right"),
-                    row.company, row.title, Text(row.source), Text(when(row.fetched, relative_only=relative_only)))
+            """A new offer (never opened) marked with ●; a dismissed one greyed (shown by the filter)."""
+            grey = muted if row.status == "dismissed" else ""
+            new = Text("●", style=tone(self.app, "accent")) if row.status == "new" else Text("")
+            match = Text("-", style=muted, justify="right") if grey else match_cell(self.app, row.match, row.blocking)
+            return (new, match, Text(str(row.score), style=grey, justify="right"), Text(row.company, style=grey),
+                    Text(row.title, style=grey), Text(row.source, style=grey),
+                    Text(when(row.fetched, relative_only=relative_only), style=grey))
         self.query_one("#offers", OfferTable).show([cells(r, False) for r in rows], [str(r.id) for r in rows],
                                                    narrow_rows=[cells(r, True) for r in rows])
         matched = sum(r.match is not None for r in rows)
+        dismissed = sum(r.status == "dismissed" for r in every)
         self.query_one("#count", Static).update(Text(               # one line, cut in a narrow terminal
-            showing_line(len(rows), matched), no_wrap=True, overflow="ellipsis"))
+            showing_line(len(rows), matched, self.view, dismissed), no_wrap=True, overflow="ellipsis"))
         self.place_preview()
         self.show_preview()
 

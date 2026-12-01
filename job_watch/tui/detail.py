@@ -10,7 +10,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Static
 
 from job_watch.tui.ad_text import clean_ad
-from job_watch.tui.data import Detail, offer_detail
+from job_watch.tui.data import Detail, mark_seen, offer_detail, toggle_dismissed
 from job_watch.tui.format import when
 from job_watch.tui.table import link_text, match_cell, tone
 from job_watch.tui.tabs import TabScreen
@@ -20,7 +20,8 @@ VERDICT_TONES = {"covered": "success", "partial": "warning", "missing": "error",
 
 class DetailScreen(TabScreen):
     TAB = "offers"
-    BINDINGS = [Binding("escape", "app.close", "Back"), Binding("l", "open_link", "Open link")]
+    BINDINGS = [Binding("escape", "app.close", "Back"), Binding("l", "open_link", "Open link"),
+                Binding("x", "dismiss", "Dismiss/restore")]
 
     def __init__(self, offer_id: int):
         super().__init__()
@@ -36,6 +37,7 @@ class DetailScreen(TabScreen):
             yield Static(id="detail-ad", classes="detail-section")
 
     def on_mount(self) -> None:
+        mark_seen(self.offer_id)                    # opened: no longer new (a dismissed offer stays dismissed)
         self.draw()
         self.query_one("#detail-body").focus()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
@@ -44,6 +46,11 @@ class DetailScreen(TabScreen):
         if action == "open_link":
             return True if self.detail and self.detail.preview.link else None
         return True
+
+    def action_dismiss(self) -> None:
+        status = toggle_dismissed(self.offer_id)
+        self.notify("Dismissed: hidden from the active offers." if status == "dismissed" else "Restored.", timeout=3)
+        self.draw()
 
     def action_open_link(self) -> None:
         if self.detail and self.detail.preview.link:
@@ -59,6 +66,9 @@ class DetailScreen(TabScreen):
         head = Text(offer.title + "\n", style="bold")
         head.append(" · ".join(p for p in (offer.company, offer.location, offer.source) if p), style=muted)
         head.append(f"\nFirst seen {when(offer.fetched)}", style=muted)
+        words, color = {"dismissed": ("Dismissed (x to restore)", "warning")}.get(offer.status, ("", None))
+        if words:
+            head.append(f"\n{words}", style=tone(self.app, color))
         self.query_one("#detail-head", Static).update(head)
         self.query_one("#detail-link", Static).update(link_text(offer.link, self.app))
         self.query_one("#detail-scores", Static).update(self.scores_text())
