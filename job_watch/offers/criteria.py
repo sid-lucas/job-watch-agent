@@ -79,6 +79,14 @@ class Criterion(_Effect):
     ask: str = Field(min_length=1)
     label: str | None = Field(default=None, min_length=1, max_length=MAX_LABEL_CHARS)   # shown instead of the question
     absence: bool = False       # "yes" accepted without a quote, only when the full ad was read
+    # A question on a number of years ("at least 4 years of experience"): its "yes" is kept only when
+    # the quote states a number of years of at least this; None: read from the question itself
+    min_years: int | None = Field(default=None, ge=1, le=50)
+
+    @property
+    def years(self) -> int | None:
+        """The number of years the question asks for: min_years, else read from the question."""
+        return self.min_years if self.min_years is not None else years_asked(self.ask)
 
     @property
     def short(self) -> str:
@@ -274,6 +282,7 @@ class CheckedAnswer(BaseModel):
     answer: AnswerValue     # "yes" only with a quote found in the text (or a valid absence)
     quote: str              # the quote of the LLM, kept even when it was not found (to inspect)
     quote_found: bool
+    note: str = ""          # why the code turned a "yes" into "unknown" (shown in the run journal)
 
 
 class Verdict(BaseModel):
@@ -306,6 +315,56 @@ def quote_in(quote: str, text: str) -> bool:
     return MIN_QUOTE_CHARS <= len(quote) <= MAX_QUOTE_CHARS and quote in _normal(text)
 
 
+# Numbers of years in a quote: digits or words (EN, FR, DE, IT), alone or in a range ("5 to 8", "8-12",
+# "3+"), a few words before a word for years. General vocabulary, never a word of one site.
+NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20,
+    "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
+    "douze": 12, "quinze": 15, "vingt": 20,
+    "ein": 1, "eine": 1, "einem": 1, "zwei": 2, "drei": 3, "vier": 4, "funf": 5, "sechs": 6, "sieben": 7, "acht": 8,
+    "neun": 9, "zehn": 10, "zwolf": 12,
+    "uno": 1, "due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6, "sette": 7, "otto": 8, "nove": 9, "dieci": 10,
+}
+_YEAR_WORD = re.compile(r"^(?:years?|yrs?|ans|annees?|jahren?|jahre|anni|anno)$")
+# "5+ of hands-on experience" (the word for years left out by the ad): a number a few words before a word
+# for experience counts too
+_EXPERIENCE_WORD = re.compile(r"^(?:experiences?|erfahrung|berufserfahrung|esperienza|esperienze)$")
+_NUMBER = re.compile(r"^(\d{1,2})\+?$")
+YEARS_LOOK_BACK = 5         # words before a word for years where its numbers are read
+
+
+def _words(text: str) -> list[str]:
+    folded = "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c))
+    return re.findall(r"\d{1,2}\+?|[a-z]+", folded)
+
+
+def _number(word: str) -> int | None:
+    found = _NUMBER.match(word)
+    return int(found.group(1)) if found else NUMBER_WORDS.get(word)
+
+
+def years_in(quote: str) -> list[int]:
+    """The numbers of years a quote states ("5 to 8 years" -> [5, 8], "au moins cinq ans" -> [5],
+    "5+ of hands-on experience" -> [5], "several years" -> [])."""
+    words, found = _words(quote), []
+    for index, word in enumerate(words):
+        if _YEAR_WORD.match(word) or _EXPERIENCE_WORD.match(word):
+            found += [n for w in words[max(0, index - YEARS_LOOK_BACK):index] if (n := _number(w)) is not None]
+    return found
+
+
+_YEARS_ASKED = re.compile(r"(?:at least|minimum(?: of)?|au moins|minimum de|mindestens|almeno)\s+(\w+)\+?\s+"
+                          r"(?:years?|ans|annees?|jahren?|jahre|anni)\b|\b(\d{1,2})\+\s+(?:years?|ans|jahre)\b")
+
+
+def years_asked(question: str) -> int | None:
+    """The number of years a question asks for ("at least 4 years", "au moins 4 ans", "4+ years")."""
+    folded = "".join(c for c in unicodedata.normalize("NFKD", question.casefold()) if not unicodedata.combining(c))
+    found = _YEARS_ASKED.search(folded)
+    return _number(found.group(1) or found.group(2)) if found else None
+
+
 def check_answers(settings: Settings, answers: list[Answer], text: str, detail_read: bool) -> list[CheckedAnswer]:
     """One checked answer per criterion, in the order of CRITERIA.
 
@@ -322,6 +381,7 @@ def check_answers(settings: Settings, answers: list[Answer], text: str, detail_r
         raw = by_id.get(criterion_id(index))
         value, quote = (raw.answer, raw.quote.strip()) if raw else ("unknown", "")
         found = bool(quote) and quote_in(quote, text)
+        note = ""
         if value == "yes":
             if criterion.absence:
                 valid = detail_read and (found or not quote)
@@ -329,8 +389,11 @@ def check_answers(settings: Settings, answers: list[Answer], text: str, detail_r
                 valid = found
             if not valid:
                 value = "unknown"
+        if value == "yes" and criterion.years and not any(n >= criterion.years for n in years_in(quote)):
+            value = "unknown"           # a number of years asked, none as large in the quote
+            note = f"{criterion.short}: yes turned to unknown, no {criterion.years}+ years in {quote[:80]!r}"
         checked.append(CheckedAnswer(ask=criterion.ask, answer=value, quote=quote[:MAX_QUOTE_CHARS],
-                                     quote_found=found))
+                                     quote_found=found, note=note))
     return checked
 
 

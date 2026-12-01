@@ -258,3 +258,60 @@ def test_a_label_is_short():
 def test_a_bad_company_is_named_in_the_error(companies, expected):
     assert expected in error(companies=companies)
 
+
+
+# ---------- a criterion on a number of years: the quote must state as many ----------
+
+YEARS_SETTINGS = load_settings("Short profile", [
+    {"ask": "Does the ad require at least 4 years of experience?", "reject": True},          # c1: read from the question
+    {"ask": "Is a long experience asked?", "reject": True, "min_years": 6},                  # c2: declared
+], [], ["Technology/IT"])
+
+
+@pytest.mark.parametrize("quote, kept", [
+    ("You have 5 to 8 years of experience", True),                       # the real case of AI Engineer
+    ("including 3 years in software quality assurance.", False),         # the false rejection found
+    ("You have several years of experience", False),
+    ("Vous avez au moins 5 ans d'expérience", True),
+    ("a minimum of five years in security", True),
+    ("3+ years in Python", False),
+    ("8-12 years in banking", True),
+    ("5+ of hands-on experience in software engineering", True),          # the word for years left out
+    ("experience in 3 projects", False),                                 # a number after the word: not years
+])
+def test_a_yes_on_years_is_kept_only_with_as_many_years_in_the_quote(quote, kept):
+    text = f"About you. {quote} More text."
+    checked = check_answers(YEARS_SETTINGS, [Answer(id="c1", answer="yes", quote=quote)], text, detail_read=True)[0]
+    assert (checked.answer == "yes") is kept
+    if not kept:
+        assert checked.note == f"Does the ad require at least 4 years of…: yes turned to unknown, no 4+ years in {quote!r}"
+    verdict = judge(YEARS_SETTINGS, check_answers(YEARS_SETTINGS, [Answer(id="c1", answer="yes", quote=quote)], text,
+                                                  detail_read=True), "", None, TODAY)
+    assert (verdict.status == "rejected") is kept                       # the rejection cancelled with the yes
+
+
+def test_the_years_a_question_asks_for_and_a_declared_minimum():
+    from job_watch.offers.criteria import years_asked, years_in
+    assert years_asked("Exige-t-elle au moins 4 ans d'expérience ?") == 4 and years_asked("Is it 4+ years?") == 4
+    assert years_asked("Is German required?") is None and YEARS_SETTINGS.criteria[1].years == 6
+    assert years_in("mindestens drei Jahre") == [3] and years_in("in 2026, 5 colleagues") == []
+    text = "You have 5 years of experience."
+    checked = check_answers(YEARS_SETTINGS, [Answer(id="c2", answer="yes", quote="You have 5 years of experience")],
+                            text, detail_read=True)[1]
+    assert checked.answer == "unknown" and "no 6+ years" in checked.note
+
+
+def test_the_code_change_is_noted_in_the_run_journal(monkeypatch):
+    from job_watch.offers import scoring
+    from job_watch.offers.ask_criteria import OfferInput
+    monkeypatch.setattr(config, "SETTINGS", YEARS_SETTINGS)
+    quote = "including 3 years in software quality assurance."
+    monkeypatch.setattr(scoring, "answer_offer",
+                        lambda settings, query, full_ad: (None, [Answer(id="c1", answer="yes", quote=quote)]))
+    monkeypatch.setattr(scoring, "only_local_left", lambda: False)
+    lines = []
+    offer = OfferInput(company="Ivy", title="Software Quality Engineer", location="Fribourg",
+                       ad=f"You have several years of experience {quote}")
+    scoring.ask(offer, full_ad=True, log=lines.append)
+    assert lines[-1] == ("  checked: Does the ad require at least 4 years of…: yes turned to unknown, "
+                         f"no 4+ years in {quote!r}")

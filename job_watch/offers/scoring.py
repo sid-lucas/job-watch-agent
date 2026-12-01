@@ -69,6 +69,10 @@ def ask(query: OfferInput, full_ad: bool, log: Callable[[str], None] | None = No
     if log:
         answered = "every model failed" if raw is None else model or "answered (model not recorded)"
         log(f"{label} {answered}, {time.monotonic() - start:.1f} s")
+        if raw is not None:                 # what the checks of the code changed, in the run journal
+            for checked in check_offer(config.SETTINGS, query, full_ad, raw):
+                if checked.note:
+                    log(f"  checked: {checked.note}")
     return Asked(criteria_questions=config.SETTINGS.questions_id, criteria_answers=raw, criteria_model=model,
                  full_ad=full_ad)
 
