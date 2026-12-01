@@ -1,6 +1,6 @@
 """Show the best kept offers of the whole database, not only the new ones (read only, no LLM call).
 
-Same format as the end of main.py: score, reasons with their quotes, location, links. Best score
+Same format as the end of scripts/collect.py: score, reasons with their quotes, location, links. Best score
 first, then the most recently first seen.
 
     python -m scripts.show_offers                          # top 25, score >= MIN_SCORE

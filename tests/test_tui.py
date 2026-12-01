@@ -240,3 +240,8 @@ def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, rela
             assert seen == when("2026-11-30", relative_only=relative)
             assert (" · " in seen) is not relative
     asyncio.run(run())
+
+
+def test_main_py_opens_the_terminal_app():
+    import main
+    assert main.main is tui_app.main

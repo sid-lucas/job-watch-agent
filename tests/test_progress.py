@@ -26,7 +26,7 @@ def test_one_line_per_agent_turn_with_result_model_and_duration():
 
 
 def test_offers_rejected_after_the_full_ad_are_listed_by_company(capsys):
-    import main
+    from scripts import collect as main
     def offer(key, title, status, full_ad, reasons, source="career_site"):
         return {"company": "Bank", "key": key, "title": title, "status": status, "full_ad": full_ad,
                 "reasons": reasons, "source": source}

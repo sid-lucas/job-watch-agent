@@ -64,23 +64,23 @@ evals/                  evaluations that call a real LLM (page judge, list agent
 tests/                  unit and end-to-end tests, without LLM or network (python -m pytest)
 docs/                   design notes
 data/                   local database and registry, data/personal/ (not committed)
-main.py                 entry point
+main.py                 entry point: the terminal app
 user_config.example.py  template for personal settings
 ```
 
-Run everything from the project root: `python main.py`, and `python -m scripts.<name>` for scripts.
+Run everything from the project root: `python main.py` (terminal app), and `python -m scripts.<name>` for scripts.
 
 How things work and why: see [docs/design-notes.md](docs/design-notes.md).
 
 ## Usage
 
 ```bash
-python main.py                         # RSS and career sites: collect, filter, score, store, list the best new ones
-python -m job_watch.tui                # terminal app (v3.1, in progress): home numbers, offers table
-python main.py --sources rss           # RSS feed only
-python main.py --sources career_sites --companies "Lombard Odier,ICRC"   # some registry companies only
-python main.py --db /tmp/try.db --registry /tmp/registry.json            # another database and registry
-LLM_ONLY=ollama python main.py ...     # local model only (Gemini quota exhausted)
+python main.py                         # terminal app (v3.1, in progress): home numbers, offers table
+python -u -m scripts.collect           # RSS and career sites: collect, filter, score, store, list the best new ones
+python -u -m scripts.collect --sources rss           # RSS feed only
+python -u -m scripts.collect --sources career_sites --companies "Lombard Odier,ICRC"   # some registry companies only
+python -u -m scripts.collect --db /tmp/try.db --registry /tmp/registry.json            # another database and registry
+LLM_ONLY=ollama python -u -m scripts.collect ...     # local model only (Gemini quota exhausted)
 python -m scripts.show_offers [--top N] [--company NAME] [--min-score S] [--source SRC]   # best kept offers of the whole database (read only)
 python -u -m scripts.match_offers --top 3   # match % and gaps of the best offers vs the profile (local only; --details, --refresh)
 python -u -m scripts.match_offers --requirements-only --offer-id N   # requirements of one ad only (public data, cloud first)

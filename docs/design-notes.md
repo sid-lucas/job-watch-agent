@@ -11,7 +11,7 @@ How things work and why they were built this way. Unordered notes, updated along
 ## Project layout
 
 - `job_watch/`: application code (package), split by feature: `offers/` (V1 pipeline), `registry/` (V1.1 career sites registry), `list_agent/` (V1.2 list agent, extraction, detail), `matching/` (step 2, requirements and match against the profile), `application/` (step 3, CV and cover letter), `judges/` (LLM judges), `web/` (web access, browser, search). Personal data is read and written only by `matching/` and `application/`, under `data/personal/`. `config.py` and `llm.py` stay at the top level, shared by all.
-- `main.py` and `scripts/`: entry points.
+- `main.py` (the terminal app) and `scripts/`: entry points; the command-line collection is `scripts/collect.py`.
 - Rule: the logic lives in `job_watch/`; scripts only call it (load the registry, loop, ask for confirmation, print) and never import another script. `evals/` holds evaluations that call a real LLM and cost API calls, unlike the tests of `tests/`.
 - Everything runs from the project root (`python main.py`, `python -m scripts.<name>`, `python -m evals.<name>`), so imports work without `sys.path` changes.
 - `tests/`: unit and end-to-end tests run with pytest, without LLM or network (`python -m pytest`). `tests/trap_site/` is a local trap website used to prove the browser guardrails.
@@ -114,7 +114,7 @@ Tests:
 
 Evaluation (`evals/check_list_agent.py`, cases in `evals/cases/list_agent.json`): 12 job lists checked by hand (6 banks and security, 6 watchmakers), with the total announced by the page and sample titles, some beyond page 1. Baseline measured with the former single-page extractor (removed since): 100 % on single-page lists, 8 to 38 % on paginated lists. The agent is measured on the same cases.
 
-Pipeline (`main.py`, node `fetch_career_sites` in the V1 graph, after `fetch_rss`), per registry company with status `ok`:
+Pipeline (`scripts/collect.py`, formerly `main.py`, node `fetch_career_sites` in the V1 graph, after `fetch_rss`), per registry company with status `ok`:
 1. Navigation: the list agent walks the pages (above). Budgets in code (`config.py`), whatever the agent decides: at most `AGENT_MAX_LLM_CALLS` agent turns (stop `llm_budget`), and a stop after `AGENT_MAX_CLICKS_WITHOUT_NEW_CONTENT` pagination clicks in a row whose observation brings no line seen in no earlier observation of the run (stop `no_new_content`: going back and forth between pages already read counts as nothing new). LangGraph's `recursion_limit` stays above them as a safety net.
 2. Extraction, triggered by the code on every observation with new text, outside the agent conversation: full new text cut into overlapping chunks, one structured LLM call per chunk. Checks in code: title found in the chunk (exact page text kept), location and reference found or emptied, link only if it is the href of an element of the observation on the list's registrable domain; "verified" when that element's text or name contains the title. Offer key: reference with a digit, else verified link, else hash of title and location; copies merged, two different titles never.
 3. `listed_offers` (primary key company, key): every offer seen, first_seen / last_seen, kept by the filter or not. Written by `save_results` in the same transaction as `offers`, at the end of the run: an offer is never marked as seen without being stored.
@@ -195,7 +195,7 @@ Known limitations:
 
 ## Terminal app (v3.1, in progress)
 
-- Textual (`job_watch/tui/`), keyboard only, interface in English. Lot 1: the home screen (counts of the database, offers matched, best match, last collection) and the offers table, best match first then score criteria, read only; launched with `python -m job_watch.tui` (`python main.py` will open it, the command-line collection moving to `scripts/collect.py`).
+- Textual (`job_watch/tui/`), keyboard only, interface in English. Lot 1: the home screen (counts of the database, offers matched, best match, last collection) and the offers table, best match first then score criteria, read only; launched with `python main.py` (or `python -m job_watch.tui`); the command-line collection is `scripts/collect.py`, the same as `main.py` before the app.
 - What it shows comes from `tui/data.py`, read only, no model call: offers from `offers.db`, the match percent from `data/personal/matching.db` through `matching/store.py`, which checks `MATCH_CHAIN` first. Personal data is shown locally only.
 - Text from the web (titles, companies) is always shown as plain text (`rich.text.Text`), never read as markup.
 - No color is written in the code (a test checks it): only the variables of the active Textual theme (`$accent`, `$surface`, `$success`, `$warning`, `$error`...), in the CSS or resolved for rich text (`tone()`), drawn again when the theme changes. Match percent: error with a blocking gap, success from 70 %, warning from 50 %. Sober look: neutral background, one accent color, thin rounded borders.
@@ -207,10 +207,10 @@ Known limitations:
 ## Run journal
 
 - `job_watch/report.py`: the progress lines of the runs go through `say()` instead of `print`: the terminal shows exactly the same text as before (tests compare it with the output of the former code), and after `open_log()` the same lines are also appended to `logs/<date>.log`, with the time and the level, without the blank lines. Standard `logging` (logger `job_watch.run`, not propagated, file handler only).
-- The journal is opened by the entry points of the collection only: `main.py`, `scripts/collect_career_site.py`, `scripts/rescore.py`; each run starts with a journal-only line, its command line. Without `open_log()`, `say()` is a plain print.
+- The journal is opened by the entry points of the collection only: `scripts/collect.py`, `scripts/collect_career_site.py`, `scripts/rescore.py`; each run starts with a journal-only line, its command line. Without `open_log()`, `say()` is a plain print.
 - `failure()`: an error that does not stop the run (a company that fails): the line, the short traceback on stderr as before, the full traceback in the journal.
 - `echo_to()`: sends the lines elsewhere than the terminal while a block runs (the terminal app, lot 3).
-- Public run information only (companies, counts, offer titles, errors): `logs/` is outside `data/personal/` and out of Git. Personal data (profile, matching answers, letters) never goes through the reporter; `print_offer` writes to it only from `main.py`, never with a match percent (`scripts/show_offers.py --by-match` keeps `print`).
+- Public run information only (companies, counts, offer titles, errors): `logs/` is outside `data/personal/` and out of Git. Personal data (profile, matching answers, letters) never goes through the reporter; `print_offer` writes to it only from `scripts/collect.py`, never with a match percent (`scripts/show_offers.py --by-match` keeps `print`).
 - Tests: `config.LOG_DIR` points to the temporary test directory (conftest), and each test checks that the real `logs/` was not used.
 
 ## Web access and security
