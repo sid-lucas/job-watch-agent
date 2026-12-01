@@ -9,6 +9,7 @@ from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.widgets import Static
 
+from job_watch.tui.ad_text import clean_ad
 from job_watch.tui.data import Detail, offer_detail
 from job_watch.tui.format import when
 from job_watch.tui.table import link_text, match_cell, tone
@@ -62,11 +63,22 @@ class DetailScreen(TabScreen):
         self.query_one("#detail-link", Static).update(link_text(offer.link, self.app))
         self.query_one("#detail-scores", Static).update(self.scores_text())
         self.query_one("#detail-requirements", Static).update(self.requirements_text())
-        ad = Text("The ad\n", style="bold")
-        ad.append(self.detail.description.strip() or "No ad text stored.",
-                  style="" if self.detail.description.strip() else muted)
-        self.query_one("#detail-ad", Static).update(ad)
+        self.query_one("#detail-ad", Static).update(self.ad_text())
         self.refresh_bindings()
+
+    def ad_text(self) -> Text:
+        """The ad cleaned for display (ad_text.clean_ad: the stored text is unchanged), plain text, its
+        headings in bold."""
+        text = Text("The ad\n", style="bold")
+        lines = clean_ad(self.detail.description)
+        if not lines:
+            text.append("No ad text stored.", style=tone(self.app, "foreground-muted", "dim"))
+            return text
+        for index, line in enumerate(lines):
+            text.append(line.text, style="bold" if line.heading else "")
+            if index < len(lines) - 1:
+                text.append("\n")
+        return text
 
     def scores_text(self) -> Text:
         detail, muted = self.detail, tone(self.app, "foreground-muted", "dim")

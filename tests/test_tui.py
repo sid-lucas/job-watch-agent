@@ -1694,3 +1694,26 @@ def test_a_long_link_stays_on_one_line_cut_with_dots_and_points_to_the_whole_url
             await pilot.pause()
     asyncio.run(run())
     assert opened == [LONG_LINK, LONG_LINK]
+
+
+def test_the_detail_shows_the_ad_cleaned_in_plain_text_and_the_stored_text_stays(monkeypatch, tmp_path):
+    from job_watch.tui.detail import DetailScreen
+    _matched(monkeypatch, tmp_path)
+    raw = "Skip to main content\nAccept all cookies\n## About you\n**Strong** Python skills [b]not markup[/b].\nShare this job"
+    conn = storage.connect()
+    conn.execute("UPDATE offers SET description = ? WHERE key = 'b'", (raw,))
+    conn.commit()
+    conn.close()
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2", "down", "enter")
+            await pilot.pause()
+            assert isinstance(app.screen, DetailScreen)
+            ad = app.screen.query_one("#detail-ad")
+            assert str(ad.render()) == "The ad\nAbout you\nStrong Python skills [b]not markup[/b]."   # never markup
+            bold = [str(ad.render())[s.start:s.end] for s in ad.render().spans if "bold" in str(s.style)]
+            assert "About you" in bold                                           # a heading, in bold
+    asyncio.run(run())
+    assert storage.offer_by_id(2)["description"] == raw                          # the stored text unchanged

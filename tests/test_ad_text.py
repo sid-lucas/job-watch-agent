@@ -1,0 +1,93 @@
+"""The text of an ad cleaned for display only (tui/ad_text.py); fictitious extracts equivalent to two
+real ads: a career site page (cookies, menus, footer) and an RSS ad (Markdown)."""
+from job_watch.tui.ad_text import clean_ad
+
+PARAGRAPH = ("You join our global security department and help the whole company protect its data, with a "
+             "service-minded way of working and many contacts across the business.")
+
+
+def lines(text):
+    return [("# " if line.heading else "") + line.text for line in clean_ad(text)]
+
+
+CAREER_SITE = f"""Skip to main content
+This website uses cookies to ensure you get the best experience.
+Example Corp and our selected partners use cookies and similar technologies that are necessary.
+Accept all cookies
+Decline all non-necessary cookies
+Cookie preferences
+CAREER MENU
+Share page
+MULTIPLE LOCATIONS · HYBRID
+Business Security Officer
+Apply for this job
+{PARAGRAPH}
+Your tasks:
+• Run the privacy programme
+• Advise the business
+Other
+{PARAGRAPH}
+Home
+Jobs
+Locations
+Departments
+Data & privacy
+Manage cookies
+Germany
+Norway
+Sweden
+All locations
+LinkedIn
+Employee login
+·
+SSO
+Change language
+English (United Kingdom)
+Already working at Example Corp?
+Log in
+Applicant tracking system by Teamtailor"""
+
+
+def test_a_career_site_page_without_its_cookies_menus_and_footer():
+    assert lines(CAREER_SITE) == [
+        "MULTIPLE LOCATIONS · HYBRID", "Business Security Officer", PARAGRAPH, "# Your tasks:",
+        "• Run the privacy programme", "• Advise the business", "Other", PARAGRAPH]
+
+
+RSS = f"""Requirements:   \n**Strong** Python &amp; SQL skills&nbsp;in production.<br>
+\\* Docker and __Kubernetes__
+
+
+
+## Our stack
+Python (FastAPI), PostgreSQL, TypeScript.
+* Linux
++ AWS
+### Practical details
+- Workload: 60–100%, as an employee.
+- Start: <b>01.12.2026</b>"""
+
+
+def test_an_rss_ad_without_its_markdown_and_html_marks():
+    assert lines(RSS) == [
+        "# Requirements:", "Strong Python & SQL skills in production.", "• Docker and Kubernetes", "",
+        "# Our stack", "Python (FastAPI), PostgreSQL, TypeScript.", "• Linux", "• AWS", "# Practical details",
+        "- Workload: 60–100%, as an employee.", "- Start: 01.12.2026"]
+
+
+def test_a_list_of_benefits_at_the_end_of_the_ad_is_kept():
+    ad = f"{PARAGRAPH}\nWhat we offer:\n- Free coffee\n- Gym\n- Five weeks of holidays\n- Home office\nContact: HR"
+    assert lines(ad) == [PARAGRAPH, "# What we offer:", "- Free coffee", "- Gym", "- Five weeks of holidays",
+                         "- Home office", "Contact: HR"]
+
+
+def test_spaces_empty_lines_and_an_empty_ad():
+    assert lines("\n\n  A   line  \n\n\n\nAnother line\n\n") == ["A line", "", "Another line"]
+    assert clean_ad("") == [] and clean_ad("Apply now\nShare\nLinkedIn") == []
+    assert lines("A long explanation that ends with a colon and is far too long to be a heading:") == \
+        ["A long explanation that ends with a colon and is far too long to be a heading:"]
+
+
+def test_a_short_ad_without_any_long_line_is_never_taken_for_a_footer():
+    short = "Skip to main content\nAccept all cookies\n## About you\nStrong Python skills.\nShare this job\nLinkedIn"
+    assert lines(short) == ["# About you", "Strong Python skills."]
