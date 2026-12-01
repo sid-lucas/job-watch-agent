@@ -25,6 +25,9 @@ UI_THEME_DEFAULT = "tokyo-night"
 # terminal is too narrow for every column
 TUI_COMPANY_WIDTH = 20
 TUI_TITLE_WIDTH = 45
+# Below this width for Company and Title together, the First seen column shows the relative date
+# only ("2 weeks ago") to leave them more room
+TUI_TEXT_MIN_WIDTH = 30
 
 # LLM chain for public web data, the same for every task (triage, list extraction, list agent,
 # criteria, page judge): tried in order, the first one is the preferred one. (provider, model, enabled).

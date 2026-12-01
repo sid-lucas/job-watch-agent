@@ -115,8 +115,8 @@ class HomeScreen(Screen):
 def text_widths(available: int, fixed: list[int], company: int, title: int, padding: int = 2) -> tuple[int, int]:
     """Widths of the Company and Title columns: at most their wanted widths (longest text, capped by the
     config), narrower when the other columns (fixed widths, always shown in full) would not fit in the
-    available width; padding: cells added around each column. At least 1 character each ("…"): below
-    about 66 terminal columns the fixed columns alone no longer fit, and the table scrolls sideways."""
+    available width; padding: cells added around each column. At least 1 character each ("…"): in a
+    very narrow terminal the fixed columns alone no longer fit, and the table scrolls sideways."""
     free = available - sum(width + padding for width in fixed) - 2 * padding
     if free >= company + title:
         return company, title
@@ -159,14 +159,20 @@ class OffersScreen(Screen):
         rows, table = offer_rows(), self.query_one("#offers", DataTable)
         cursor = table.cursor_row
         table.clear(columns=True)
-        cells = [(match_cell(self.app, row.match, row.blocking), Text(str(row.score), justify="right"),
-                  row.company, row.title, Text(row.source), Text(when(row.fetched))) for row in rows]
         labels = ("Match", "Score", "Company", "Title", "Source", "First seen")
-        fixed = [max([len(labels[i]), *(c[i].cell_len for c in cells)]) for i in (0, 1, 4, 5)]
-        company = min(config.TUI_COMPANY_WIDTH, max([len(labels[2]), *(cell_len(c[2]) for c in cells)]))
-        title = min(config.TUI_TITLE_WIDTH, max([len(labels[3]), *(cell_len(c[3]) for c in cells)]))
-        if self.table_width():
-            company, title = text_widths(self.table_width(), fixed, company, title, 2 * table.cell_padding)
+        wanted_company = min(config.TUI_COMPANY_WIDTH, max([len(labels[2]), *(cell_len(r.company) for r in rows)]))
+        wanted_title = min(config.TUI_TITLE_WIDTH, max([len(labels[3]), *(cell_len(r.title) for r in rows)]))
+        # Full dates first; relative dates only when Company and Title would get too little room
+        for relative_only in (False, True):
+            cells = [(match_cell(self.app, row.match, row.blocking), Text(str(row.score), justify="right"),
+                      row.company, row.title, Text(row.source), Text(when(row.fetched, relative_only=relative_only)))
+                     for row in rows]
+            fixed = [max([len(labels[i]), *(c[i].cell_len for c in cells)]) for i in (0, 1, 4, 5)]
+            company, title = wanted_company, wanted_title
+            if self.table_width():
+                company, title = text_widths(self.table_width(), fixed, company, title, 2 * table.cell_padding)
+            if company + title >= min(config.TUI_TEXT_MIN_WIDTH, wanted_company + wanted_title):
+                break
         for label, width in zip(labels, (fixed[0], fixed[1], company, title, fixed[2], fixed[3])):
             table.add_column(label, width=width)
         for (match, score, company_name, title_text, source, seen), row in zip(cells, rows):

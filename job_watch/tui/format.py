@@ -17,13 +17,16 @@ def _ago(days: int) -> str:
             return f"{count} {unit}{'s' if count > 1 else ''} ago"
 
 
-def when(iso: str | None, today: date | None = None) -> str:
+def when(iso: str | None, today: date | None = None, relative_only: bool = False) -> str:
     """Short date and how long ago, e.g. "30 Nov 2026 · 3 days ago"; "-" when missing or unreadable.
-    A date in the future (clock or source error) is shown without the relative part."""
+    relative_only: "3 days ago" (narrow terminal). A date in the future (clock or source error) is
+    shown without the relative part."""
     try:
         day = datetime.fromisoformat((iso or "")[:10]).date()
     except ValueError:
         return "-"
     text = f"{day.day} {MONTHS[day.month - 1]} {day.year}"
     days = ((today or date.today()) - day).days
-    return text if days < 0 else f"{text} · {_ago(days)}"
+    if days < 0:
+        return text
+    return _ago(days) if relative_only else f"{text} · {_ago(days)}"

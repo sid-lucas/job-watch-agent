@@ -94,6 +94,12 @@ def test_dates_short_and_relative(days, text):
 def test_dates_missing_unreadable_or_in_the_future():
     assert when(None) == when("") == when("soon") == "-"
     assert when("2026-12-10", date(2026, 12, 3)) == "10 Dec 2026"
+    assert when("2026-12-10", date(2026, 12, 3), relative_only=True) == "10 Dec 2026"
+
+
+def test_relative_only_dates():
+    assert when("2026-11-19T10:00", date(2026, 12, 3), relative_only=True) == "2 weeks ago"
+    assert when(None, relative_only=True) == "-"
 
 
 def test_no_color_is_written_in_the_app_code():
@@ -210,10 +216,27 @@ def test_long_company_and_title_are_cut_and_every_column_stays_visible(databases
             widths = [c.width for c in table.columns.values()]
             assert sum(widths) + 2 * table.cell_padding * len(widths) <= screen.table_width()
             assert widths[2] <= 20 and widths[3] <= 45
-            assert widths[5] == max(len(str(table.get_row_at(i)[5])) for i in range(table.row_count))  # full dates
+            assert widths[5] == max(len(str(table.get_row_at(i)[5])) for i in range(table.row_count))  # whole dates
             row = [str(c) for c in table.get_row_at(table.get_row_index("6"))]
             assert row[2].endswith("…") and len(row[2]) == widths[2] and "Very"[:widths[2] - 1] in row[2]
             assert row[3].endswith("…") and len(row[3]) == widths[3]
             if width == 160:
                 assert widths[2:4] == [20, 45]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("width, relative", [(160, False), (100, False), (90, True), (70, True)])
+def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, relative):
+    storage.save_offers([_offer("long", "Very Long Company Name Holding SA", 45, "2026-11-30")
+                         | {"title": "Senior Security Engineer, Cloud and Platform Protection [x] (80-100%)"}])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(width, 30)) as pilot:
+            await pilot.press("o")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            seen = str(table.get_row_at(table.get_row_index("6"))[5])
+            assert seen == when("2026-11-30", relative_only=relative)
+            assert (" · " in seen) is not relative
     asyncio.run(run())
