@@ -129,6 +129,16 @@ class Generated(BaseModel):
     cv: bool = False
     letter: bool = False
 
+    @property
+    def short(self) -> str:
+        """The folder relative to data/personal/ ("applications/2026-12-01_proton_ml-engineer_264")."""
+        if not self.folder:
+            return ""
+        try:
+            return str(Path(self.folder).relative_to(config.PERSONAL_DIR))
+        except ValueError:
+            return self.folder
+
 
 _DATED = re.compile(r"^\d{4}-\d{2}-\d{2}_")
 

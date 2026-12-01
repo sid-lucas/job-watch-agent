@@ -1897,7 +1897,7 @@ def test_a_generation_from_the_detail_is_the_task_of_the_app(monkeypatch, tmp_pa
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert str(screen.query_one("#detail-progress").render()) == \
-                "✓ CV and letter written: /tmp/applications/2026-12-01_bank_job_1 · 1 text(s) to write by hand (in red in the PDF)"
+                "✓ CV and letter written · 1 text(s) to write by hand (in red in the PDF)"           # short
             assert app.task is None
     asyncio.run(run())
 
@@ -1909,3 +1909,33 @@ def test_a_generation_for_an_offer_not_matched_writes_nothing(databases, monkeyp
     offer_id = data.offer_rows()[0].id
     assert generate(offer_id, "cv").failure == "Match first (not matched yet)"
     assert not (tmp_path / "applications").exists()
+
+
+def test_the_folder_of_the_documents_once_short_and_o_opens_it(databases, monkeypatch, tmp_path):
+    from job_watch.tui import detail
+    monkeypatch.setattr(config, "PERSONAL_DIR", tmp_path / "personal")
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "personal" / "applications")
+    folder = config.APPLICATIONS_DIR / "2026-12-01_watch_job"                           # offer c: Watch, "Job [c]"
+    folder.mkdir(parents=True)
+    (folder / "CV.pdf").write_text("x")
+    opened = []
+    monkeypatch.setattr(detail, "open_folder", opened.append)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "down", "enter")                              # c (Watch)
+            await pilot.pause()
+            screen = app.screen
+            head = str(screen.query_one("#detail-head").render())
+            assert "CV generated: applications/2026-12-01_watch_job (o to open)" in head
+            assert str(tmp_path) not in head and head.count("applications/") == 1   # once, short
+            assert screen.check_action("open_folder", ()) is True
+            await pilot.press("o")
+            await pilot.pause()
+            assert opened == [str(folder)]                                       # the whole path
+            await pilot.press("escape", "up", "enter")                           # b: no folder
+            await pilot.pause()
+            assert app.screen.check_action("open_folder", ()) is None
+            assert "No CV or letter yet" in str(app.screen.query_one("#detail-head").render())
+    asyncio.run(run())

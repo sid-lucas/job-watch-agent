@@ -6,6 +6,8 @@ Actions, in the order of their steps: score (the criteria, for an offer not scor
 letter or both; an action whose step before is missing stays shown, greyed, with the reason ("Score
 first", "Match first"), and a key pressed anyway says it. One long task at a time in the app: an action
 runs in a worker thread as the task of the app (task bar), with its result shown here at its end."""
+import subprocess
+
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -22,6 +24,12 @@ from job_watch.tui.format import when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
+def open_folder(folder: str) -> None:
+    """A folder in the file manager of the desktop (xdg-open), detached: nothing printed under the app."""
+    subprocess.Popen(["xdg-open", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
 # The actions of the detail: (action, key, label)
 ACTIONS = (("score", "s", "Score"), ("match", "m", "Match"), ("cv", "v", "CV"), ("letter", "t", "Letter"),
            ("both", "b", "CV and letter"))
@@ -32,7 +40,7 @@ VERDICT_TONES = {"covered": "success", "partial": "warning", "missing": "error",
 class DetailScreen(TabScreen):
     TAB = "offers"
     BINDINGS = [Binding("escape", "app.close", "Back"), Binding("l", "open_link", "Open link"),
-                Binding("x", "dismiss", "Dismiss/restore"),
+                Binding("x", "dismiss", "Dismiss/restore"), Binding("o", "open_folder", "Open folder"),
                 *(Binding(key, f"act('{action}')", label) for action, key, label in ACTIONS)]
 
     def __init__(self, offer_id: int):
@@ -63,6 +71,8 @@ class DetailScreen(TabScreen):
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         if action == "open_link":
             return True if self.detail and self.detail.preview.link else None
+        if action == "open_folder":
+            return True if self.detail and self.detail.preview.generated.folder else None
         if action == "act":
             return None if self.reason(parameters[0]) else True
         return True
@@ -132,7 +142,7 @@ class DetailScreen(TabScreen):
         if failures:
             return f"Failed: {'; '.join(failures)}", False
         holes = f" · {done.holes} text(s) to write by hand (in red in the PDF)" if done.holes else ""
-        return f"✓ {what} written: {done.folder}{holes}", True
+        return f"✓ {what} written{holes}", True
 
     def act_done(self, message: str, ok: bool) -> None:
         self.running = ""
@@ -166,6 +176,11 @@ class DetailScreen(TabScreen):
         self.notify("Dismissed: hidden from the active offers." if status == "dismissed" else "Restored.", timeout=3)
         self.draw()
 
+    def action_open_folder(self) -> None:
+        """o: the folder of its CV and letter in the file manager."""
+        if self.detail and self.detail.preview.generated.folder:
+            open_folder(self.detail.preview.generated.folder)
+
     def action_open_link(self) -> None:
         if self.detail and self.detail.preview.link:
             self.app.open_url(self.detail.preview.link)
@@ -187,7 +202,7 @@ class DetailScreen(TabScreen):
         generated = offer.generated
         head.append(f"\n{docs_words(generated)}", style=tone(self.app, "success") if generated.folder else muted)
         if generated.folder:
-            head.append(f": {generated.folder}", style=muted)
+            head.append(f": {generated.short} (o to open)", style=muted)
         self.query_one("#detail-head", Static).update(head)
         self.query_one("#detail-link", Static).update(link_text(offer.link, self.app))
         self.query_one("#detail-actions", Static).update(self.actions_text())
