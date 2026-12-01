@@ -14,7 +14,9 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.color import Color, ColorParseError
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Header, Static, Tab, Tabs
+from textual.containers import Horizontal, VerticalScroll
+from textual.events import Click
+from textual.widgets import DataTable, Footer, Header, Static
 
 from job_watch import config
 from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows
@@ -97,13 +99,30 @@ def match_cell(app: App, match: float | None, blocking: list[str]) -> Text:
 TABS = (("home", "Home"), ("watch", "Watch"), ("offers", "Offers"), ("generate", "Generate"), ("settings", "Settings"))
 
 
-class TabBar(Tabs):
-    """The tabs of the app, for display (the number keys switch tabs; the bar never takes the focus)."""
+class TabLabel(Static):
+    """One tab of the bar; a click is the same as its number key."""
+
+    def __init__(self, text: str, mode: str, active: bool):
+        super().__init__(text, id=f"tab-{mode}", classes="tab -active" if active else "tab", markup=False)
+        self.mode = mode
+
+    def on_click(self, event: Click) -> None:
+        event.stop()
+        if self.mode != self.app.current_mode:
+            self.app.switch_mode(self.mode)
+
+
+class TabBar(Horizontal):
+    """The tabs of the app. Each tab screen has its own bar, its tab marked active when it is built (a
+    CSS class, no animation): the marked tab is always the screen shown. Never takes the focus."""
 
     def __init__(self, active: str):
-        super().__init__(*(Tab(f"{number} {label}", id=f"tab-{mode}") for number, (mode, label) in enumerate(TABS, 1)),
-                         active=f"tab-{active}")
-        self.can_focus = False
+        super().__init__()
+        self.active = active
+
+    def compose(self) -> ComposeResult:
+        for number, (mode, label) in enumerate(TABS, 1):
+            yield TabLabel(f"{number} {label}", mode, mode == self.active)
 
 
 class TabScreen(Screen):
@@ -119,19 +138,13 @@ class TabScreen(Screen):
     def body(self) -> ComposeResult:
         yield from ()
 
-    def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
-        """A tab chosen with the mouse: the same as its number key."""
-        event.stop()
-        mode = (event.tab.id or "").removeprefix("tab-")
-        if mode and mode != self.app.current_mode:
-            self.app.switch_mode(mode)
-
 
 class HomeScreen(TabScreen):
     TAB = "home"
 
     def body(self) -> ComposeResult:
-        yield Static(id="numbers")
+        with VerticalScroll(id="home-body"):          # scrolls by itself in a very small terminal
+            yield Static(id="numbers")
 
     def on_mount(self) -> None:
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
@@ -215,9 +228,9 @@ class OffersScreen(TabScreen):
         if rows:
             table.move_cursor(row=min(cursor, len(rows) - 1))
         matched = sum(r.match is not None for r in rows)
-        self.query_one("#count", Static).update(Text(
+        self.query_one("#count", Static).update(Text(               # one line, cut in a narrow terminal
             f"{len(rows)} kept offers with score >= {config.MIN_SCORE}, {matched} matched; best match first "
-            f"(! = blocking gap)"))
+            f"(! = blocking gap)", no_wrap=True, overflow="ellipsis"))
 
 
 class PlannedScreen(TabScreen):
@@ -252,14 +265,20 @@ class JobWatchApp(App):
                 Binding("escape", "close", "Back", show=False),
                 Binding("q", "quit", "Quit")]
     # Sober look: neutral background, one accent color (focus), thin rounded borders
+    # The screen never scrolls: header, tab bar and footer keep their lines, the body takes the rest
+    # of the height (1fr) and scrolls by itself (the offers table, the home numbers)
     CSS = """
-    Screen { background: $background; }
+    Screen { background: $background; overflow: hidden hidden; }
+    TabBar { height: 1; margin: 0 1; }
+    TabLabel.tab { width: auto; padding: 0 1; color: $foreground-muted; }
+    TabLabel.tab:hover { color: $foreground; }
+    TabLabel.tab.-active { color: $accent; text-style: bold underline; }
+    #home-body { height: 1fr; }
     #numbers { height: auto; margin: 1 2; padding: 1 2; background: $surface; border: round $accent 40%; }
-    #count { margin: 1 2 0 2; color: $foreground-muted; }
-    #offers { margin: 0 2 1 2; background: $surface; border: round $accent 40%; }
+    #count { height: 1; margin: 1 2 0 2; color: $foreground-muted; }
+    #offers { height: 1fr; margin: 0 2 1 2; background: $surface; border: round $accent 40%; }
     #offers:focus { border: round $accent; }
-    TabBar { margin: 0 1; }
-    .planned { margin: 1 2; color: $foreground-muted; }
+    .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
     """
 
     theme_loaded = False

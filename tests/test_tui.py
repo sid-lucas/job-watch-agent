@@ -247,6 +247,18 @@ def test_main_py_opens_the_terminal_app():
     assert main.main is tui_app.main
 
 
+def active_tab(app) -> str:
+    """The mode of the tab marked active in the bar of the screen shown; exactly one is marked, in the
+    accent color and underlined, the others not."""
+    labels = list(app.screen.query_one(tui_app.TabBar).query(tui_app.TabLabel))
+    assert [str(label.render()) for label in labels] == ["1 Home", "2 Watch", "3 Offers", "4 Generate", "5 Settings"]
+    marked = [label for label in labels if label.has_class("-active")]
+    assert len(marked) == 1
+    for label in labels:
+        assert bool(label.styles.text_style.underline) is (label in marked)
+    return marked[0].mode
+
+
 def test_tabs_are_always_shown_and_a_number_jumps_to_its_tab_from_anywhere(databases):
     async def run():
         app = JobWatchApp()
@@ -256,10 +268,7 @@ def test_tabs_are_always_shown_and_a_number_jumps_to_its_tab_from_anywhere(datab
                               ("3", "offers")):
                 await pilot.press(key)
                 await pilot.pause()
-                bar = app.screen.query_one(tui_app.TabBar)
-                assert app.current_mode == mode and bar.active == f"tab-{mode}"
-                assert [str(tab.label) for tab in bar.query(tui_app.Tab)] == [
-                    "1 Home", "2 Watch", "3 Offers", "4 Generate", "5 Settings"]
+                assert app.current_mode == mode and active_tab(app) == mode
             assert app.focused is app.screen.query_one("#offers")                # never the tab bar
     asyncio.run(run())
 
@@ -294,4 +303,45 @@ def test_the_offers_tab_reads_the_offers_again_when_shown(databases):
             await pilot.press("3")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 4
+    asyncio.run(run())
+
+
+def test_the_marked_tab_is_the_screen_shown_after_each_key_and_a_round_trip(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            assert active_tab(app) == "home"
+            for key in "12345" + "3132" + "54321":
+                await pilot.press(key)
+                await pilot.pause()
+                mode = tui_app.TABS[int(key) - 1][0]
+                assert app.current_mode == mode and active_tab(app) == mode
+            await pilot.click("#tab-offers")                                    # a click: the same
+            await pilot.pause()
+            assert app.current_mode == "offers" and active_tab(app) == "offers"
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("size", [(120, 30), (80, 12), (200, 60), (60, 8), (100, 45)])
+def test_the_screen_never_scrolls_only_the_table_does(databases, size):
+    """Header, tab bar, body and footer fit the terminal height exactly on every tab; on Offers the
+    table takes the rest of the height and scrolls by itself."""
+    storage.save_offers([_offer(f"x{i}", "Bank", 30 + i % 50, "2026-11-30") for i in range(80)])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=size) as pilot:
+            for key, (mode, _label) in enumerate(tui_app.TABS, 1):
+                await pilot.press(str(key))
+                await pilot.pause()
+                screen = app.screen
+                assert screen.max_scroll_y == 0 and screen.virtual_size.height <= size[1], mode
+                footer = screen.query_one(tui_app.Footer)
+                assert footer.region.bottom == size[1]                           # footer on the last line
+                if mode == "offers":
+                    table = screen.query_one("#offers")
+                    assert table.region.bottom + 1 == footer.region.y            # 1: the margin under it
+                    if size[1] >= 12:
+                        assert table.max_scroll_y > 0                            # 80 offers: the table scrolls
     asyncio.run(run())
