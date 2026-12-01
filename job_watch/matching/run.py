@@ -1,0 +1,92 @@
+"""The matching run of several stored offers: requirements of each ad (public data, REQUIREMENTS_CHAIN),
+then the comparison with the profile (personal data, MATCH_CHAIN, local only), one offer after the
+other. Used by scripts/match_offers.py and the Watch tab of the terminal app.
+
+The lines of log and the results hold personal data (profile lines, gaps): they are shown locally
+only, never written to the run journal (job_watch/report.py).
+"""
+import time
+from collections.abc import Callable
+from typing import Literal
+
+from pydantic import BaseModel
+
+from job_watch import config
+from job_watch.matching.compare import Matching, match_offer
+from job_watch.matching.profile import read_profile
+from job_watch.matching.requirements import Extraction, requirements_of
+from job_watch.offers import storage
+
+Status = Literal["no_text", "requirements_failed", "requirements_only", "no_requirement", "comparison_failed",
+                 "matched"]
+
+
+class OfferRun(BaseModel):
+    """What the run did for one offer."""
+    offer: dict
+    status: Status
+    extraction: Extraction | None = None
+    matching: Matching | None = None
+    requirements_seconds: float = 0.0
+    match_seconds: float = 0.0
+
+
+def top_offers(n: int) -> list[dict]:
+    """The n best kept offers (score of at least MIN_SCORE), best score first, as scripts/show_offers.py."""
+    return storage.kept_offers(min_score=config.MIN_SCORE)[:n]
+
+
+def match_one(offer: dict, profile: str | None, refresh: bool = False,
+              log: Callable[[str], None] | None = None,
+              on_requirements: Callable[[OfferRun], None] | None = None) -> OfferRun:
+    """Requirements of one offer, then (with a profile) the comparison; stored results reused unless
+    refresh. profile None: the requirements only (refresh then extracts them again).
+    on_requirements: called with the run so far once the requirements are known (or failed), before
+    the comparison."""
+    if not (offer.get("description") or "").strip():
+        return OfferRun(offer=offer, status="no_text")
+    start = time.monotonic()
+    extraction = requirements_of(offer, refresh=refresh and profile is None, log=log)
+    run = OfferRun(offer=offer, status="requirements_only", extraction=extraction,
+                   requirements_seconds=time.monotonic() - start)
+    if extraction.failure:
+        run = run.model_copy(update={"status": "requirements_failed"})
+    elif profile is not None and not extraction.requirements:
+        run = run.model_copy(update={"status": "no_requirement"})
+    if on_requirements:
+        on_requirements(run)
+    if run.status != "requirements_only" or profile is None:
+        return run
+    start = time.monotonic()
+    matching = match_offer(offer, extraction.requirements, profile, refresh=refresh, log=log)
+    return run.model_copy(update={"status": "comparison_failed" if matching.failure else "matched",
+                                  "matching": matching, "match_seconds": time.monotonic() - start})
+
+
+def match_offers(offers: list[dict], profile: str | None, refresh: bool = False,
+                 log: Callable[[str], None] | None = None,
+                 on_start: Callable[[int, dict], None] | None = None,
+                 on_requirements: Callable[[int, OfferRun], None] | None = None,
+                 on_done: Callable[[int, OfferRun], None] | None = None,
+                 stop: Callable[[], bool] | None = None) -> list[OfferRun]:
+    """match_one for each offer in order. on_start / on_done: called before and after each offer (its
+    index), on_requirements between its two steps; stop: asked before each offer, True ends the run
+    there (the current offer is finished)."""
+    runs = []
+    for index, offer in enumerate(offers):
+        if stop and stop():
+            break
+        if on_start:
+            on_start(index, offer)
+        run = match_one(offer, profile, refresh, log,
+                        (lambda partial, i=index: on_requirements(i, partial)) if on_requirements else None)
+        runs.append(run)
+        if on_done:
+            on_done(index, run)
+    return runs
+
+
+def match_with_profile(offers: list[dict], **callbacks) -> list[OfferRun]:
+    """match_offers with the profile read here (it stops on a cloud model in MATCH_CHAIN): the terminal
+    app runs the matching without ever holding the profile text. callbacks: those of match_offers."""
+    return match_offers(offers, read_profile(), **callbacks)

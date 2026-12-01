@@ -12,16 +12,15 @@ reused; --refresh asks again (the requirements with --requirements-only, else th
     python -m scripts.match_offers --rescore [--dry-run]               # scores again from the stored answers, no LLM
 """
 import argparse
-import time
+from collections import Counter
 from pathlib import Path
 
 from job_watch import config
 from job_watch.llm import llm_chain
-from collections import Counter
-
-from job_watch.matching.compare import Matched, Matching, match_offer, rescore_all
+from job_watch.matching.compare import Matched, Matching, rescore_all
 from job_watch.matching.profile import read_profile
-from job_watch.matching.requirements import Requirement, requirements_of
+from job_watch.matching.requirements import Requirement
+from job_watch.matching.run import OfferRun, match_offers
 from job_watch.offers import storage
 
 
@@ -103,43 +102,51 @@ def main(argv: list[str] | None = None) -> None:
           + ("" if profile is None else f"; profile: {', '.join(m for _, m in llm_chain(config.MATCH_CHAIN))} "
                                          f"(local only, reasoning {'on' if config.MATCH_THINK else 'off'})"))
     log = lambda line: print(f"      {line}", flush=True)     # noqa: E731
-    for offer in offers:
+
+    def on_start(index: int, offer: dict) -> None:
         print(f"\n#{offer['id']}  {offer['score']}  {offer['title']} @ {offer['company']}  [{offer['source']}]")
-        if not (offer.get("description") or "").strip():
-            print("      no ad text stored: nothing to extract")
-            continue
-        start = time.monotonic()
-        extraction = requirements_of(offer, refresh=args.refresh and profile is None, log=log)
-        took = f"{time.monotonic() - start:.0f}s"
-        if extraction.failure:
-            print(f"      requirements failed ({extraction.failure}) after {took}: next offer")
-            continue
-        source = "stored, checked again" if extraction.reused else took
-        print(f"      {len(extraction.requirements)} requirements, {len(extraction.dropped)} dropped"
-              f" | {extraction.model} {source}")
-        if profile is None:
-            for r in extraction.requirements:
-                print(f"      {r.kind:4} {r.category:13} {describe(r):40} '{r.quote}'")
-            for note in extraction.notes:
-                print(f"      corrected: {note}")
-            for d in extraction.dropped:
-                print(f"      dropped ({d.reason}): {d.item}")
-            continue
-        if not extraction.requirements:
-            print("      no requirement: nothing to compare")
-            continue
-        start = time.monotonic()
-        matching = match_offer(offer, extraction.requirements, profile, refresh=args.refresh, log=log)
-        took = f"{time.monotonic() - start:.0f}s"
-        if matching.failure:
-            print(f"      comparison failed ({matching.failure}) after {took}: next offer")
-            continue
-        print(f"      compared with the profile | {matching.model} {'stored, checked again' if matching.reused else took}")
-        show_summary(offer, matching)
-        if args.details:
+
+    match_offers(offers, profile, refresh=args.refresh, log=log, on_start=on_start,
+                 on_requirements=lambda index, run: show_requirements(run, every_one=profile is None),
+                 on_done=lambda index, run: show_result(run, args.details))
+
+
+def show_requirements(run: OfferRun, every_one: bool) -> None:
+    """The requirements of one offer (every one with --requirements-only), or why they failed."""
+    extraction = run.extraction
+    took = f"{run.requirements_seconds:.0f}s"
+    if run.status == "requirements_failed":
+        print(f"      requirements failed ({extraction.failure}) after {took}: next offer")
+        return
+    source = "stored, checked again" if extraction.reused else took
+    print(f"      {len(extraction.requirements)} requirements, {len(extraction.dropped)} dropped"
+          f" | {extraction.model} {source}")
+    if every_one:
+        for r in extraction.requirements:
+            print(f"      {r.kind:4} {r.category:13} {describe(r):40} '{r.quote}'")
+        for note in extraction.notes:
+            print(f"      corrected: {note}")
+        for d in extraction.dropped:
+            print(f"      dropped ({d.reason}): {d.item}")
+
+
+def show_result(run: OfferRun, details: bool) -> None:
+    """The end of one offer: no text, no requirement, or the comparison and its summary."""
+    if run.status == "no_text":
+        print("      no ad text stored: nothing to extract")
+    elif run.status == "no_requirement":
+        print("      no requirement: nothing to compare")
+    elif run.status == "comparison_failed":
+        print(f"      comparison failed ({run.matching.failure}) after {run.match_seconds:.0f}s: next offer")
+    elif run.status == "matched":
+        matching = run.matching
+        took = f"{run.match_seconds:.0f}s"
+        print(f"      compared with the profile | {matching.model} "
+              f"{'stored, checked again' if matching.reused else took}")
+        show_summary(run.offer, matching)
+        if details:
             for result in matching.results:
                 show_match(result)
-
 
 if __name__ == "__main__":
     main()

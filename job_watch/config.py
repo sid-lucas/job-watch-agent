@@ -30,6 +30,8 @@ TUI_TITLE_WIDTH = 45
 # Below this width for Company and Title together, the First seen column shows the relative date
 # only ("2 weeks ago") to leave them more room
 TUI_TEXT_MIN_WIDTH = 30
+# Watch tab: how many of the best offers the matching takes by default (changed with +/- in the app)
+TUI_MATCH_TOP = 10
 
 # LLM chain for public web data, the same for every task (triage, list extraction, list agent,
 # criteria, page judge): tried in order, the first one is the preferred one. (provider, model, enabled).

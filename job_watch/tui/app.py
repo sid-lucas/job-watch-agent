@@ -13,14 +13,14 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.color import Color, ColorParseError
-from textual.screen import Screen
-from textual.containers import Horizontal, VerticalScroll
-from textual.events import Click
-from textual.widgets import DataTable, Footer, Header, Static
+from textual.containers import VerticalScroll
+from textual.widgets import DataTable, Static
 
 from job_watch import config
 from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows
 from job_watch.tui.format import when
+from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
+from job_watch.tui.watch import WatchScreen
 
 
 def saved_theme(available: set[str]) -> str:
@@ -93,50 +93,6 @@ def match_cell(app: App, match: float | None, blocking: list[str]) -> Text:
     name = match_tone(match, blocking)
     return Text(f"{match:.0f}%" + (" !" if blocking else ""), style=tone(app, name) if name else "",
                 justify="right")
-
-
-# The tabs, always shown at the top: (mode, label); the key of each one is its number
-TABS = (("home", "Home"), ("watch", "Watch"), ("offers", "Offers"), ("generate", "Generate"), ("settings", "Settings"))
-
-
-class TabLabel(Static):
-    """One tab of the bar; a click is the same as its number key."""
-
-    def __init__(self, text: str, mode: str, active: bool):
-        super().__init__(text, id=f"tab-{mode}", classes="tab -active" if active else "tab", markup=False)
-        self.mode = mode
-
-    def on_click(self, event: Click) -> None:
-        event.stop()
-        if self.mode != self.app.current_mode:
-            self.app.switch_mode(self.mode)
-
-
-class TabBar(Horizontal):
-    """The tabs of the app. Each tab screen has its own bar, its tab marked active when it is built (a
-    CSS class, no animation): the marked tab is always the screen shown. Never takes the focus."""
-
-    def __init__(self, active: str):
-        super().__init__()
-        self.active = active
-
-    def compose(self) -> ComposeResult:
-        for number, (mode, label) in enumerate(TABS, 1):
-            yield TabLabel(f"{number} {label}", mode, mode == self.active)
-
-
-class TabScreen(Screen):
-    """A screen at the root of a tab: header, tab bar, its body, footer."""
-    TAB = ""
-
-    def compose(self) -> ComposeResult:
-        yield Header()
-        yield TabBar(self.TAB)
-        yield from self.body()
-        yield Footer()
-
-    def body(self) -> ComposeResult:
-        yield from ()
 
 
 class HomeScreen(TabScreen):
@@ -241,10 +197,6 @@ class PlannedScreen(TabScreen):
         yield Static(self.PLANNED, classes="planned")
 
 
-class WatchScreen(PlannedScreen):
-    TAB, PLANNED = "watch", "Collect, match the best offers, search new companies (coming next)."
-
-
 class GenerateScreen(PlannedScreen):
     TAB, PLANNED = "generate", "CV and cover letter for the selected offers (coming later)."
 
@@ -279,6 +231,12 @@ class JobWatchApp(App):
     #offers { height: 1fr; margin: 0 2 1 2; background: $surface; border: round $accent 40%; }
     #offers:focus { border: round $accent; }
     .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
+    .watch-head { height: auto; margin: 1 2 0 2; }
+    #match-progress { margin: 1 2 0 2; }
+    .watch-line { height: 1; margin: 1 2 0 2; }
+    #match-lines { height: 3; margin: 0 2; color: $foreground-muted; }
+    #watch-body { height: 1fr; }
+    #match-results { height: 1fr; min-height: 5; margin: 1 2 1 2; background: $surface; border: round $accent 40%; }
     """
 
     theme_loaded = False

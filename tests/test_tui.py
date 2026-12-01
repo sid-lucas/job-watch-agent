@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from textual.widgets import Footer
 
 from job_watch import config
 from job_watch.matching import store
@@ -337,7 +338,7 @@ def test_the_screen_never_scrolls_only_the_table_does(databases, size):
                 await pilot.pause()
                 screen = app.screen
                 assert screen.max_scroll_y == 0 and screen.virtual_size.height <= size[1], mode
-                footer = screen.query_one(tui_app.Footer)
+                footer = screen.query_one(Footer)
                 assert footer.region.bottom == size[1]                           # footer on the last line
                 if mode == "offers":
                     table = screen.query_one("#offers")
@@ -345,3 +346,154 @@ def test_the_screen_never_scrolls_only_the_table_does(databases, size):
                     if size[1] >= 12:
                         assert table.max_scroll_y > 0                            # 80 offers: the table scrolls
     asyncio.run(run())
+
+
+# ---------- Watch: match the N best offers ----------
+
+def _fake_match(gate=None):
+    """Stands for match_with_profile: 5 log lines and a reporter line per offer, a match for the first
+    offer (with a blocking gap), no ad text for the others; gate(index) may hold an offer."""
+    from job_watch import report
+    from job_watch.matching.compare import Matching, Score
+    from job_watch.matching.run import OfferRun
+
+    def run(offers, log, on_start, on_done, stop):
+        runs = []
+        for index, offer in enumerate(offers):
+            if stop():
+                break
+            on_start(index, offer)
+            for number in range(5):
+                log(f"line {index}.{number}")
+            report.say("          LLM error (all models), attempt 1/2: overloaded")
+            if gate:
+                gate(index)
+            done = OfferRun(offer=offer, status="no_text") if index else OfferRun(
+                offer=offer, status="matched", match_seconds=3,
+                matching=Matching(results=[], score=Score(percent=72, blocking=["German B2: missing"]), model="m"))
+            runs.append(done)
+            on_done(index, done)
+        return runs
+    return run
+
+
+async def _watch(app, pilot):
+    await pilot.press("2")
+    await pilot.pause()
+    return app.screen
+
+
+def test_watch_n_starts_from_the_config_and_changes_with_plus_and_minus(databases, monkeypatch):
+    monkeypatch.setattr(config, "TUI_MATCH_TOP", 2)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _watch(app, pilot)
+            assert screen.top == 2 and "Match the 2 best offers (score >= 20)" in str(screen.query_one("#match-what").render())
+            await pilot.press("plus", "plus", "minus")
+            assert screen.top == 3
+            await pilot.press(*["minus"] * 5)
+            assert screen.top == 1                                               # never below 1
+    asyncio.run(run())
+
+
+def test_watch_match_runs_in_a_worker_with_progress_last_three_lines_and_results(databases, monkeypatch):
+    from job_watch.tui import watch
+    monkeypatch.setattr(watch, "match_with_profile", _fake_match())
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _watch(app, pilot)
+            assert screen.check_action("stop", ()) is None and screen.check_action("match", ()) is True
+            await pilot.press("m")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            progress = screen.query_one("#match-progress")
+            assert (progress.total, progress.progress) == (3, 3)
+            lines = str(screen.query_one("#match-lines").render()).splitlines()
+            assert lines == ["line 2.3", "line 2.4", "LLM error (all models), attempt 1/2: overloaded"]
+            results = screen.query_one("#match-results").lines
+            assert results[0] == "  72%  #1 Job [a] @ Bank (3s)  ! German B2: missing"         # best score first
+            assert results[1] == "   -   #2 Job [b] @ Bank: no ad text stored" and len(results) == 3
+            assert str(screen.query_one("#match-now").render()) == "Done: 1 of 3 offers matched."
+            assert screen.check_action("match", ()) is True and not screen.running
+    asyncio.run(run())
+
+
+def test_watch_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(databases, monkeypatch):
+    import threading
+    import time
+    from job_watch.tui import watch
+    holding = threading.Event()
+
+    def gate(index):
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not app.screen.stop_requested.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    monkeypatch.setattr(watch, "match_with_profile", _fake_match(gate))
+    app = JobWatchApp()
+
+    async def run():
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _watch(app, pilot)
+            await pilot.press("m")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            assert screen.running and screen.check_action("match", ()) is None
+            assert screen.check_action("more", ()) is None and screen.check_action("stop", ()) is True
+            await pilot.press("plus")
+            assert screen.top == config.TUI_MATCH_TOP                           # no change during a run
+            await pilot.press("s")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(screen.query_one("#match-results").lines) == 1           # the current offer finished
+            assert str(screen.query_one("#match-now").render()) == "Stopped after 1 of 3 offers: 1 matched."
+    asyncio.run(run())
+
+
+def test_watch_shows_why_a_match_cannot_run(databases, monkeypatch):
+    from job_watch.tui import watch
+
+    def refused(offers, **callbacks):
+        raise llm_refused("MATCH_CHAIN must only hold local models")
+    from job_watch.llm import CloudModelRefused as llm_refused
+    monkeypatch.setattr(watch, "match_with_profile", refused)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _watch(app, pilot)
+            await pilot.press("m")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#match-now").render()).startswith("Stopped: CloudModelRefused: MATCH_CHAIN")
+            assert not screen.running
+    asyncio.run(run())
+
+
+def test_watch_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path):
+    """The whole path: top offers, requirements (fake cloud), comparison (fake local), stored match."""
+    from job_watch import llm
+    from tests.test_matching_compare import Clients
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
+    monkeypatch.setattr(config, "MIN_SCORE", 20)
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(llm, "_client", Clients())
+    storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {"description": "Strong Python skills."}])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _watch(app, pilot)
+            await pilot.press("m")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert screen.query_one("#match-results").lines[0].startswith(" 100%  #1 Job [a] @ Bank (")
+    asyncio.run(run())
+    assert store.scores() == {("Bank", "a"): (100.0, [])}
