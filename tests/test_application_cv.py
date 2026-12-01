@@ -134,7 +134,7 @@ def test_items_ranked_last_are_taken_out_until_one_page(monkeypatch, tmp_path):
     assert result.failure == "" and result.pages == 1
     assert result.removed == ["project bachelor-thesis (2 pages)"]
     assert [p.id for p in result.selection.projects] == ["detection-lab", "log-tool", "ctf-team"]
-    folder = tmp_path / "applications" / "2026-12-01_banque-fictive_soc-analyst"
+    folder = tmp_path / "applications" / "2026-12-01_banque-fictive_soc-analyst_7"
     assert result.folder == folder and sorted(p.name for p in folder.iterdir()) == ["CV.pdf", "CV.typ", "notes.md"]
     notes = (folder / "notes.md").read_text(encoding="utf-8")
     assert "1. detection-lab" in notes and "- project bachelor-thesis (2 pages)" in notes
@@ -410,3 +410,23 @@ def test_which_documents_were_generated_for_each_offer(tmp_path, monkeypatch):
         Generated(folder=str(newest), cv=True, letter=True), Generated(folder=str(config.APPLICATIONS_DIR /
                                                                               "2026-11-29_watch_sre"), letter=True),
         Generated(), Generated()]
+
+
+def test_the_offer_id_keeps_apart_two_offers_with_the_same_base_title(tmp_path, monkeypatch):
+    from job_watch.application.document import Generated, folder_name, generated_for
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    eighty = {"id": 264, "company": "Proton", "title": "ML Engineer (80%)"}
+    full = {"id": 265, "company": "Proton", "title": "ML Engineer (100%)"}
+    old = {"id": 12, "company": "Bank", "title": "Analyst"}
+    assert cv.output_folder(eighty, date(2026, 12, 1)).name == "2026-12-01_proton_ml-engineer_264"
+    assert folder_name({"company": "Proton", "title": "ML Engineer"}) == "proton_ml-engineer"   # no id: as before
+    for name in ("2026-12-01_proton_ml-engineer_264", "2026-11-20_bank_analyst"):         # the second: before ids
+        (config.APPLICATIONS_DIR / name).mkdir(parents=True)
+        (config.APPLICATIONS_DIR / name / "CV.pdf").write_text("x")
+    found = generated_for([eighty, full, old])
+    assert found[0].folder.endswith("_264") and found[0].cv
+    assert found[1] == Generated()                                                  # the other offer: none
+    assert found[2].folder.endswith("2026-11-20_bank_analyst")                       # a folder without id still found
+    (config.APPLICATIONS_DIR / "2026-12-01_bank_analyst_12").mkdir()
+    (config.APPLICATIONS_DIR / "2026-12-01_bank_analyst_12" / "LETTER.pdf").write_text("x")
+    assert generated_for([old])[0].folder.endswith("_12")                            # by its id first

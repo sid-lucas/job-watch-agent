@@ -105,10 +105,17 @@ def slug(text: str, size: int) -> str:
     return name.strip("-") or "x"
 
 
+def folder_name(offer: dict) -> str:
+    """<company>_<title>_<id>: the id of the offer (its rowid in offers.db) keeps apart two offers of a
+    company whose titles differ only by what slug() leaves out ("Engineer (80%)", "Engineer (100%)")."""
+    name = f"{slug(offer['company'], 30)}_{slug(offer['title'], 50)}"
+    return f"{name}_{offer['id']}" if offer.get("id") is not None else name
+
+
 def output_folder(offer: dict, today: date | None = None) -> Path:
-    """data/personal/applications/<date>_<company>_<title>/, checked to be inside APPLICATIONS_DIR.
+    """data/personal/applications/<date>_<company>_<title>_<id>/, checked to be inside APPLICATIONS_DIR.
     The CV and the letter of an offer written the same day share it."""
-    name = f"{(today or date.today()).isoformat()}_{slug(offer['company'], 30)}_{slug(offer['title'], 50)}"
+    name = f"{(today or date.today()).isoformat()}_{folder_name(offer)}"
     folder = (config.APPLICATIONS_DIR / name).resolve()
     if config.APPLICATIONS_DIR.resolve() not in folder.parents:
         raise DocumentError(f"output folder outside {config.APPLICATIONS_DIR}: {folder}")
@@ -127,8 +134,9 @@ _DATED = re.compile(r"^\d{4}-\d{2}-\d{2}_")
 
 
 def generated_for(offers: list[dict]) -> list[Generated]:
-    """For each offer, its most recent folder of data/personal/applications/ (<date>_<company>_<title>,
-    the name output_folder gives) that holds its CV (CV.pdf) or its letter (any other PDF of the folder;
+    """For each offer, its most recent folder of data/personal/applications/ (<date>_<company>_<title>_<id>,
+    the name output_folder gives; else a folder written before the id was in the name,
+    <date>_<company>_<title>) that holds its CV (CV.pdf) or its letter (any other PDF of the folder;
     the templates folder never brings PDF files); Generated() when none."""
     if not config.APPLICATIONS_DIR.is_dir():
         return [Generated() for _ in offers]
@@ -139,12 +147,15 @@ def generated_for(offers: list[dict]) -> list[Generated]:
     cv_name = config.CV_TEMPLATE_PATH.with_suffix(".pdf").name
     found = []
     for offer in offers:
-        name = f"{slug(offer['company'], 30)}_{slug(offer['title'], 50)}"
+        names = [folder_name(offer), f"{slug(offer['company'], 30)}_{slug(offer['title'], 50)}"]   # by id first
         result = Generated()
-        for folder in sorted(by_name.get(name, []), key=lambda f: f.name, reverse=True):
-            pdfs = {path.name for path in folder.glob("*.pdf")}
-            if pdfs:
-                result = Generated(folder=str(folder), cv=cv_name in pdfs, letter=bool(pdfs - {cv_name}))
+        for name in dict.fromkeys(names):
+            for folder in sorted(by_name.get(name, []), key=lambda f: f.name, reverse=True):
+                pdfs = {path.name for path in folder.glob("*.pdf")}
+                if pdfs:
+                    result = Generated(folder=str(folder), cv=cv_name in pdfs, letter=bool(pdfs - {cv_name}))
+                    break
+            if result.folder:
                 break
         found.append(result)
     return found

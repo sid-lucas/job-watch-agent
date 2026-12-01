@@ -13,7 +13,7 @@ import test_application_letter_texts as t
 
 CATALOG = t.CATALOG
 TODAY = date(2026, 12, 1)
-FOLDER_NAME = "2026-12-01_banque-fictive_analyste-soc"
+FOLDER_NAME = "2026-12-01_banque-fictive_analyste-soc_7"   # the offer id last
 
 
 class FakeTypst:

@@ -13,7 +13,7 @@ CV_MIN_SKILLS_PER_CATEGORY with the skills of the catalog that match the offer b
 and completes fewer than CV_MIN_PROJECTS valid projects with the projects that match the offer best.
 A catalog with fewer projects than that: the CV fails with its reason.
 
-Output: data/personal/applications/<date>_<company>_<title>/ (config.APPLICATIONS_DIR): CV.typ,
+Output: data/personal/applications/<date>_<company>_<title>_<id>/ (config.APPLICATIONS_DIR): CV.typ,
 CV.pdf and notes.md (items chosen, ignored, taken out to fit one page). Nothing is written elsewhere.
 """
 from collections.abc import Callable
