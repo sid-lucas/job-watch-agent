@@ -20,6 +20,17 @@ from job_watch.web.session import Element, Observation
 CHUNK_CHARS = 8000      # target size of one chunk sent to the extractor
 OVERLAP_LINES = 6       # lines repeated from the end of the previous chunk (an offer spans a few lines)
 
+# A total of offers stated by the page ("27 open roles", "12 offres d'emploi", "8 offene Stellen"): a
+# number then a general word, several languages, never a word of one site. When a list on a single page
+# gives fewer offers than its stated total (the LLM may leave one out, seen on a list of 27), its text is
+# read once more, with the total in the request, and both readings are put together.
+_TOTAL_WORDS = (r"(?:open\s+|available\s+|current\s+)?(?:roles?|positions?|jobs?|job\s+openings?|openings?|"
+                r"vacanc(?:y|ies)|opportunit(?:y|ies)|offers?|offres?(?:\s+d['’]emploi)?|"
+                r"postes?(?:\s+ouverts?|\s+vacants?)?|emplois?|(?:offene\s+)?stellen|jobangebote|"
+                r"posizioni(?:\s+aperte)?|offerte(?:\s+di\s+lavoro)?)")
+STATED_TOTAL = re.compile(rf"(?<![\d.,/-])\b(\d{{1,3}})\s+{_TOTAL_WORDS}\b", re.IGNORECASE)
+MAX_REREAD_CHUNKS = 2   # a longer list is not read again (one more LLM call per chunk)
+
 
 def chunks(text: str, max_chars: int = CHUNK_CHARS, overlap_lines: int = OVERLAP_LINES) -> list[str]:
     """Cut text between lines into chunks of at most max_chars, each one starting with the
@@ -92,11 +103,21 @@ def chunk_links(chunk: str, elements: list[Element]) -> list[Element]:
     return found[:MAX_LINKS]
 
 
-def extract_chunk(company: str, chunk: str, elements: list[Element]) -> ChunkOffers | None:
-    """Offers of one chunk, as answered by the LLM (not checked yet). None if every model failed."""
+def stated_total(text: str) -> int | None:
+    """The total of offers the page states, when it states exactly one ("27 open roles"); else None."""
+    found = {int(m.group(1)) for m in STATED_TOTAL.finditer(text)} - {0}
+    return found.pop() if len(found) == 1 else None
+
+
+def extract_chunk(company: str, chunk: str, elements: list[Element], expected: int | None = None) -> ChunkOffers | None:
+    """Offers of one chunk, as answered by the LLM (not checked yet). None if every model failed.
+    expected: the total the page states, for a second reading (a number only)."""
     links = "\n".join(f"- {_untrusted(e.name[:120])} | {_untrusted(e.href)}" for e in chunk_links(chunk, elements))
     prompt = (f"Company: {company}\n\n<text>\n{_untrusted(chunk)}\n</text>\n\n"
               f"<links>\n{links}\n</links>")
+    if expected is not None:
+        prompt += (f"\n\nThe page states {expected} offers in total: list every offer whose title is in <text>, "
+                   f"from the first one, none left out.")
     return call_with_retry(structured_llm(ChunkOffers).invoke, [("system", SYSTEM), ("user", prompt)])
 
 
@@ -278,6 +299,9 @@ class Extraction(BaseModel):
     dropped: int                # offers answered by the LLM whose title is not in the chunk
     answered: int = 0           # offers answered by the LLM, before the checks
     set_aside: list[str] = []   # each offer dropped or merged, with why (also written to the log)
+    stated: int | None = None   # the total the page states (a list on a single page), if any
+    read_again: bool = False    # fewer offers than stated: the text was read a second time
+    added_again: list[str] = [] # titles the second reading added
 
 
 def extract_observations(company: str, observations: list[Observation],
@@ -316,5 +340,40 @@ def extract_observations(company: str, observations: list[Observation],
     if log:
         for line in merges:
             log(f"  merged {line}")
-    return Extraction(offers=offers, chunks=sent, failed_chunks=failed, dropped=dropped, answered=answered,
-                      set_aside=set_aside + merges)
+    result = Extraction(offers=offers, chunks=sent, failed_chunks=failed, dropped=dropped, answered=answered,
+                        set_aside=set_aside + merges)
+    if len(with_text) == 1:                 # a list on a single page: its stated total can be checked
+        read_again(company, with_text[0], found, result, log or (lambda line: None))
+    return result
+
+
+def read_again(company: str, obs: Observation, found: list[CheckedOffer], result: Extraction,
+               log: Callable[[str], None]) -> None:
+    """Fewer offers than the page states: its text read once more (the total in the request), both
+    readings put together with the same checks; the second reading and what it added are logged."""
+    total = stated_total(obs.new_text_full)
+    result.stated = total
+    if total is None or len(result.offers) >= total:
+        return
+    parts = chunks(obs.new_text_full)
+    if len(parts) > MAX_REREAD_CHUNKS:
+        log(f"  {len(result.offers)} offers for {total} stated on the page: not read again ({len(parts)} chunks)")
+        return
+    log(f"  {len(result.offers)} offers for {total} stated on the page: reading it again")
+    result.read_again = True
+    again, dropped_again = [], []
+    for chunk in parts:
+        result.chunks += 1
+        answer = extract_chunk(company, chunk, obs.elements, expected=total)
+        if answer is None:
+            result.failed_chunks += 1
+            continue
+        result.answered += len(answer.offers)
+        again += check_offers(chunk, answer, obs.elements, obs.url, dropped=dropped_again)
+    before = {(_fold(o.title)[0], _fold(o.location)[0]) for o in result.offers}
+    result.offers = deduplicate(found + again)
+    added = [o for o in result.offers if (_fold(o.title)[0], _fold(o.location)[0]) not in before]
+    result.added_again = [o.title for o in added]
+    log(f"  second reading: {len(added)} offers added"
+        + (": " + ", ".join(repr(o.title) for o in added) if added else "")
+        + f" ({len(result.offers)} offers)")

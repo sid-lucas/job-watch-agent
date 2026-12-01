@@ -196,7 +196,7 @@ def test_every_offer_set_aside_by_the_checks_is_written_to_the_log_with_why(monk
     from job_watch.list_agent import extraction
     from job_watch.list_agent.extraction import ChunkOffer, ChunkOffers, extract_observations
     from job_watch.web.session import Observation
-    text = ("27 open roles\n01\nBUSINESS OPERATIONS\nAdministrateur de base de données (PostgreSQL)\nGeneva\n"
+    text = ("01\nBUSINESS OPERATIONS\nAdministrateur de base de données (PostgreSQL)\nGeneva\n"     # no stated total
             "02\nAI Engineer\nBerne\n03\nAI Engineer\nBerne")
     observation = Observation(url="https://jobs.example.com/list", title="Jobs", text=text, truncated=False,
                               new_text=text, new_text_truncated=False, new_text_full=text,
@@ -214,3 +214,79 @@ def test_every_offer_set_aside_by_the_checks_is_written_to_the_log_with_why(monk
                      "  dropped 'Database Administrator (PostgreSQL)': title not found in the page text",
                      "  merged 'AI Engineer' (Berne): merged with the same title and location"]
     assert result.answered == 3 and len(result.offers) == 1 and len(result.set_aside) == 2
+
+
+def _single_page(text):
+    from job_watch.web.session import Observation
+    return Observation(url="https://jobs.example.com/list", title="Jobs", text=text, truncated=False, new_text=text,
+                       new_text_truncated=False, new_text_full=text, new_line_count=len(text.splitlines()),
+                       elements_truncated=False, elements=[])
+
+
+IVY_LIKE = ("3 open roles\n01\nBUSINESS OPERATIONS\nAdministrateur de base de données (PostgreSQL)\nGeneva\n"
+            "02\nAI Engineer\nBerne\n03\nDevOps Junior\nGeneva")
+ALL_THREE = [("Administrateur de base de données (PostgreSQL)", "Geneva"), ("AI Engineer", "Berne"),
+             ("DevOps Junior", "Geneva")]
+
+
+def _answers(*readings):
+    """A fake extractor: one list of (title, location) per call, in order; the expected totals asked."""
+    from job_watch.list_agent.extraction import ChunkOffer, ChunkOffers
+    asked = []
+
+    def extract(company, chunk, elements, expected=None):
+        asked.append(expected)
+        offers = readings[min(len(asked), len(readings)) - 1]
+        return ChunkOffers(offers=[ChunkOffer(title=t, location=l, link="", reference="") for t, l in offers])
+    return extract, asked
+
+
+def test_the_total_a_page_states():
+    from job_watch.list_agent.extraction import stated_total
+    assert stated_total("Join us\n27 open roles\n01") == 27
+    assert stated_total("Nous avons 12 offres d'emploi") == 12 and stated_total("8 offene Stellen") == 8
+    assert stated_total("Showing 1-20 of 54 jobs") == 54
+    assert stated_total("3 roles here, 4 positions there") is None                 # two totals: none
+    assert stated_total("Since 2026 jobs are...") is None and stated_total("0 jobs") is None
+    assert stated_total("AI Engineer\nBerne") is None
+
+
+def test_fewer_offers_than_the_page_states_reads_it_again_and_logs_what_it_added(monkeypatch):
+    """The real case: the LLM left out the first offer of a list on a single page."""
+    from job_watch.list_agent import extraction
+    fake, asked = _answers(ALL_THREE[1:], ALL_THREE)
+    monkeypatch.setattr(extraction, "extract_chunk", fake)
+    lines = []
+    result = extraction.extract_observations("Ivy", [_single_page(IVY_LIKE)], log=lines.append)
+    assert asked == [None, 3]                                                   # the total in the second request
+    assert [(o.title, o.location) for o in result.offers] == ALL_THREE[1:] + ALL_THREE[:1]
+    assert lines == ["extract 1/1: 1 chunks, 2 answered, 2 offers",
+                     "  2 offers for 3 stated on the page: reading it again",
+                     "  second reading: 1 offers added: 'Administrateur de base de données (PostgreSQL)' (3 offers)"]
+    assert result.read_again and result.stated == 3 and result.chunks == 2
+
+
+def test_no_second_reading_when_the_total_is_reached_or_unknown_or_on_several_pages(monkeypatch):
+    from job_watch.list_agent import extraction
+    fake, asked = _answers(ALL_THREE)
+    monkeypatch.setattr(extraction, "extract_chunk", fake)
+    assert not extraction.extract_observations("Ivy", [_single_page(IVY_LIKE)]).read_again        # 3 of 3
+    fake, asked = _answers(ALL_THREE[1:])
+    monkeypatch.setattr(extraction, "extract_chunk", fake)
+    without = IVY_LIKE.replace("3 open roles\n", "")
+    assert not extraction.extract_observations("Ivy", [_single_page(without)]).read_again and asked == [None]
+    two_pages = [_single_page(IVY_LIKE), _single_page("04\nSRE\nLisbon")]
+    assert not extraction.extract_observations("Ivy", two_pages).read_again                       # paginated
+
+
+def test_a_second_reading_that_adds_nothing_and_a_list_too_long_to_read_again(monkeypatch):
+    from job_watch.list_agent import extraction
+    fake, asked = _answers(ALL_THREE[1:])
+    monkeypatch.setattr(extraction, "extract_chunk", fake)
+    lines = []
+    result = extraction.extract_observations("Ivy", [_single_page(IVY_LIKE)], log=lines.append)
+    assert lines[-1] == "  second reading: 0 offers added (2 offers)" and len(result.offers) == 2
+    monkeypatch.setattr(extraction, "MAX_REREAD_CHUNKS", 0)
+    lines = []
+    extraction.extract_observations("Ivy", [_single_page(IVY_LIKE)], log=lines.append)
+    assert lines[-1] == "  2 offers for 3 stated on the page: not read again (1 chunks)"
