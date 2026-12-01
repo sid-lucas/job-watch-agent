@@ -159,11 +159,16 @@ class JobWatchApp(App):
     #home-body { height: 1fr; }
     #numbers { height: auto; margin: 1 2; padding: 1 2; background: $surface; border: round $accent 40%; }
     #count { height: 1; margin: 1 2 0 2; color: $foreground-muted; }
-    #offers { height: 1fr; margin: 0 2 1 2; background: $surface; border: round $accent 40%; }
+    #offers { height: 1fr; margin: 0 2; background: $surface; border: round $accent 40%; }
     #offers:focus { border: round $accent; }
     .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
     .run-head { height: auto; margin: 1 2 0 2; }
+    .run-blocked { height: auto; margin: 0 2; }
     #run-progress { margin: 1 2 0 2; }
+    #task-bar { height: 1; padding: 0 2; color: $foreground-muted; }
+    /* A greyed key of the footer: visibly greyed (the default "dim" does not reach the key and its label) */
+    FooterKey.-disabled .footer-key--key { color: $text-disabled; text-style: none; }
+    FooterKey.-disabled .footer-key--description { color: $text-disabled; }
     .run-line { height: 1; margin: 1 2 0 2; }
     #run-lines { height: 3; margin: 0 2; color: $foreground-muted; }
     .run-body { height: 1fr; }
@@ -172,12 +177,21 @@ class JobWatchApp(App):
 
     theme_loaded = False
     task: str | None = None         # the long task running ("collect", "match"): one at a time in the app
+    task_done = 0                   # its progress, for the task bar of every tab
+    task_total = 0
 
     def on_mount(self) -> None:
         self.theme = saved_theme(set(self.available_themes))
         if not self.theme_renders():
             self.theme = config.UI_THEME_DEFAULT
         self.theme_loaded = True
+
+    def set_task(self, task: str | None, total: int = 0) -> None:
+        """A long task starts (its kind and number of items) or ends (None): the tab shown updates its
+        greyed keys and its reason at once; the others when they are shown again."""
+        self.task, self.task_done, self.task_total = task, 0, total
+        if hasattr(self.screen, "task_changed"):
+            self.screen.task_changed()
 
     def action_close(self) -> None:
         """Esc: close a screen opened on top of a tab, never the tab itself."""

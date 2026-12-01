@@ -19,13 +19,14 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
+from textual.events import Key
 from textual.widgets import ProgressBar, Static
 
 from job_watch import config, report
 from job_watch.matching.run import OfferRun, match_with_profile, top_offers
 from job_watch.offers.graph import build_graph, planned_steps
 from job_watch.tui.table import SPINNER_SECONDS, Column, OfferTable, match_cell, spinner_cell, tone
-from job_watch.tui.tabs import TabScreen
+from job_watch.tui.tabs import TabScreen, blocked_reason
 
 MAX_TOP = 100
 COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
@@ -91,6 +92,7 @@ class RunScreen(TabScreen):
     def body(self) -> ComposeResult:
         with VerticalScroll(classes="run-body"):         # scrolls by itself in a very small terminal
             yield Static(id="run-what", classes="run-head")
+            yield Static(id="run-blocked", classes="run-blocked")
             yield ProgressBar(id="run-progress", show_eta=False)
             yield Static(id="run-now", classes="run-line")
             yield Static(id="run-lines")
@@ -106,7 +108,28 @@ class RunScreen(TabScreen):
         self.stop_requested.set()
 
     def on_screen_resume(self) -> None:
-        self.refresh_bindings()                 # a task may have started or ended in another tab
+        self.task_changed()                     # a task may have started or ended in another tab
+
+    def task_changed(self) -> None:
+        """Keys greyed in the footer, and the reason in clear next to the actions, while another tab runs
+        its long task."""
+        super().task_changed()
+        reason = blocked_reason(self.app.task, self.KIND)
+        blocked = self.query_one("#run-blocked", Static)
+        blocked.update(Text(reason, style=tone(self.app, "warning")) if reason else "")
+        blocked.display = bool(reason)
+
+    def start_keys(self) -> set[str]:
+        """The keys of the actions that start a task or change its settings."""
+        return {key for binding in self.BINDINGS if binding.action in self.START_ACTIONS
+                for key in binding.key.split(",")}
+
+    def on_key(self, event: Key) -> None:
+        """A greyed key pressed anyway: a short notification says why, instead of nothing."""
+        reason = blocked_reason(self.app.task, self.KIND)
+        if reason and event.key in self.start_keys():
+            event.stop()
+            self.notify(reason, severity="warning", timeout=4)
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         """Keys shown greyed when they do nothing now: one long task at a time in the app, no change of
@@ -127,7 +150,8 @@ class RunScreen(TabScreen):
 
     def start(self, total: int, message: str, worker) -> None:
         """Common start of a task: the app lock, the zone cleared, the progress bar, the indicator."""
-        self.app.task, self.running = self.KIND, True
+        self.running = True
+        self.app.set_task(self.KIND, total)
         self.stop_requested.clear()
         self.lines.clear()
         self.query_one("#run-lines", Static).update("")
@@ -140,11 +164,16 @@ class RunScreen(TabScreen):
         self.spinner = self.set_interval(SPINNER_SECONDS, self.spin)
         self.run_worker(worker, thread=True, exclusive=True, group="run")
 
+    def advance(self) -> None:
+        """One more item done: the progress bar here and the task bar of every tab."""
+        self.query_one("#run-progress", ProgressBar).advance(1)
+        self.app.task_done += 1
+
     def end(self, summary: str) -> None:
         """Common end of a task: the indicator stops, the summary replaces the progress line, the app
         lock is released."""
         self.running = False
-        self.app.task = None
+        self.app.set_task(None)
         if self.spinner is not None:
             self.spinner.stop()
             self.spinner = None
@@ -226,7 +255,7 @@ class CollectScreen(RunScreen):
             self.finished_steps.append(key)
             self.current = None
             if key != "triage":                              # the planned steps (graph.planned_steps)
-                self.query_one("#run-progress", ProgressBar).advance(1)
+                self.advance()
         self.draw_results()
 
     def finished(self, new_offers: int, error: str) -> None:
@@ -322,7 +351,7 @@ class MatchScreen(RunScreen):
             self.query_one("#run-results", OfferTable).set_cell("current", "Note", self.stage)
 
     def offer_done(self, run: OfferRun) -> None:
-        self.query_one("#run-progress", ProgressBar).advance(1)
+        self.advance()
         self.runs.append(run)
         self.current = None
         self.draw_results()

@@ -3,7 +3,14 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal
 from textual.events import Click
 from textual.screen import Screen
+from rich.text import Text
 from textual.widgets import Footer, Header, Static
+
+from job_watch.tui.table import SPINNER, SPINNER_SECONDS, tone
+
+# The long tasks of the app, one at a time (app.task): what the task bar says while one runs, and the
+# tab where it runs
+TASKS = {"collect": ("Collecting", "Collect"), "match": ("Matching", "Match")}
 
 # The tabs, always shown at the top: (mode, label); the key of each one is its number
 TABS = (("home", "Home"), ("offers", "Offers"), ("collect", "Collect"), ("match", "Match"), ("generate", "Generate"))
@@ -35,15 +42,49 @@ class TabBar(Horizontal):
             yield TabLabel(f"{number} {label}", mode, mode == self.active)
 
 
+def blocked_reason(task: str | None, own: str = "") -> str:
+    """Why a long task cannot start now: another one runs (own: the task of the asking tab)."""
+    if not task or task == own:
+        return ""
+    return f"A {task} is running — wait for it or stop it in {TASKS[task][1]}"
+
+
+class TaskBar(Static):
+    """The long task running, at the bottom of every tab: the loading indicator, what it does, how far
+    ("⠋ Collecting… 4/18"); nothing while no task runs. Reads the app state at each frame."""
+
+    def on_mount(self) -> None:
+        self.tick = 0
+        self.draw()
+        self.set_interval(SPINNER_SECONDS, self.draw)
+
+    def draw(self) -> None:
+        task = getattr(self.app, "task", None)
+        if not task:
+            self.update("")
+            return
+        self.tick += 1
+        done, total = getattr(self.app, "task_done", 0), getattr(self.app, "task_total", 0)
+        text = Text(SPINNER[self.tick % len(SPINNER)], style=tone(self.app, "accent"))
+        text.append(f" {TASKS[task][0]}… {done}/{total}" if total else f" {TASKS[task][0]}…")
+        self.update(text)
+
+
 class TabScreen(Screen):
-    """A screen at the root of a tab: header, tab bar, its body, footer."""
+    """A screen at the root of a tab: header, tab bar, its body, task bar, footer."""
     TAB = ""
 
     def compose(self) -> ComposeResult:
         yield Header()
         yield TabBar(self.TAB)
         yield from self.body()
+        yield TaskBar(id="task-bar")
         yield Footer()
+
+    def task_changed(self) -> None:
+        """A long task started or ended (here or in another tab): keys, messages and task bar of this tab."""
+        self.refresh_bindings()
+        self.query_one(TaskBar).draw()
 
     def body(self) -> ComposeResult:
         yield from ()

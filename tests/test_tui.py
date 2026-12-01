@@ -345,7 +345,9 @@ def test_the_screen_never_scrolls_only_the_table_does(databases, size):
                 assert footer.region.bottom == size[1]                           # footer on the last line
                 if mode == "offers":
                     table = screen.query_one("#offers")
-                    assert table.region.bottom + 1 == footer.region.y            # 1: the margin under it
+                    bar = screen.query_one("#task-bar")
+                    assert table.region.bottom == bar.region.y                   # the task bar under it
+                    assert bar.region.bottom == footer.region.y                  # the task bar, then the footer
                     if size[1] >= 12:
                         assert table.max_scroll_y > 0                            # 80 offers: the table scrolls
     asyncio.run(run())
@@ -726,4 +728,64 @@ def test_one_long_task_at_a_time_in_the_whole_app(databases, monkeypatch):
             await pilot.pause()
             assert app.task is None and match.check_action("match", ()) is True
             assert not collect.running
+    asyncio.run(run())
+
+
+def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_shows_the_task(databases, monkeypatch):
+    import threading
+    import time
+    from textual.widgets._footer import FooterKey
+    from job_watch.tui import runs
+    holding, release = threading.Event(), threading.Event()
+
+    def gate(company):
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    graph, _seen = _fake_graph(gate)
+    monkeypatch.setattr(runs, "build_graph", lambda: graph)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources: 4)
+    reason = "A collect is running — wait for it or stop it in Collect"
+
+    def footer_key(app, key):
+        return next(k for k in app.screen.query(FooterKey) if k.key == key)
+
+    def label_color(app, key):
+        return footer_key(app, key).get_component_rich_style("footer-key--description").color
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            match = await _match(app, pilot)
+            enabled = label_color(app, "m")
+            assert not match.query_one("#run-blocked").display and str(app.screen.query_one("#task-bar").render()) == ""
+            await _collect(app, pilot)
+            await pilot.press("c")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            await pilot.pause(0.2)
+            for key in "12345":                                                  # the task bar on every tab
+                await pilot.press(key)
+                await pilot.pause(0.1)
+                bar = str(app.screen.query_one("#task-bar").render())
+                assert bar[0] in SPINNER and bar[1:] == " Collecting… 1/4", key
+            match = await _match(app, pilot)
+            key = footer_key(app, "m")
+            assert key.has_class("-disabled") and label_color(app, "m") != enabled       # visibly greyed
+            blocked = match.query_one("#run-blocked")
+            assert blocked.display and str(blocked.render()) == reason                   # the reason in clear
+            assert tone(app, "warning").lower() in str(blocked.render().spans[0].style).lower()  # theme warning
+            await pilot.press("m")
+            await pilot.pause()
+            assert not match.running and [n.message for n in app._notifications] == [reason]    # said again
+            collect = await _collect(app, pilot)
+            assert not collect.query_one("#run-blocked").display                 # its own task: no reason
+            await _match(app, pilot)
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert not match.query_one("#run-blocked").display                   # updated at once in Match
+            assert not footer_key(app, "m").has_class("-disabled") and label_color(app, "m") == enabled
+            assert str(app.screen.query_one("#task-bar").render()) == ""
     asyncio.run(run())
