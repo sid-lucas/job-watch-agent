@@ -1605,10 +1605,92 @@ def test_offers_preview_follows_the_selection_with_the_offer_in_full(monkeypatch
             text = str(app.screen.query_one("#preview-text").render())
             assert text.startswith(long_title + "\nBank · Geneva · career_site\nFirst seen 30 Nov 2026")  # in full
             assert "Score 90   Match 100%" in text and "must 1 covered, 0 partial, 0 missing" in text
-            assert "https://bank.example/jobs/a" in text
+            assert str(app.screen.query_one("#preview-link").render()) == "https://bank.example/jobs/a"   # its own line
             await pilot.press("down")                                            # the selection moves
             await pilot.pause()
             text = str(app.screen.query_one("#preview-text").render())
             assert text.startswith("Job [b]\nWatch") and "Match -" in text
             assert "Requirements: not matched yet (Match tab)" in text
     asyncio.run(run())
+
+
+LONG_LINK = "https://bank.example/careers/jobs/" + "senior-python-engineer-security-platform-" * 3 + "geneva?ref=1234567890"
+
+
+def _matched(monkeypatch, tmp_path):
+    """Two offers, the first matched by the real path with fake models (requirements and proofs stored)."""
+    from job_watch import llm
+    from job_watch.matching.profile import read_profile
+    from job_watch.matching.run import match_offers
+    from tests.test_matching_compare import Clients
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
+    monkeypatch.setattr(config, "MIN_SCORE", 20)
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(llm, "_client", Clients())
+    storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {
+        "description": "About you. Strong Python skills. German is a plus.", "link": LONG_LINK,
+        "reasons": ["SOC (+25): 'security platform'", "Is the main workplace in Geneva? (+15): 'Geneva'"]},
+        _offer("b", "Watch", 50, "2026-11-29")])
+    match_offers(storage.kept_offers()[:1], read_profile())
+
+
+def test_enter_opens_the_detail_of_the_offer_and_esc_goes_back(monkeypatch, tmp_path):
+    from job_watch.tui.detail import DetailScreen
+    _matched(monkeypatch, tmp_path)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers = app.screen
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, DetailScreen) and app.current_mode == "offers" and active_tab(app) == "offers"
+            head = str(screen.query_one("#detail-head").render())
+            assert head.startswith("Job [a]\nBank · Geneva · career_site\nFirst seen 30 Nov 2026")
+            scores = str(screen.query_one("#detail-scores").render()).splitlines()
+            assert scores[:3] == ["Score 90  (kept)", "  SOC (+25): 'security platform'",
+                                  "  Is the main workplace in Geneva? (+15): 'Geneva'"]
+            assert scores[3].startswith("Match 100%")
+            requirements = str(screen.query_one("#detail-requirements").render()).splitlines()
+            assert requirements[0] == "Requirements"
+            assert requirements[1].startswith("must  covered  Python  — L13 ")              # verdict and proof
+            assert str(screen.query_one("#detail-ad").render()) == \
+                "The ad\nAbout you. Strong Python skills. German is a plus."
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen is offers and app.screen.query_one("#offers")
+    asyncio.run(run())
+
+
+def test_a_long_link_stays_on_one_line_cut_with_dots_and_points_to_the_whole_url(monkeypatch, tmp_path):
+    _matched(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    opened = []
+
+    async def run():
+        app = JobWatchApp()
+        monkeypatch.setattr(app, "open_url", lambda url, new_tab=True: opened.append(url))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            line = app.screen.query_one("#preview-link")
+            assert line.region.height == 1 and line.region.width < len(LONG_LINK)       # one line, cut
+            rendered = app.screen.get_style_at(line.region.x, line.region.y)
+            assert rendered.link == LONG_LINK                                            # clickable: the whole URL
+            assert line.render_line(0).text.rstrip().endswith("…")                     # cut visibly
+            await pilot.press("l")                                                       # from the table
+            await pilot.press("enter")
+            await pilot.pause()
+            detail_line = app.screen.query_one("#detail-link")
+            assert detail_line.region.height == 1
+            assert app.screen.get_style_at(detail_line.region.x, detail_line.region.y).link == LONG_LINK
+            await pilot.press("l")                                                       # from the detail
+            await pilot.pause()
+    asyncio.run(run())
+    assert opened == [LONG_LINK, LONG_LINK]

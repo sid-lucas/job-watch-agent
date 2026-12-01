@@ -51,6 +51,16 @@ def spinner_cell(app: App, tick: int) -> Text:
     return Text(SPINNER[tick % len(SPINNER)], style=tone(app, "accent"), justify="right")
 
 
+def link_text(url: str, app: App) -> Text:
+    """A link on one line: cut with "…" when the line is too short to show it whole, and still pointing
+    to the whole URL when clicked (the link of the style is the full URL, never the visible part)."""
+    if not url:
+        return Text("")
+    from rich.style import Style
+    return Text(url, style=Style(link=url, underline=True, color=tone(app, "accent") or None),
+                no_wrap=True, overflow="ellipsis", end="")
+
+
 def text_widths(available: int, fixed: list[int], wanted: list[int], padding: int = 2) -> list[int]:
     """Widths of the text columns: at most their wanted widths (longest text, capped by the config),
     narrower when the other columns (fixed widths, always shown in full) would not fit in the available

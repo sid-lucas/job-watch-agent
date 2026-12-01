@@ -100,3 +100,35 @@ def preview(offer_id: int) -> Preview | None:
               for kind in ("must", "nice")}
     missing = [r.label for r in results if r.kind == "must" and r.verdict == "missing"]
     return found.model_copy(update={"counts": counts, "missing": missing})
+
+
+class RequirementLine(BaseModel):
+    """One requirement of the ad with its verdict and its proof in the profile (local display only)."""
+    kind: str                                   # "must", "nice"
+    label: str
+    verdict: str                                # covered, partial, missing, unknown
+    proof: str = ""                             # the profile line that gave the verdict
+    reason: str = ""
+
+
+class Detail(BaseModel):
+    """The detail screen of an offer: everything stored about it."""
+    id: int
+    preview: Preview
+    reasons: list[str] = []                     # the criteria that counted, or rejected it, with their quotes
+    status: str = ""
+    requirements: list[RequirementLine] = []
+    description: str = ""
+
+
+def offer_detail(offer_id: int) -> Detail | None:
+    offer = storage.offer_by_id(offer_id)
+    found = preview(offer_id)
+    if offer is None or found is None:
+        return None
+    results, _why = stored_matching(offer)
+    lines = [RequirementLine(kind=r.kind, label=r.label + (f" [{r.option}]" if r.option else ""), verdict=r.verdict,
+                             proof=f"{r.line.id} {r.line.text}" if r.line else "", reason=r.reason)
+             for r in results or []]
+    return Detail(id=offer_id, preview=found, reasons=offer.get("reasons") or [], status=offer.get("status") or "",
+                  requirements=lines, description=offer.get("description") or "")

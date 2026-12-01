@@ -26,3 +26,6 @@ data/personal/applications/*
 # Secrets (e-mail credentials later)
 .env
 logs/
+
+# Evaluation reports (kept locally to compare runs)
+evals/reports/

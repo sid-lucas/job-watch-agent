@@ -17,7 +17,8 @@ from textual.widgets import DataTable, Static
 from job_watch import config, quota
 from job_watch.tui.data import HomeNumbers, OfferRow, Preview, home_numbers, offer_rows, preview, showing_line
 from job_watch.tui.format import when
-from job_watch.tui.table import Column, OfferTable, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
+from job_watch.tui.detail import DetailScreen
+from job_watch.tui.table import Column, OfferTable, link_text, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
 from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
 from job_watch.tui.quotas import QuotasScreen
 from job_watch.tui.runs import CollectScreen, MatchScreen
@@ -113,8 +114,6 @@ def preview_text(app: App, found: Preview | None) -> Text:
                         style=tone(app, "warning"))
     else:
         text.append(f"Requirements: {found.why_no_details or '-'} (Match tab)\n", style=muted)
-    if found.link:
-        text.append(f"\n{found.link}", style=muted)
     return text
 
 
@@ -122,7 +121,8 @@ class OffersScreen(TabScreen):
     TAB = "offers"
     COLUMNS = [Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
                Column("Title", config.TUI_TITLE_WIDTH), Column("Source"), Column("First seen")]
-    BINDINGS = [Binding("p", "preview", "Preview")]
+    BINDINGS = [Binding("enter", "open_detail", "Detail", show=True), Binding("l", "open_link", "Open link"),
+                Binding("p", "preview", "Preview")]
 
     def __init__(self):
         super().__init__()
@@ -134,6 +134,7 @@ class OffersScreen(TabScreen):
             yield OfferTable(self.COLUMNS, id="offers")
             with VerticalScroll(id="preview"):
                 yield Static(id="preview-text")
+                yield Static(id="preview-link", classes="link-line")
 
     def on_mount(self) -> None:
         self.draw()
@@ -157,12 +158,33 @@ class OffersScreen(TabScreen):
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         self.show_preview()
 
+    def selected(self) -> int | None:
+        """The id of the offer selected in the table."""
+        table = self.query_one("#offers", OfferTable)
+        key = table.keys[table.cursor_row] if table.keys and 0 <= table.cursor_row < len(table.keys) else None
+        return int(key) if key else None
+
     def show_preview(self) -> None:
         if not self.query_one("#preview").display:
             return
-        table = self.query_one("#offers", OfferTable)
-        key = table.keys[table.cursor_row] if table.keys and 0 <= table.cursor_row < len(table.keys) else None
-        self.query_one("#preview-text", Static).update(preview_text(self.app, preview(int(key)) if key else None))
+        found = preview(self.selected()) if self.selected() is not None else None
+        self.query_one("#preview-text", Static).update(preview_text(self.app, found))
+        self.query_one("#preview-link", Static).update(link_text(found.link if found else "", self.app))
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        """Enter on a row (the table handles Enter itself): the detail of that offer."""
+        event.stop()
+        self.action_open_detail()
+
+    def action_open_detail(self) -> None:
+        if self.selected() is not None:
+            self.app.push_screen(DetailScreen(self.selected()))
+
+    def action_open_link(self) -> None:
+        """l: the link of the selected offer in the browser (the whole URL)."""
+        found = preview(self.selected()) if self.selected() is not None else None
+        if found and found.link:
+            self.app.open_url(found.link)
 
     def on_screen_resume(self) -> None:
         """Read the offers again each time the tab is shown (a run may have changed them)."""
@@ -240,6 +262,10 @@ class JobWatchApp(App):
     #offers { height: 1fr; width: 1fr; background: $surface; border: round $accent 40%; }
     #preview { width: 40%; height: 1fr; margin-left: 1; padding: 0 1; background: $surface;
                border: round $accent 40%; }
+    .link-line { height: 1; margin-top: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+    #detail-body { height: 1fr; margin: 1 2 0 2; padding: 0 1; background: $surface; border: round $accent 40%; }
+    #detail-body:focus { border: round $accent; }
+    .detail-section { height: auto; margin-top: 1; }
     #offers:focus { border: round $accent; }
     .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
     .run-head { height: auto; margin: 1 2 0 2; }
