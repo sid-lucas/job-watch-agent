@@ -21,6 +21,10 @@ REGISTRY_PATH = BASE_DIR / "data" / "career_sites.json"
 # Terminal app: display settings chosen in the app (theme), kept between two launches; not personal
 UI_SETTINGS_PATH = BASE_DIR / "data" / "ui_settings.json"
 UI_THEME_DEFAULT = "tokyo-night"
+# Offers table: widest Company and Title columns (characters), cut with "…"; narrower when the
+# terminal is too narrow for every column
+TUI_COMPANY_WIDTH = 20
+TUI_TITLE_WIDTH = 45
 
 # LLM chain for public web data, the same for every task (triage, list extraction, list agent,
 # criteria, page judge): tried in order, the first one is the preferred one. (provider, model, enabled).

@@ -66,7 +66,7 @@ def test_the_app_shows_home_then_the_offers_table_keyboard_only(databases):
             await pilot.press("o")
             await pilot.pause()
             table = app.screen.query_one("#offers")
-            assert table.row_count == 3 and [str(c) for c in table.get_row_at(0)][:3] == ["80%", "40", "Job [b]"]
+            assert table.row_count == 3 and [str(c) for c in table.get_row_at(0)][:4] == ["80%", "40", "Bank", "Job [b]"]
             assert str(table.get_row_at(1)[0]) == "60% !"                       # blocking gap marked
             assert str(table.get_row_at(1)[5]) == "28 Nov 2026 · " + when("2026-11-28").split(" · ")[1]
             await pilot.press("escape")
@@ -182,4 +182,38 @@ def test_a_saved_theme_that_cannot_be_drawn_falls_back_to_the_default(databases,
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             assert app.theme == "tokyo-night" and app.screen.query("#numbers")
+    asyncio.run(run())
+
+
+def test_text_widths_keep_the_other_columns_visible():
+    assert tui_app.text_widths(200, [6, 5, 12, 26], 20, 45) == (20, 45)             # wide: wanted widths
+    company, title = tui_app.text_widths(80, [6, 5, 12, 26], 20, 45)
+    assert company < 20 and title < 45 and (6 + 5 + 12 + 26) + company + title + 6 * 2 <= 80
+    assert tui_app.text_widths(10, [6, 5, 12, 26], 20, 45) == (1, 1)                 # never below 1
+
+
+@pytest.mark.parametrize("width", [160, 90, 70])
+def test_long_company_and_title_are_cut_and_every_column_stays_visible(databases, width, monkeypatch):
+    monkeypatch.setattr(config, "TUI_COMPANY_WIDTH", 20)
+    monkeypatch.setattr(config, "TUI_TITLE_WIDTH", 45)
+    storage.save_offers([_offer("long", "Very Long Company Name Holding SA", 45, "2026-11-30")
+                         | {"title": "Senior Security Engineer, Cloud and Platform Protection [x] (80-100%)"}])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(width, 30)) as pilot:
+            await pilot.press("o")
+            await pilot.pause()
+            screen, table = app.screen, app.screen.query_one("#offers")
+            assert [str(c.label) for c in table.columns.values()] == ["Match", "Score", "Company", "Title", "Source",
+                                                                     "First seen"]
+            widths = [c.width for c in table.columns.values()]
+            assert sum(widths) + 2 * table.cell_padding * len(widths) <= screen.table_width()
+            assert widths[2] <= 20 and widths[3] <= 45
+            assert widths[5] == max(len(str(table.get_row_at(i)[5])) for i in range(table.row_count))  # full dates
+            row = [str(c) for c in table.get_row_at(table.get_row_index("6"))]
+            assert row[2].endswith("…") and len(row[2]) == widths[2] and "Very"[:widths[2] - 1] in row[2]
+            assert row[3].endswith("…") and len(row[3]) == widths[3]
+            if width == 160:
+                assert widths[2:4] == [20, 45]
     asyncio.run(run())

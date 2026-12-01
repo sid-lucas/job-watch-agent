@@ -8,6 +8,7 @@ palette (Ctrl+P) and kept in config.UI_SETTINGS_PATH.
 """
 import json
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -111,6 +112,25 @@ class HomeScreen(Screen):
         self.query_one("#numbers", Static).update(home_text(self.app, home_numbers()))
 
 
+def text_widths(available: int, fixed: list[int], company: int, title: int, padding: int = 2) -> tuple[int, int]:
+    """Widths of the Company and Title columns: at most their wanted widths (longest text, capped by the
+    config), narrower when the other columns (fixed widths, always shown in full) would not fit in the
+    available width; padding: cells added around each column. At least 1 character each ("…"): below
+    about 66 terminal columns the fixed columns alone no longer fit, and the table scrolls sideways."""
+    free = available - sum(width + padding for width in fixed) - 2 * padding
+    if free >= company + title:
+        return company, title
+    company_width = max(1, min(company, free * company // max(1, company + title)))
+    return company_width, max(1, min(title, free - company_width))
+
+
+def cut(text: str, width: int) -> Text:
+    """Plain text cut to width cells, with "…" when longer (the full text is for the detail screen)."""
+    cell = Text(text, no_wrap=True)
+    cell.truncate(width, overflow="ellipsis")
+    return cell
+
+
 class OffersScreen(Screen):
     BINDINGS = [Binding("escape", "app.pop_screen", "Back"), Binding("q", "app.quit", "Quit")]
 
@@ -121,19 +141,36 @@ class OffersScreen(Screen):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#offers", DataTable).add_columns("Match", "Score", "Title", "Company", "Source", "First seen")
         self.draw()
         self.query_one("#offers", DataTable).focus()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
 
+    def on_resize(self) -> None:
+        self.draw()
+
+    def table_width(self) -> int:
+        """Width inside the table for the columns (border and vertical scrollbar left out); 0 before layout."""
+        table = self.query_one("#offers", DataTable)
+        return max(0, table.region.width - table.styles.gutter.width - table.styles.scrollbar_size_vertical)
+
     def draw(self) -> None:
-        """Fill the table (again after a theme change: the match colors come from the theme)."""
+        """Fill the table (again after a theme change: the match colors come from the theme; and after a
+        resize: Company and Title get narrower so that the other columns always stay visible)."""
         rows, table = offer_rows(), self.query_one("#offers", DataTable)
         cursor = table.cursor_row
-        table.clear()
-        for row in rows:
-            table.add_row(match_cell(self.app, row.match, row.blocking), Text(str(row.score), justify="right"),
-                          Text(row.title), Text(row.company), Text(row.source), Text(when(row.fetched)),
+        table.clear(columns=True)
+        cells = [(match_cell(self.app, row.match, row.blocking), Text(str(row.score), justify="right"),
+                  row.company, row.title, Text(row.source), Text(when(row.fetched))) for row in rows]
+        labels = ("Match", "Score", "Company", "Title", "Source", "First seen")
+        fixed = [max([len(labels[i]), *(c[i].cell_len for c in cells)]) for i in (0, 1, 4, 5)]
+        company = min(config.TUI_COMPANY_WIDTH, max([len(labels[2]), *(cell_len(c[2]) for c in cells)]))
+        title = min(config.TUI_TITLE_WIDTH, max([len(labels[3]), *(cell_len(c[3]) for c in cells)]))
+        if self.table_width():
+            company, title = text_widths(self.table_width(), fixed, company, title, 2 * table.cell_padding)
+        for label, width in zip(labels, (fixed[0], fixed[1], company, title, fixed[2], fixed[3])):
+            table.add_column(label, width=width)
+        for (match, score, company_name, title_text, source, seen), row in zip(cells, rows):
+            table.add_row(match, score, cut(company_name, company), cut(title_text, title), source, seen,
                           key=str(row.id))
         if rows:
             table.move_cursor(row=min(cursor, len(rows) - 1))
