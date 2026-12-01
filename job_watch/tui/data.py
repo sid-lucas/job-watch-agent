@@ -12,7 +12,8 @@ from job_watch.application.run import Generation, What, generate
 from job_watch.matching.run import match_with_profile, stored_matching
 from job_watch.offers.rescore import score_one
 from job_watch.offers.scoring import offer_verdict
-from job_watch.matching.store import scores, set_status, statuses
+from job_watch.matching.links import LinkCheck, active_offers, check_all, check_one
+from job_watch.matching.store import link_states, meta, scores, set_status, statuses
 from job_watch.offers import storage
 
 
@@ -38,7 +39,8 @@ class HomeNumbers(BaseModel):
     matched: int                    # shown offers with a match percent
     best: OfferRow | None = None    # best match among them
     last_fetched: str | None = None
-    statuses: dict[str, int] = {}   # shown offers by status: new, seen, dismissed
+    statuses: dict[str, int] = {}   # shown offers by status: new, seen, dismissed, closed
+    links_checked: str = ""         # the date every link was last checked ("" never)
 
 
 def offer_rows(min_score: int | None = None) -> list[OfferRow]:
@@ -89,12 +91,14 @@ def home_numbers() -> HomeNumbers:
     return HomeNumbers(total=counts["total"], kept=counts["kept"], shown=len(rows), rejected=counts["rejected"],
                        matched=len(matched), best=active[0] if active else None,
                        last_fetched=(counts["last_fetched"] or "")[:16] or None,
-                       statuses={s: sum(r.status == s for r in rows) for s in ("new", "seen", "dismissed")})
+                       statuses={s: sum(r.status == s for r in rows) for s in ("new", "seen", "dismissed", "closed")},
+                       links_checked=meta("links_fully_checked"))
 
 
 # The views of the offers table, changed with f: (name, statuses shown)
 ACTIVE = ("new", "seen")
-VIEWS = (("active", ACTIVE), ("dismissed", ("dismissed",)), ("all", ("new", "seen", "dismissed", "closed")))
+VIEWS = (("active", ACTIVE), ("dismissed", ("dismissed",)), ("closed", ("closed",)),
+         ("all", ("new", "seen", "dismissed", "closed")))
 
 
 def in_view(rows: list[OfferRow], view: str) -> list[OfferRow]:
@@ -126,14 +130,15 @@ def toggle_dismissed(offer_id: int) -> str:
     return status
 
 
-def showing_line(shown: int, matched: int, view: str = "active", dismissed: int = 0) -> str:
+def showing_line(shown: int, matched: int, view: str = "active", dismissed: int = 0, closed: int = 0) -> str:
     """What the offers table shows: the offers kept with a score of at least MIN_SCORE in the view of
     the filter, out of every offer stored (the others are hidden: rejected by the criteria, below the
-    score, not scored, or dismissed in the active view)."""
+    score, not scored, or dismissed or closed in the active view)."""
     hidden = max(0, storage.summary()["total"] - shown)
     offers = "offer" if shown == 1 else "offers"
-    kind = {"active": "", "dismissed": "dismissed ", "all": ""}[view]
-    why = f", {dismissed} dismissed" if view == "active" and dismissed else ""
+    kind = {"active": "", "dismissed": "dismissed ", "closed": "closed ", "all": ""}[view]
+    why = "".join(f", {n} {word}" for n, word in ((dismissed, "dismissed"), (closed, "closed"))
+                  if view == "active" and n)
     return (f"Showing {shown} {kind}{offers} with score >= {config.MIN_SCORE} ({hidden} hidden{why}) — "
             f"{matched} matched, best match first; ! = blocking gap · f: {view}")
 
@@ -153,6 +158,7 @@ class Preview(BaseModel):
     match: float | None = None
     blocking: list[str] = []
     status: str = "new"
+    check_note: str = ""                        # the last check of its link ("closed: HTTP 404")
     generated: Generated = Generated()          # its CV and letter already written, and their folder
     counts: dict[str, dict[str, int]] = {}      # kind ("must", "nice") -> verdict -> number
     missing: list[str] = []                     # must requirements missing (labels)
@@ -169,6 +175,7 @@ def preview(offer_id: int) -> Preview | None:
                     source=offer.get("source") or "", link=offer.get("link") or offer.get("list_url") or "",
                     score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking,
                     status=statuses().get((offer["company"], offer["key"]), "new"),
+                    check_note=link_states().get((offer["company"], offer["key"]), {}).get("note", ""),
                     generated=generated_for([offer])[0])
     results, why = stored_matching(offer)
     if results is None:
@@ -245,9 +252,10 @@ def match_offer(offer_id: int, log=None) -> str:
     return ""
 
 
-def generate_documents(offer_id: int, what: What, log=None) -> Generation:
-    """The CV, the letter or both (application/run.py: the app never holds the profile or the catalog)."""
-    return generate(offer_id, what, log=log)
+def generate_documents(offer_id: int, what: What, log=None, on_stage=None) -> Generation:
+    """The CV, the letter or both (application/run.py: the app never holds the profile or the catalog);
+    on_stage: told "CV" then "letter"."""
+    return generate(offer_id, what, log=log, on_stage=on_stage)
 
 
 class QueueItem(BaseModel):
@@ -280,3 +288,18 @@ def to_make(what: What, generated: Generated) -> What | None:
     missing = [doc for doc in (("cv", "letter") if what == "both" else (what,))
                if not (generated.cv if doc == "cv" else generated.letter)]
     return None if not missing else "both" if len(missing) == 2 else missing[0]
+
+
+def check_offer_link(offer_id: int) -> LinkCheck | None:
+    """The link of one offer checked now (closed when its page is gone)."""
+    offer = storage.offer_by_id(offer_id)
+    return check_one(offer) if offer else None
+
+
+def links_to_check() -> list[dict]:
+    """The active offers with a link, checked the longest ago first."""
+    return active_offers()
+
+
+def check_all_links(on_start=None, on_done=None, stop=None) -> tuple[int, bool]:
+    return check_all(on_start=on_start, on_done=on_done, stop=stop)

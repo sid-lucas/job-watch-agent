@@ -553,6 +553,7 @@ class MatchScreen(RunScreen):
 
     def reset(self) -> None:
         self.runs, self.current = [], None
+        self.query_one("#run-results", OfferTable).full_widths = True     # rows added one by one
 
     def nothing_to_do(self) -> str:
         return "" if self.waiting else f"All offers with score >= {config.MIN_SCORE} are matched."
@@ -588,7 +589,11 @@ class MatchScreen(RunScreen):
         self.current, self.stage, self.started = offer, "reading the requirements...", time.monotonic()
         if not self.stop_requested.is_set():
             self.query_one("#run-now", Static).update(Text(f"Matching offer {index + 1} of {total}"))
-        self.draw_results()
+        table = self.query_one("#run-results", OfferTable)
+        if "current" in table.keys:                 # the first row, fixed at the top: its cells in place
+            table.update_row("current", self.current_cells())
+        else:
+            self.draw_results()
 
     def requirements_done(self, run: OfferRun) -> None:
         if run.status == "requirements_only":                # requirements found: the comparison follows
@@ -596,10 +601,11 @@ class MatchScreen(RunScreen):
             self.query_one("#run-results", OfferTable).set_cell("current", "Note", self.stage)
 
     def offer_done(self, run: OfferRun) -> None:
+        """One row added at the end, in the order the offers end; the others never move."""
         self.advance()
         self.runs.append(run)
         self.current = None
-        self.draw_results()
+        self.query_one("#run-results", OfferTable).append_row(str(run.offer["id"]), result_cells(self.app, run))
 
     def finished(self, runs: list[OfferRun], total: int, error: str) -> None:
         matched = sum(run.status == "matched" for run in runs)
@@ -620,10 +626,15 @@ class MatchScreen(RunScreen):
         rows = [result_cells(self.app, run) for run in self.runs]
         keys = [str(run.offer["id"]) for run in self.runs]
         if self.current is not None:
-            rows.insert(0, (spinner_cell(self.app, self.tick), self.current["company"], self.current["title"],
-                            duration(time.monotonic() - self.started), self.stage))
+            rows.insert(0, self.current_cells())
             keys.insert(0, "current")
-        self.query_one("#run-results", OfferTable).show(rows, keys)
+        table = self.query_one("#run-results", OfferTable)
+        table.fixed_rows = 1 if self.current is not None else 0    # the offer in progress stays in sight
+        table.show(rows, keys)
+
+    def current_cells(self) -> tuple:
+        return (spinner_cell(self.app, self.tick), self.current["company"], self.current["title"],
+                duration(time.monotonic() - self.started), self.stage)
 
     def show_what(self) -> None:
         """The offers waiting to be matched, read again (after a run, and each time the tab is shown)."""
@@ -649,9 +660,11 @@ class GenerateScreen(RunScreen):
         self.results: dict[int, tuple[str, str, float]] = {}    # finished: offer id -> (state, note, seconds)
         self.waiting: list[int] = []            # the offers still to write in this run, in order
         self.started = 0.0
+        self.stage = ""                         # what the offer being written is at ("writing CV...")
 
     def reset(self) -> None:
         self.current, self.results, self.waiting = None, {}, []
+        self.query_one("#run-results", OfferTable).full_widths = True     # rows changed one by one
 
     def on_screen_resume(self) -> None:
         if not self.running:
@@ -701,7 +714,8 @@ class GenerateScreen(RunScreen):
                 call(self.offer_started, index, len(to_run), item)
                 start = time.monotonic()
                 try:
-                    done = generate_documents(item.id, make, log=lambda line: call(self.add_line, line))
+                    done = generate_documents(item.id, make, log=lambda line: call(self.add_line, line),
+                                              on_stage=lambda name: call(self.stage_changed, item, name))
                     failures = [f for f in (done.failure, f"CV: {done.cv_failure}" if done.cv_failure else "",
                                             f"letter: {done.letter_failure}" if done.letter_failure else "") if f]
                     holes = f" · {done.holes} text(s) to write by hand" if done.holes else ""
@@ -712,11 +726,27 @@ class GenerateScreen(RunScreen):
         call(self.finished)
 
     def offer_started(self, index: int, total: int, item: QueueItem) -> None:
-        self.current, self.started = item, time.monotonic()
+        self.current, self.started, self.stage = item, time.monotonic(), "writing..."
         self.app.working[item.id] = "Docs"          # its row turns in the Offers table too
         if not self.stop_requested.is_set():
             self.query_one("#run-now", Static).update(Text(f"Writing offer {index + 1} of {total}"))
-        self.draw_results()
+        table = self.query_one("#run-results", OfferTable)     # its own row in the queue, in place
+        table.update_row(str(item.id), self.item_cells(item))
+        table.follow_row(str(item.id))
+
+    def stage_changed(self, item: QueueItem, name: str) -> None:
+        """The CV or the letter starts: the note of its row says so."""
+        if self.current is not None and item.id == self.current.id:
+            self.stage = f"writing {name}..."
+            self.query_one("#run-results", OfferTable).set_cell(str(item.id), "Note", self.stage)
+
+    def spin(self) -> None:
+        """The indicator and the time in the row of the offer being written (no row of its own)."""
+        self.tick += 1
+        if self.current is not None:
+            table = self.query_one("#run-results", OfferTable)
+            table.set_cell(str(self.current.id), "State", spinner_cell(self.app, self.tick))
+            table.set_cell(str(self.current.id), "Time", duration(time.monotonic() - self.started))
 
     def offer_done(self, item: QueueItem, result: tuple[str, str], seconds: float) -> None:
         self.app.working.pop(item.id, None)
@@ -726,7 +756,9 @@ class GenerateScreen(RunScreen):
         self.waiting = [offer_id for offer_id in self.waiting if offer_id != item.id]
         self.current = None
         self.advance()
-        self.draw_results()
+        table = self.query_one("#run-results", OfferTable)      # its own row, in place: the queue goes in
+        table.update_row(str(item.id), self.item_cells(item))   # order, so the rows finished stay in order
+        table.follow_row(str(item.id))
 
     def finished(self) -> None:
         written = sum(state == "✓" for state, _, _ in self.results.values())
@@ -745,34 +777,40 @@ class GenerateScreen(RunScreen):
         return self.started
 
     def draw_results(self) -> None:
-        """The offer being written first (indicator, time so far), the finished ones, then the others:
-        waiting, or (before a run) where each stands."""
-        muted, by_id = tone(self.app, "foreground-muted", "dim"), {item.id: item for item in self.items}
+        """One row per offer, in its row from the start to the end: the finished ones (and the skipped ones,
+        with why) in the order they ended, then the others: being written (indicator, time so far, its
+        stage), waiting, or (before a run) where each stands."""
+        by_id = {item.id: item for item in self.items}
         rows, keys = [], []
-        if self.current is not None:
-            rows.append((spinner_cell(self.app, self.tick), self.current.company, self.current.title,
-                         duration(time.monotonic() - self.started), "writing..."))
-            keys.append("current")
-        for offer_id, (state, note, seconds) in self.results.items():
-            item = by_id.get(offer_id)
-            if item is None:
-                continue
-            color = {"✓": "success", "✗": "error"}.get(state)
-            rows.append((Text(state, style=tone(self.app, color) if color else muted, justify="right"),
-                         item.company, item.title, duration(seconds) if seconds else Text(""), note))
-            keys.append(str(offer_id))
+        for offer_id in self.results:
+            if offer_id in by_id:
+                rows.append(self.item_cells(by_id[offer_id]))
+                keys.append(str(offer_id))
         for item in self.items:
-            if item.id in self.results or (self.current is not None and item.id == self.current.id):
-                continue
-            if self.running:
-                note = "waiting"
-            elif not item.matched:
-                note = "Match first"
-            else:
-                note = f"{docs_mark(item.generated)} written" if docs_mark(item.generated) else "ready"
-            rows.append((Text("·", style=muted, justify="right"), item.company, item.title, Text(""), note))
-            keys.append(str(item.id))
+            if item.id not in self.results:
+                rows.append(self.item_cells(item))
+                keys.append(str(item.id))
         self.query_one("#run-results", OfferTable).show(rows, keys)
+
+    def item_cells(self, item: QueueItem) -> tuple:
+        """One offer of the queue: finished (its result), being written, waiting, or (before a run) where
+        it stands."""
+        muted = tone(self.app, "foreground-muted", "dim")
+        if item.id in self.results:
+            state, note, seconds = self.results[item.id]
+            color = {"✓": "success", "✗": "error"}.get(state)
+            return (Text(state, style=tone(self.app, color) if color else muted, justify="right"),
+                    item.company, item.title, duration(seconds) if seconds else Text(""), note)
+        if self.current is not None and item.id == self.current.id:
+            return (spinner_cell(self.app, self.tick), item.company, item.title,
+                    duration(time.monotonic() - self.started), self.stage)
+        if self.running:
+            note = "waiting"
+        elif not item.matched:
+            note = "Match first"
+        else:
+            note = f"{docs_mark(item.generated)} written" if docs_mark(item.generated) else "ready"
+        return (Text("·", style=muted, justify="right"), item.company, item.title, Text(""), note)
 
     def show_what(self) -> None:
         """The offers ticked in Offers, read again (each time the tab is shown)."""

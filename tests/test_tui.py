@@ -2173,7 +2173,7 @@ def _queue(monkeypatch, gate=None):
     monkeypatch.setattr(runs, "queue_items", lambda selection: [i for i in items if i.id in selection or i.id == 99])
     written = []
 
-    def generate(offer_id, what, log=None):
+    def generate(offer_id, what, log=None, on_stage=None):
         written.append((offer_id, what))
         log(f"writing {what}")
         if gate:
@@ -2374,4 +2374,150 @@ def test_collect_k_adds_one_row_per_link_in_the_order_they_end(databases, monkey
             assert [mark for mark, _ in rows(table)] == ["✓", "✗", "?", "✓", "✗"] and table.fixed_rows == 0
             assert str(collect.query_one("#run-summary").render()) == "Done: 5 checked, 2 closed, 1 unknown"
             assert str(collect.query_one("#run-now").render()) == "Done."
+    asyncio.run(run())
+
+
+def _rows(table):
+    return [(str(table.get_row_at(i)[0]).strip(), str(table.get_row_at(i)[2]), str(table.get_row_at(i)[4]))
+            for i in range(table.row_count)]
+
+
+def _count_builds(monkeypatch):
+    from job_watch.tui import table as table_module
+    builds = []
+    real = table_module.OfferTable.show
+    monkeypatch.setattr(table_module.OfferTable, "show", lambda self, *a, **k: builds.append(1) or real(self, *a, **k))
+    return builds
+
+
+def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypatch):
+    """5 offers: the one in progress fixed at the top, each finished one added at the end, the rows shown
+    never rebuilt, reordered or removed during the run."""
+    import threading
+    from job_watch.matching.run import OfferRun
+    from job_watch.tui import runs
+    storage.save_offers([_offer(f"m{i}", "Bank", 90 - i, "2026-11-30") for i in range(5)])
+    offers = [o for o in storage.kept_offers(min_score=20) if o["key"].startswith("m")]
+    monkeypatch.setattr(runs, "waiting_offers", lambda: (offers, 0))
+    gates = [threading.Event() for _ in range(5)]
+
+    def match(chosen, log=None, on_start=None, on_requirements=None, on_done=None, stop=None):
+        done = []
+        for index, offer in enumerate(chosen):
+            on_start(index, offer)
+            gates[index].wait(10)
+            run = OfferRun(offer=offer, status="no_text")
+            on_done(index, run)
+            done.append(run)
+        return done
+    monkeypatch.setattr(runs, "match_with_profile", match)
+    builds = _count_builds(monkeypatch)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _match(app, pilot)
+            table = screen.query_one("#run-results")
+            await pilot.press("m")
+            await pilot.pause(0.2)
+            assert _rows(table)[0][1] == "Job [m0]" and table.fixed_rows == 1
+            built, shown = len(builds), []
+            for index in range(4):
+                gates[index].set()
+                await pilot.pause(0.2)
+                now = _rows(table)
+                assert now[0][1] == f"Job [m{index + 1}]"                   # the next one, at the top
+                assert now[1:len(shown) + 1] == shown and now[len(shown) + 1][1] == f"Job [m{index}]"
+                shown = now[1:]
+            assert len(builds) == built                                      # never rebuilt meanwhile
+            gates[4].set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert [title for _, title, _ in _rows(table)] == [f"Job [m{i}]" for i in range(5)]
+            assert table.fixed_rows == 0
+    asyncio.run(run())
+
+
+def test_generate_one_row_per_offer_changed_in_place_for_the_whole_queue(databases, monkeypatch):
+    """4 ready offers and 1 not matched: one row per offer during the whole queue (no row of its own for
+    the offer being written); its row goes waiting -> indicator with its stage -> ✓ in place; the
+    skipped one keeps its reason; the table never rebuilt during the run."""
+    import threading
+    from job_watch.application.run import Generation
+    from job_watch.tui import runs
+    items = [tui_data.QueueItem(id=100 + i, company="Bank", title=f"Job [g{i}]", matched=True) for i in range(4)]
+    items.append(tui_data.QueueItem(id=200, company="Lab", title="Job [z]", matched=False))
+    monkeypatch.setattr(runs, "queue_items", lambda selection: items)
+    gates = {100 + i: (threading.Event(), threading.Event()) for i in range(4)}
+
+    def generate(offer_id, what, log=None, on_stage=None):
+        cv_gate, letter_gate = gates[offer_id]
+        on_stage("CV")
+        cv_gate.wait(10)
+        on_stage("letter")
+        letter_gate.wait(10)
+        return Generation(folder="f")
+    monkeypatch.setattr(runs, "generate_documents", generate)
+    builds = _count_builds(monkeypatch)
+    titles = ["Job [z]"] + [f"Job [g{i}]" for i in range(4)]               # the skipped one first
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.press("5")
+            await pilot.pause()
+            table = app.screen.query_one("#run-results")
+            await pilot.press("b")
+            await pilot.pause(0.2)
+            built = len(builds)
+            for index in range(4):
+                rows = _rows(table)
+                assert [title for _, title, _ in rows] == titles and table.fixed_rows == 0     # once each
+                assert rows[0][2] == "Match first"
+                assert rows[index + 1][2] == "writing CV..." and rows[index + 1][0] not in ("·", "✓")
+                assert [mark for mark, _, _ in rows[1:index + 1]] == ["✓"] * index
+                assert [note for _, _, note in rows[index + 2:]] == ["waiting"] * (3 - index)
+                gates[100 + index][0].set()
+                await pilot.pause(0.2)
+                assert _rows(table)[index + 1][2] == "writing letter..."
+                gates[100 + index][1].set()
+                await pilot.pause(0.2)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            rows = _rows(table)
+            assert [title for _, title, _ in rows] == titles and [m for m, _, _ in rows[1:]] == ["✓"] * 4
+            assert len(builds) == built + 1                                  # the end only
+    asyncio.run(run())
+
+
+def test_table_follows_the_rows_changed_or_added_unless_scrolled_up():
+    from textual.app import App
+    from rich.text import Text
+    from job_watch.tui.table import Column, OfferTable
+
+    class One(App):
+        def compose(self):
+            yield OfferTable([Column("State"), Column("Note", 30)], id="t")
+
+    async def run():
+        app = One()
+        async with app.run_test(size=(60, 12)) as pilot:
+            table = app.query_one("#t", OfferTable)
+            table.full_widths = True
+            table.show([(Text("·"), f"row {i}") for i in range(40)], [f"k{i}" for i in range(40)])
+            await pilot.pause()
+            table.follow_row("k30")                                          # a row of the queue changed
+            await pilot.pause()
+            assert 30 - table.size.height < table.scroll_y <= 30                # row 30 in sight
+            table.scroll_to(y=0, animate=False)                              # the user scrolls up
+            await pilot.pause()
+            table.follow_row("k35")
+            table.append_row("k40", (Text("✓"), "row 40"))
+            await pilot.pause()
+            assert table.scroll_y == 0                                       # left where the user put it
+            table.scroll_end(animate=False)                                  # back at the end
+            await pilot.pause()
+            table.append_row("k41", (Text("✓"), "row 41"))
+            await pilot.pause(0.2)                                           # followed at the next refresh
+            assert table.scroll_y == table.max_scroll_y and table.row_count == 42
     asyncio.run(run())

@@ -103,6 +103,7 @@ class OfferTable(DataTable):
         self.keys: list[str] = []
         self.showing_narrow = False             # the narrow rows are shown (a narrow terminal)
         self.full_widths = False                # text columns at their widest from the start (a growing list)
+        self.followed_y = 0.0                   # the scroll the table set last (another one: the user scrolled)
 
     def show(self, rows: list[tuple], keys: list[str], narrow_rows: list[tuple] | None = None) -> None:
         self.rows_data, self.keys, self.narrow_rows = list(rows), list(keys), narrow_rows
@@ -132,6 +133,20 @@ class OfferTable(DataTable):
                        for column, value in zip(self.spec, row)), key=key)
         if following:
             self.call_after_refresh(self.scroll_end, animate=False)
+
+    def follow_row(self, key: str) -> None:
+        """Show one row changed in place (a queue that advances), unless the user scrolled since the
+        table last moved the view."""
+        if self.scroll_y != self.followed_y:
+            return
+        index = self.keys.index(key)
+
+        def reveal() -> None:
+            # Textual's own way to keep its cursor in view (private helpers of DataTable), for a row
+            self.scroll_to_region(self._get_row_region(index), animate=False, spacing=self._get_fixed_offset(),
+                                  force=True)
+            self.followed_y = self.scroll_y
+        self.call_after_refresh(reveal)
 
     def set_cell(self, key: str, label: str, value: Text | str) -> None:
         """Change one cell (e.g. the loading indicator) without drawing the whole table again."""
@@ -170,6 +185,7 @@ class OfferTable(DataTable):
             self.add_column(column.label, width=width[i], key=column.label)
         for row, key in zip(rows, self.keys):
             self.add_row(*(cut(cell, width[i]) if i in texts else cell for i, cell in enumerate(row)), key=key)
+        self.followed_y = scrolled[1]
         if self.rows_data:                          # the same row and the same scroll: the list never jumps
             self.move_cursor(row=min(cursor, len(self.rows_data) - 1), scroll=False)
             self.call_after_refresh(self.scroll_to, x=scrolled[0], y=scrolled[1], animate=False)
