@@ -158,7 +158,7 @@ class JobWatchApp(App):
     #gemini-badge { width: auto; padding: 0 1; }
     QuotasScreen { align: center middle; }
     AddCompanyScreen { align: center middle; }
-    #add-box { width: 76; max-width: 100%; height: auto; padding: 1 2; background: $surface; border: round $accent; }
+    #add-box { width: 76; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; padding: 1 2; background: $surface; border: round $accent; }
     #add-box Input { margin-top: 1; }
     #add-help { margin-top: 1; color: $foreground-muted; }
     #add-result { height: auto; margin-top: 1; }

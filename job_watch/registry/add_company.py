@@ -3,10 +3,12 @@
 1. check (here): the typed name in the registry (names and aliases, no case or accents, close spelling).
    Found and no context given: already in the list (the user may add context if it is another company).
    Else: the next step.
-2. identify (next, 7b): which company it is, from the name and the context: an LLM and a web search
-   (public data only, so cloud models are allowed). Every Serper request is confirmed by the user first,
-   with the number of requests. The user confirms the company found (its name and a short description),
-   or adds context and tries again; nothing is added before.
+2. identify (registry/identify.py): which company it is, from the name and the context: one web search
+   and the public LLM chain (public data only, so cloud models are allowed; the local model when no
+   Gemini model can answer). Asking to add a company is the agreement to spend its Serper request (one
+   per try): no confirmation here, the use is said after; every other use of Serper asks first. The
+   user confirms the company found (name, short description, source link), or adds context and tries
+   again; nothing is added before.
 3. careers page (then, 7c): its job list found and verified with the registry code (registry/add.py,
    registry/verify.py), added to the registry, then a collection of its offers proposed.
 """

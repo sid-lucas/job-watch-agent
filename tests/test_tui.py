@@ -1209,46 +1209,169 @@ def test_collect_and_match_never_scroll_at_usual_sizes(databases, three_waiting,
     asyncio.run(run())
 
 
-def test_collect_add_a_company_checks_the_registry_without_network(databases, monkeypatch):
+def _proposal(name, site, listed_as=None, status="likely", parent=""):
+    from job_watch.registry.identify import Proposal
+    return Proposal(name=name, description=f"{name} makes things in Geneva.", website=site, website_status=status,
+                    source=f"https://www.{site or 'example.org'}/about", listed_as=listed_as, parent_group=parent)
+
+
+def _fake_identify(monkeypatch, *answers):
+    """Stands for registry.identify.identify: the given Identified, one per call; the requests asked."""
+    from job_watch.tui import add_company
+    asked = []
+
+    def identify(request, registry, on_stage=None):
+        asked.append(request)
+        on_stage("Searching the web…")
+        return answers[min(len(asked), len(answers)) - 1]
+    monkeypatch.setattr(add_company, "identify", identify)
+    return asked
+
+
+async def _add_form(app, pilot):
+    from job_watch.tui.add_company import AddCompanyScreen
+    await _collect(app, pilot)
+    await pilot.press("a")
+    await pilot.pause()
+    assert isinstance(app.screen, AddCompanyScreen)
+    return app.screen
+
+
+async def _submit(app, pilot, name, context=""):
     from textual.widgets import Input
-    from job_watch.tui.add_company import NEXT_STEP, AddCompanyScreen
+    screen = app.screen
+    screen.query_one("#add-name", Input).value = name
+    screen.query_one("#add-context", Input).value = context
+    screen.query_one("#add-name", Input).focus()
+    await pilot.press("enter")
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+    return str(screen.query_one("#add-result").render()), str(screen.query_one("#add-usage").render())
+
+
+def test_add_a_company_found_in_the_registry_needs_no_web_search(databases, monkeypatch):
+    asked = _fake_identify(monkeypatch)
 
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
             collect = await _collect(app, pilot)
-            await pilot.press("a")
-            await pilot.pause()
-            screen = app.screen
-            assert isinstance(screen, AddCompanyScreen) and screen.focused.id == "add-name"
-            result = lambda: str(screen.query_one("#add-result").render())       # noqa: E731
-            await pilot.press("enter")                                           # no name
-            await pilot.pause()
-            assert result() == "A name is needed."
-            await pilot.press(*"banque de geneve", "enter")                      # an alias, no case or accents
-            await pilot.pause()
-            assert result() == ("Already in your list as “Bank” (matched its alias “Banque de Genève”). "
-                                "Another company with this name? Add some context (city, field...) and "
-                                "press Enter again.")
-            screen.query_one("#add-context", Input).focus()
-            await pilot.press(*"a cleaning firm", "enter")                       # another company
-            await pilot.pause()
-            assert result() == NEXT_STEP
-            name = screen.query_one("#add-name", Input)
-            name.value = "Gone"
-            screen.query_one("#add-context", Input).value = ""
-            name.focus()
-            await pilot.press("enter")
-            await pilot.pause()
-            assert "Its registry status is “blocked”: it is not collected." in result()
-            name.value = "Patek Philippe"
-            await pilot.press("enter")
-            await pilot.pause()
-            assert result() == "Not in your list yet. Searching the web comes in the next step."
+            screen = await _add_form(app, pilot)
+            assert screen.focused.id == "add-name"
+            assert (await _submit(app, pilot, ""))[0] == "A name is needed."
+            result, usage = await _submit(app, pilot, "banque de geneve")           # an alias, no case or accents
+            assert result == ("Already in your list as “Bank” (matched its alias “Banque de Genève”). "
+                              "Another company with this name? Add context and press Enter.") and usage == ""
+            result, _ = await _submit(app, pilot, "Gone")
+            assert "Its registry status is “blocked”: it is not collected." in result
+            assert asked == []                                                   # no Serper request
             await pilot.press("escape")
             await pilot.pause()
             assert app.screen is collect
-            assert json.loads(config.REGISTRY_PATH.read_text()).keys() == {"Bank", "Gone", "Watch"}   # unchanged
             app.set_task("match", 3)
             assert collect.check_action("add", ()) is None                       # greyed during a task
+    asyncio.run(run())
+
+
+def test_add_a_company_searches_the_web_at_once_and_shows_one_proposal_with_its_source(databases, monkeypatch):
+    from job_watch.registry.identify import Identified
+    from job_watch.tui.add_company import NEXT_STEP
+    asked = _fake_identify(monkeypatch, Identified(proposals=[_proposal("Patek Philippe SA", "patek.com")],
+                                                   serper_requests=1, model="gemini:g"))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _add_form(app, pilot)
+            result, usage = await _submit(app, pilot, "Patek Philippe", "watches")
+            assert [r.name for r in asked] == ["Patek Philippe"] and asked[0].context == "watches"
+            assert result.splitlines() == [
+                "Patek Philippe SA — Patek Philippe SA makes things in Geneva. (patek.com)",
+                "   source: https://www.patek.com/about",
+                "Is this the company? y: yes · n: no, add context"]
+            assert usage == "1 Serper request used"                              # no confirmation, said after
+            assert screen.focused is None and screen.check_action("choose", (1,)) is True
+            assert screen.check_action("choose", (2,)) is None
+            await pilot.press("y")
+            await pilot.pause()
+            assert str(screen.query_one("#add-result").render()) == f"Patek Philippe SA (patek.com). {NEXT_STEP}"
+            assert json.loads(config.REGISTRY_PATH.read_text()).keys() == {"Bank", "Gone", "Watch"}   # nothing written
+    asyncio.run(run())
+
+
+def test_add_a_company_several_proposals_no_then_context_then_a_choice(databases, monkeypatch):
+    from textual.widgets import Input
+    from job_watch.registry.identify import Identified
+    three = Identified(proposals=[_proposal("Acme SA", "acme.ch"), _proposal("Acme Watches", "acme-watches.ch"),
+                                  _proposal("Acme Bank", "acmebank.ch", listed_as="Bank")], serper_requests=1)
+    asked = _fake_identify(monkeypatch, three, three)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            screen = await _add_form(app, pilot)
+            result, _ = await _submit(app, pilot, "Acme")
+            lines = result.splitlines()
+            assert lines[0].startswith("1. Acme SA — ") and lines[2].startswith("2. Acme Watches — ")
+            assert lines[6] == "   This is “Bank”, already in your list."               # another name, listed
+            assert lines[-1] == "1-3: choose · n: no, add context"
+            await pilot.press("n")                                               # not one of them
+            await pilot.pause()
+            assert screen.focused.id == "add-context" and screen.identified is None
+            await pilot.press(*"bank", "enter")                                  # a new try with context
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert [r.context for r in asked] == ["", "bank"]                    # one request per try
+            await pilot.press("3")
+            await pilot.pause()
+            assert str(screen.query_one("#add-result").render()) == "“Bank” is already in your list: nothing to add."
+    asyncio.run(run())
+
+
+def test_add_a_company_says_when_the_local_model_answered_or_nothing_was_found(databases, monkeypatch):
+    from job_watch.registry.identify import Identified
+    from job_watch.tui.add_company import LOCAL_MODEL, NOT_IDENTIFIED
+    _fake_identify(monkeypatch, Identified(proposals=[_proposal("Acme SA", "acme.ch")], serper_requests=1,
+                                           model="ollama:qwen3:8b", local=True),
+                   Identified(serper_requests=1, refused=2, model="gemini:g"),
+                   Identified(serper_requests=1, failure="web search failed (ConnectionError)"))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _add_form(app, pilot)
+            _, usage = await _submit(app, pilot, "Acme")
+            assert usage.splitlines() == ["1 Serper request used", LOCAL_MODEL]
+            result, usage = await _submit(app, pilot, "Acme")
+            assert result == NOT_IDENTIFIED and usage == "1 Serper request used"
+            assert screen.focused.id == "add-context"
+            result, _ = await _submit(app, pilot, "Acme")
+            assert result == NOT_IDENTIFIED + " (web search failed (ConnectionError))"
+    asyncio.run(run())
+
+
+def test_add_a_company_shows_how_sure_the_website_is_and_the_parent_group(databases, monkeypatch):
+    from job_watch.registry.identify import Identified
+    from job_watch.tui.add_company import CHECK_WEBSITE, NEXT_STEP
+    three = Identified(serper_requests=1, proposals=[
+        _proposal("Nespresso", "nespresso.com", status="confirmed", parent="Nestlé"),
+        _proposal("Kaffee Shop", "kaffee-shop.ch", status="unconfirmed"),
+        _proposal("Nespresso Club", "", status="unknown")])
+    _fake_identify(monkeypatch, three)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            screen = await _add_form(app, pilot)
+            result, _ = await _submit(app, pilot, "Nespresso")
+            lines = result.splitlines()
+            assert lines[0] == "1. Nespresso — Nespresso makes things in Geneva. (nespresso.com · website confirmed)"
+            assert lines[1] == "   part of Nestlé" and lines[2] == "   source: https://www.nespresso.com/about"
+            assert lines[3].endswith("(kaffee-shop.ch · website not confirmed)")
+            assert lines[5].endswith("(website unknown)")
+            assert has_color(app, screen.query_one("#add-result"), "success")
+            assert has_color(app, screen.query_one("#add-result"), "warning")
+            await pilot.press("2")                                               # a website not confirmed
+            await pilot.pause()
+            assert str(screen.query_one("#add-result").render()) == f"Kaffee Shop. {NEXT_STEP} {CHECK_WEBSITE}"
     asyncio.run(run())

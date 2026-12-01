@@ -219,3 +219,13 @@ ROBOTS_TIMEOUT = 10     # seconds
 
 # Domains never fetched, whatever their robots.txt says (terms of use forbid automated access)
 BLOCKED_DOMAINS = ["jobs.ch", "jobup.ch", "jobscout24.ch", "linkedin.com", "indeed.com"]
+
+# Domains never accepted as the website of a company (Add a company): encyclopedias, social networks,
+# job boards, shops and resellers, media. A proposal on one of them keeps the company, without a website
+NOT_COMPANY_SITES = [
+    "wikipedia.org", "wikidata.org", "linkedin.com", "facebook.com", "instagram.com", "youtube.com", "x.com",
+    "twitter.com", "tiktok.com", "indeed.com", "jobs.ch", "jobup.ch", "jobscout24.ch", "glassdoor.com",
+    "glassdoor.ch", "kununu.com", "galaxus.ch", "digitec.ch", "nettoshop.ch", "brack.ch", "amazon.com",
+    "amazon.de", "ebay.com", "ebay.ch", "ricardo.ch", "manor.ch", "zalando.ch", "moneyhouse.ch", "zefix.ch",
+    "bloomberg.com", "reuters.com", "crunchbase.com",
+]
