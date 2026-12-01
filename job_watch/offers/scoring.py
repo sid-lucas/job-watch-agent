@@ -36,8 +36,9 @@ class Asked(BaseModel):
 
 
 def domain_kept(domain: str | None) -> bool:
-    """No domain (not triaged, or no valid answer): kept, never set aside on what is not known."""
-    return domain is None or domain in config.SETTINGS.kept_domains
+    """No domain (not triaged, or no valid answer): kept, never set aside on what is not known. The
+    database stores a missing domain as "": the same as None."""
+    return not domain or domain in config.SETTINGS.kept_domains
 
 
 def domain_rejection(domain: str | None) -> Verdict | None:

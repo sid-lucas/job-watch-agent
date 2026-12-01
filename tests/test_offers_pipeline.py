@@ -592,3 +592,15 @@ def test_score_one_offer_not_scored_then_it_is_already_scored(criteria):
     assert any("SOC" in reason for reason in stored["reasons"]) and lines                     # its verdict stored
     assert score_one(offer["id"]) == "already scored" and len(criteria.prompts) == 1          # no second call
     assert score_one(999) == "this offer is no longer stored"
+
+
+def test_an_offer_stored_without_domain_is_kept_not_rejected_for_an_empty_domain(criteria):
+    """A feed without triage, or a triage without valid answer, gives no domain: the database stores it
+    as "", which was read as a domain not kept ("rejected: domain not kept | ''")."""
+    from job_watch.offers.scoring import domain_kept, domain_rejection, offer_verdict
+    assert domain_kept(None) and domain_kept("") and domain_rejection("") is None
+    assert not domain_kept("HR, legal & administration")
+    storage.save_offers([rss_offer("https://rss.example/no-domain", "SOC Analyst")])      # no domain given
+    stored = storage.kept_offers()[0]
+    assert stored["domain"] == ""
+    assert offer_verdict(stored) is None                                                  # not scored: not rejected
