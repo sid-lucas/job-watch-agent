@@ -65,7 +65,7 @@ def test_the_app_shows_home_then_the_offers_tab_keyboard_only(databases):
             await pilot.pause()
             home = str(app.screen.query_one("#numbers").render())
             assert "Offers in the database" in home and "80%" in home and "Job [b] @ Bank" in home
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
             assert table.row_count == 3 and [str(c) for c in table.get_row_at(0)][:4] == ["80%", "40", "Bank", "Job [b]"]
@@ -119,7 +119,7 @@ def test_default_theme_then_the_chosen_one_is_kept_and_colors_follow_it(database
             if new_theme:
                 app.theme = new_theme
                 await pilot.pause()
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             cell = app.screen.query_one("#offers").get_row_at(0)[0]           # 80%: success
             assert str(cell.style) == tone(app, "success")
@@ -155,7 +155,7 @@ def test_every_theme_draws_home_and_offers_even_after_a_change(databases, theme)
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             assert app.theme == theme and "Offers in the database" in str(app.screen.query_one("#numbers").render())
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 3
             app.theme = other
@@ -212,7 +212,7 @@ def test_long_company_and_title_are_cut_and_every_column_stays_visible(databases
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(width, 30)) as pilot:
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             screen, table = app.screen, app.screen.query_one("#offers")
             assert [str(c.label) for c in table.columns.values()] == ["Match", "Score", "Company", "Title", "Source",
@@ -237,7 +237,7 @@ def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, rela
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(width, 30)) as pilot:
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
             seen = str(table.get_row_at(table.get_row_index("6"))[5])
@@ -255,7 +255,7 @@ def active_tab(app) -> str:
     """The mode of the tab marked active in the bar of the screen shown; exactly one is marked, in the
     accent color and underlined, the others not."""
     labels = list(app.screen.query_one(tui_app.TabBar).query(tui_app.TabLabel))
-    assert [str(label.render()) for label in labels] == ["1 Home", "2 Watch", "3 Offers", "4 Generate", "5 Settings"]
+    assert [str(label.render()) for label in labels] == ["1 Home", "2 Offers", "3 Collect", "4 Match", "5 Generate"]
     marked = [label for label in labels if label.has_class("-active")]
     assert len(marked) == 1
     for label in labels:
@@ -268,8 +268,8 @@ def test_tabs_are_always_shown_and_a_number_jumps_to_its_tab_from_anywhere(datab
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
-            for key, mode in (("2", "watch"), ("5", "settings"), ("3", "offers"), ("4", "generate"), ("1", "home"),
-                              ("3", "offers")):
+            for key, mode in (("3", "collect"), ("5", "generate"), ("2", "offers"), ("4", "match"), ("1", "home"),
+                              ("2", "offers")):
                 await pilot.press(key)
                 await pilot.pause()
                 assert app.current_mode == mode and active_tab(app) == mode
@@ -283,7 +283,7 @@ def test_esc_closes_only_a_screen_opened_on_top(databases):
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             await pilot.press("escape")                                          # a tab is never closed
             await pilot.pause()
@@ -299,12 +299,12 @@ def test_the_offers_tab_reads_the_offers_again_when_shown(databases):
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 3
             await pilot.press("1")
             storage.save_offers([_offer("f", "Bank", 70, "2026-11-30")])         # e.g. a collection meanwhile
-            await pilot.press("3")
+            await pilot.press("2")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 4
     asyncio.run(run())
@@ -351,7 +351,7 @@ def test_the_screen_never_scrolls_only_the_table_does(databases, size):
     asyncio.run(run())
 
 
-# ---------- Watch: match the N best offers ----------
+# ---------- Match: the N best offers ----------
 
 def _fake_match(gate=None):
     """Stands for match_with_profile: 5 log lines and a reporter line per offer, a match for the first
@@ -381,20 +381,26 @@ def _fake_match(gate=None):
     return run
 
 
-async def _watch(app, pilot):
-    await pilot.press("2")
+async def _match(app, pilot):
+    await pilot.press("4")
     await pilot.pause()
     return app.screen
 
 
-def test_watch_n_starts_from_the_config_and_changes_with_plus_and_minus(databases, monkeypatch):
+async def _collect(app, pilot):
+    await pilot.press("3")
+    await pilot.pause()
+    return app.screen
+
+
+def test_match_n_starts_from_the_config_and_changes_with_plus_and_minus(databases, monkeypatch):
     monkeypatch.setattr(config, "TUI_MATCH_TOP", 2)
 
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
-            screen = await _watch(app, pilot)
-            assert screen.top == 2 and "Match the 2 best offers (score >= 20)" in str(screen.query_one("#match-what").render())
+            screen = await _match(app, pilot)
+            assert screen.top == 2 and "Match the 2 best offers (score >= 20)" in str(screen.query_one("#run-what").render())
             await pilot.press("plus", "plus", "minus")
             assert screen.top == 3
             await pilot.press(*["minus"] * 5)
@@ -402,38 +408,38 @@ def test_watch_n_starts_from_the_config_and_changes_with_plus_and_minus(database
     asyncio.run(run())
 
 
-def test_watch_match_runs_in_a_worker_with_progress_last_three_lines_and_results(databases, monkeypatch):
-    from job_watch.tui import watch
-    monkeypatch.setattr(watch, "match_with_profile", _fake_match())
+def test_match_match_runs_in_a_worker_with_progress_last_three_lines_and_results(databases, monkeypatch):
+    from job_watch.tui import runs
+    monkeypatch.setattr(runs, "match_with_profile", _fake_match())
 
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
-            screen = await _watch(app, pilot)
+            screen = await _match(app, pilot)
             assert screen.check_action("stop", ()) is None and screen.check_action("match", ()) is True
             await pilot.press("m")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            progress = screen.query_one("#match-progress")
+            progress = screen.query_one("#run-progress")
             assert (progress.total, progress.progress) == (3, 3)
-            lines = str(screen.query_one("#match-lines").render()).splitlines()
+            lines = str(screen.query_one("#run-lines").render()).splitlines()
             assert lines == ["line 2.3", "line 2.4", "LLM error (all models), attempt 1/2: overloaded"]
-            table = screen.query_one("#match-results")
+            table = screen.query_one("#run-results")
             assert [str(c.label) for c in table.columns.values()] == ["Match", "Company", "Title", "Time", "Note"]
             assert [str(c) for c in table.get_row_at(0)] == ["72% !", "Bank", "Job [a]", "   3s", "! German B2: missing"]
             assert [str(c) for c in table.get_row_at(1)] == ["-", "Bank", "Job [b]", "   0s", "no ad text stored"]
             assert table.row_count == 3                                          # best score first, in order
             assert table.get_row_at(0)[0].style == tone(app, "error")            # blocking gap: theme error color
             assert screen.spinner is None and "current" not in table.keys
-            assert str(screen.query_one("#match-now").render()) == "Done: 1 of 3 offers matched."
+            assert str(screen.query_one("#run-now").render()) == "Done: 1 of 3 offers matched."
             assert screen.check_action("match", ()) is True and not screen.running
     asyncio.run(run())
 
 
-def test_watch_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(databases, monkeypatch):
+def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(databases, monkeypatch):
     import threading
     import time
-    from job_watch.tui import watch
+    from job_watch.tui import runs
     holding = threading.Event()
 
     def gate(index):
@@ -441,17 +447,17 @@ def test_watch_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
         deadline = time.monotonic() + 5
         while not app.screen.stop_requested.is_set() and time.monotonic() < deadline:
             time.sleep(0.01)
-    monkeypatch.setattr(watch, "match_with_profile", _fake_match(gate))
+    monkeypatch.setattr(runs, "match_with_profile", _fake_match(gate))
     app = JobWatchApp()
 
     async def run():
         async with app.run_test(size=(120, 30)) as pilot:
-            screen = await _watch(app, pilot)
+            screen = await _match(app, pilot)
             await pilot.press("m")
             while not holding.is_set():
                 await pilot.pause(0.01)
             assert screen.running and screen.check_action("match", ()) is None
-            table = screen.query_one("#match-results")
+            table = screen.query_one("#run-results")
             first = [str(c) for c in table.get_row_at(0)]
             assert table.keys[0] == "current" and first[1:3] == ["Bank", "Job [a]"]      # the offer being matched
             assert first[0] in SPINNER and first[4] == "reading the requirements..."
@@ -467,33 +473,33 @@ def test_watch_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
             await pilot.press("s")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert screen.query_one("#match-results").keys == ["1"]              # the current offer finished
+            assert screen.query_one("#run-results").keys == ["1"]              # the current offer finished
             assert screen.spinner is None
-            assert str(screen.query_one("#match-now").render()) == "Stopped after 1 of 3 offers: 1 matched."
+            assert str(screen.query_one("#run-now").render()) == "Stopped after 1 of 3 offers: 1 matched."
     asyncio.run(run())
 
 
-def test_watch_shows_why_a_match_cannot_run(databases, monkeypatch):
-    from job_watch.tui import watch
+def test_match_shows_why_a_match_cannot_run(databases, monkeypatch):
+    from job_watch.tui import runs
 
     def refused(offers, **callbacks):
         raise llm_refused("MATCH_CHAIN must only hold local models")
     from job_watch.llm import CloudModelRefused as llm_refused
-    monkeypatch.setattr(watch, "match_with_profile", refused)
+    monkeypatch.setattr(runs, "match_with_profile", refused)
 
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
-            screen = await _watch(app, pilot)
+            screen = await _match(app, pilot)
             await pilot.press("m")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert str(screen.query_one("#match-now").render()).startswith("Stopped: CloudModelRefused: MATCH_CHAIN")
+            assert str(screen.query_one("#run-now").render()).startswith("Stopped: CloudModelRefused: MATCH_CHAIN")
             assert not screen.running
     asyncio.run(run())
 
 
-def test_watch_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path):
+def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path):
     """The whole path: top offers, requirements (fake cloud), comparison (fake local), stored match."""
     from job_watch import llm
     from tests.test_matching_compare import Clients
@@ -509,15 +515,215 @@ def test_watch_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
-            screen = await _watch(app, pilot)
+            screen = await _match(app, pilot)
             await pilot.press("m")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            row = [str(c) for c in screen.query_one("#match-results").get_row_at(0)]
+            row = [str(c) for c in screen.query_one("#run-results").get_row_at(0)]
             assert row[:3] == ["100%", "Bank", "Job [a]"] and row[4] == ""
             await pilot.press("m")                                               # again: the stored answers
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert str(screen.query_one("#match-results").get_row_at(0)[4]) == "stored"
+            assert str(screen.query_one("#run-results").get_row_at(0)[4]) == "stored"
     asyncio.run(run())
     assert store.scores() == {("Bank", "a"): (100.0, [])}
+
+
+# ---------- Collect ----------
+
+def _fake_graph(gate=None):
+    """Stands for build_graph(): an RSS feed, two companies (the second fails), the criteria and the
+    save, with reporter lines; the companies left are skipped when stop() says so, the rest still runs."""
+    from types import SimpleNamespace
+    from job_watch import report
+    seen = {}
+
+    def invoke(state):
+        seen.update(state)
+        on_step = state["on_step"]
+        if "rss" in state["sources"]:
+            on_step("rss:jobs", "RSS jobs", "running", "reading the feed...")
+            on_step("rss:jobs", "RSS jobs", "done", "12 offers")
+        for company, fails in (("Bank", False), ("Watch", True)):
+            if "career_sites" not in state["sources"] or state["stop"]():
+                break
+            on_step(f"site:{company}", company, "running", "reading the job list...")
+            report.say(f"  [1/2] {company}: https://x.ch")
+            if gate:
+                gate(company)
+            on_step(f"site:{company}", company, "failed" if fails else "done",
+                    "RuntimeError: no job list" if fails else "3 listed, 1 new, 1 kept, 1 detailed")
+        on_step("score", "Criteria", "done", "2 kept, 0 rejected")
+        on_step("save", "Save", "done", "2 new offers stored, 10 already known")
+        return {"new_offers": [("Bank", "a"), ("Bank", "b")]}
+    return SimpleNamespace(invoke=invoke), seen
+
+
+def test_collect_t_changes_the_sources_of_a_collection(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            what = lambda: str(screen.query_one("#run-what").render())           # noqa: E731
+            assert "c  Collect new offers from RSS and career sites" in what()
+            await pilot.press("t")
+            assert "from RSS only" in what()
+            await pilot.press("t")
+            assert "from career sites only" in what()
+            await pilot.press("t")
+            assert "from RSS and career sites" in what()
+    asyncio.run(run())
+
+
+def test_collect_collect_shows_each_step_with_the_indicator_and_writes_the_journal(databases, monkeypatch):
+    from job_watch import report
+    from job_watch.tui import runs
+    graph, seen = _fake_graph()
+    monkeypatch.setattr(runs, "build_graph", lambda: graph)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources: 5)
+    monkeypatch.setattr(config, "LOG_DIR", config.DB_PATH.parent / "logs")
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            await pilot.press("c")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            table = screen.query_one("#run-results")
+            assert [str(c.label) for c in table.columns.values()] == ["State", "Source", "Time", "Note"]
+            rows = [[str(c) for c in table.get_row_at(i)] for i in range(table.row_count)]
+            assert [(r[0], r[1], r[3]) for r in rows] == [
+                ("✓", "RSS jobs", "12 offers"), ("✓", "Bank", "3 listed, 1 new, 1 kept, 1 detailed"),
+                ("✗", "Watch", "RuntimeError: no job list"), ("✓", "Criteria", "2 kept, 0 rejected"),
+                ("✓", "Save", "2 new offers stored, 10 already known")]
+            assert table.get_row_at(0)[0].style == tone(app, "success")
+            assert table.get_row_at(2)[0].style == tone(app, "error")
+            progress = screen.query_one("#run-progress")
+            assert (progress.total, progress.progress) == (5, 5)
+            assert str(screen.query_one("#run-now").render()) == "Done: 2 new offers stored."
+            assert "[1/2] Watch: https://x.ch" in str(screen.query_one("#run-lines").render())
+            assert screen.spinner is None and not screen.running
+    asyncio.run(run())
+    assert seen["sources"] == ["rss", "career_sites"]
+    journal = report.log_path().read_text(encoding="utf-8")
+    assert "run: terminal app, collect --sources rss,career_sites" in journal and "[1/2] Bank" in journal
+    assert not report.LOGGER.handlers                                            # closed at the end
+
+
+def test_collect_collect_stop_finishes_the_current_company_then_saves(databases, monkeypatch):
+    import threading
+    import time
+    from job_watch.tui import runs
+    holding, release = threading.Event(), threading.Event()
+
+    def gate(company):
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    graph, seen = _fake_graph(gate)
+    monkeypatch.setattr(runs, "build_graph", lambda: graph)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources: 4)
+    app = JobWatchApp()
+
+    async def run():
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            await pilot.press("t", "t")                                          # career sites only
+            await pilot.press("c")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            table = screen.query_one("#run-results")
+            assert table.keys[0] == "current" and str(table.get_row_at(0)[1]) == "Bank"
+            assert str(table.get_row_at(0)[0]) in SPINNER and str(table.get_row_at(0)[3]) == "reading the job list..."
+            for key in ("collect", "sources"):
+                assert screen.check_action(key, ()) is None                     # one run at a time
+            await pilot.press("s")
+            assert str(screen.query_one("#run-now").render()) == "Stopping after the current company..."
+            assert screen.check_action("stop", ()) is None                     # asked once
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert [str(table.get_row_at(i)[1]) for i in range(table.row_count)] == ["Bank", "Criteria", "Save"]
+            assert str(screen.query_one("#run-now").render()).startswith(
+                "Stopped after the current company: 2 new offers stored;")
+    asyncio.run(run())
+    assert seen["sources"] == ["career_sites"]
+
+
+def test_collect_collect_through_the_real_graph_without_network(databases, monkeypatch):
+    """The real graph and nodes, RSS only, feeds read as empty: the steps reach the table."""
+    from types import SimpleNamespace
+    from job_watch.offers import nodes
+    monkeypatch.setattr(nodes.feedparser, "parse", lambda url: SimpleNamespace(entries=[]))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            await pilot.press("t")                                               # RSS only
+            await pilot.press("c")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            table = screen.query_one("#run-results")
+            labels = [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
+            feeds = [f"RSS {feed.name}" for feed in config.SETTINGS.rss_feeds]
+            assert labels == [*feeds, "Criteria", "Save"]
+            assert str(screen.query_one("#run-now").render()) == "Done: 0 new offers stored."
+            progress = screen.query_one("#run-progress")
+            assert progress.progress == progress.total == len(feeds) + 2
+    asyncio.run(run())
+
+
+def test_the_palette_is_shown_as_settings_at_the_right_of_the_footer(databases):
+    from textual.widgets._footer import FooterKey
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            for key in "12345":
+                await pilot.press(key)
+                await pilot.pause()
+                palette = [k for k in app.screen.query(FooterKey) if k.has_class("-command-palette")]
+                assert [k.description for k in palette] == ["Settings"]
+            await pilot.press("ctrl+p")                                          # the palette opens
+            await pilot.pause()
+            from textual.command import CommandPalette
+            assert isinstance(app.screen, CommandPalette)
+    asyncio.run(run())
+
+
+def test_one_long_task_at_a_time_in_the_whole_app(databases, monkeypatch):
+    import threading
+    import time
+    from job_watch.tui import runs
+    holding, release = threading.Event(), threading.Event()
+
+    def gate(company):
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    graph, _seen = _fake_graph(gate)
+    monkeypatch.setattr(runs, "build_graph", lambda: graph)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources: 4)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            collect = await _collect(app, pilot)
+            await pilot.press("c")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            match = await _match(app, pilot)
+            assert app.task == "collect" and match.check_action("match", ()) is None
+            assert match.check_action("stop", ()) is None                       # not its task
+            await pilot.press("m")
+            assert not match.running                                            # nothing started
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.task is None and match.check_action("match", ()) is True
+            assert not collect.running
+    asyncio.run(run())

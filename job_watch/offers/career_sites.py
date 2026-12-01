@@ -21,7 +21,7 @@ from job_watch.list_agent.extraction import CheckedOffer
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
 from job_watch.offers.listed import connect as connect_listed, stored_asked
-from job_watch.offers.nodes import score_offers, wants
+from job_watch.offers.nodes import score_offers, step, wants
 from job_watch.report import failure, say
 from job_watch.offers.state import JobState, Offer
 from job_watch.registry.store import load_registry
@@ -167,22 +167,32 @@ def fetch_career_sites(state: JobState) -> dict:
     conn = connect_listed()
     try:
         for number, (company, url) in enumerate(companies, 1):
+            if state.get("stop") and state["stop"]():
+                say(f"  stopped: {len(companies) - number + 1} companies left for the next run")
+                break
             say(f"  [{number}/{len(companies)}] {company}: {url}")
+            key = f"site:{company}"
+            step(state, key, company, "running", "reading the job list...")
             try:
                 collection = collect_company(company, url, conn, log=log)
                 log(f"{len(collection.offers)} offers listed, {len(collection.new_keys)} new, "
                     f"{len(collection.new_kept)} new and kept; stop {collection.stop}, "
                     f"failed chunks {collection.failed_chunks}")
+                step(state, key, company, "running", f"{len(collection.offers)} listed, "
+                     f"{len(collection.new_kept)} new kept: opening their pages...")
                 details = collect_details(collection, log=log)
                 # A page whose criteria wait for the next run: the offer stays new (not saved)
                 collection.deferred += details.deferred
                 collection.new_kept = [o for o in collection.new_kept if o.key not in details.deferred]
                 found = to_offers(collection, details, fetched)
                 log(f"{len(details.details)} detailed, {len(found) - len(details.details)} without detail")
+                step(state, key, company, "done", f"{len(collection.offers)} listed, {len(collection.new_keys)} new, "
+                     f"{len(collection.new_kept)} kept, {len(details.details)} detailed")
                 offers += found
                 collections.append(collection)
             except Exception as error:      # one company must not stop the others
                 failure(f"  [{number}/{len(companies)}] {company}: FAILED {type(error).__name__}: {error}")
+                step(state, key, company, "failed", f"{type(error).__name__}: {error}")
     finally:
         conn.close()
     # listed_offers is written by save_results, with the offers (one transaction)

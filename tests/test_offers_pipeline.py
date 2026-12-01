@@ -510,3 +510,50 @@ def test_the_salary_line_of_the_feed_is_not_part_of_the_description():
     employer = "About us\nSalary: CHF 120'000 per year\nPython"            # written in the ad itself
     assert without_board_salary(employer) == employer
     assert without_board_salary("") == ""
+
+
+# ---------- terminal app options: progress of each step, stop after the current company ----------
+
+def _two_companies(monkeypatch):
+    from types import SimpleNamespace
+    config.REGISTRY_PATH.write_text(json.dumps({"Bank": {"status": "ok", "jobs_url": "https://bank.example/jobs"},
+                                                "Watch": {"status": "ok", "jobs_url": "https://watch.example/jobs"}}))
+    collected = []
+
+    def collect_company(company, url, conn, log):
+        collected.append(company)
+        if company == "Watch":
+            raise RuntimeError("no job list")
+        return SimpleNamespace(offers=[1, 2, 3], new_keys=["a"], new_kept=[], stop="finish", failed_chunks=0,
+                               deferred=[])
+    monkeypatch.setattr(career_sites, "collect_company", collect_company)
+    monkeypatch.setattr(career_sites, "collect_details", lambda c, log: SimpleNamespace(details=[], deferred=[]))
+    monkeypatch.setattr(career_sites, "to_offers", lambda collection, details, fetched: [])
+    return collected
+
+
+def test_each_company_reports_its_steps_to_the_app(monkeypatch, capsys):
+    _two_companies(monkeypatch)
+    events = []
+    career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"],
+                                     "on_step": lambda *event: events.append(event)})
+    assert events == [("site:Bank", "Bank", "running", "reading the job list..."),
+                      ("site:Bank", "Bank", "running", "3 listed, 0 new kept: opening their pages..."),
+                      ("site:Bank", "Bank", "done", "3 listed, 1 new, 0 kept, 0 detailed"),
+                      ("site:Watch", "Watch", "running", "reading the job list..."),
+                      ("site:Watch", "Watch", "failed", "RuntimeError: no job list")]
+
+
+def test_stop_skips_the_companies_left_and_keeps_what_was_collected(monkeypatch, capsys):
+    collected = _two_companies(monkeypatch)
+    result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"],
+                                              "stop": lambda: bool(collected)})
+    assert collected == ["Bank"] and len(result["collections"]) == 1                # saved by save_results
+    assert "  stopped: 1 companies left for the next run" in capsys.readouterr().out
+
+
+def test_without_the_app_options_nothing_changes(monkeypatch, capsys):
+    _two_companies(monkeypatch)
+    career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})
+    out = capsys.readouterr().out
+    assert "[1/2] Bank" in out and "[2/2] Watch" in out and "stopped" not in out

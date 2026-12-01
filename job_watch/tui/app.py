@@ -1,10 +1,10 @@
-"""The terminal app (Textual), keyboard only: tabs 1 Home, 2 Watch, 3 Offers, 4 Generate, 5 Settings.
+"""The terminal app (Textual), keyboard only: tabs 1 Home, 2 Offers, 3 Collect, 4 Match, 5 Generate.
 
     python -m job_watch.tui
 
 Colors come from the active Textual theme only (CSS variables, or the same variables resolved for the
 rich text of the screens, drawn again when the theme changes). The theme is chosen in the command
-palette (Ctrl+P) and kept in config.UI_SETTINGS_PATH.
+palette (Ctrl+P, "Settings" in the footer) and kept in config.UI_SETTINGS_PATH.
 """
 import json
 
@@ -19,7 +19,7 @@ from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows
 from job_watch.tui.format import when
 from job_watch.tui.table import Column, OfferTable, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
 from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
-from job_watch.tui.watch import WatchScreen
+from job_watch.tui.runs import CollectScreen, MatchScreen
 
 
 def saved_theme(available: set[str]) -> str:
@@ -131,21 +131,22 @@ class GenerateScreen(PlannedScreen):
     TAB, PLANNED = "generate", "CV and cover letter for the selected offers (coming later)."
 
 
-class SettingsScreen(PlannedScreen):
-    TAB, PLANNED = "settings", "Your settings and documents, opened in your editor (coming later)."
 
 
 class JobWatchApp(App):
     TITLE = "job-watch"
     # One mode per tab, each with its own stack of screens: a screen opened on top (offer detail,
     # confirmation) stays in its tab, and Esc only closes such a screen
-    MODES = {"home": HomeScreen, "watch": WatchScreen, "offers": OffersScreen, "generate": GenerateScreen,
-             "settings": SettingsScreen}
+    MODES = {"home": HomeScreen, "offers": OffersScreen, "collect": CollectScreen, "match": MatchScreen,
+             "generate": GenerateScreen}
     DEFAULT_MODE = "home"
     BINDINGS = [*(Binding(str(number), f"app.switch_mode('{mode}')", label, show=False)
                   for number, (mode, label) in enumerate(TABS, 1)),
                 Binding("escape", "close", "Back", show=False),
-                Binding("q", "quit", "Quit")]
+                Binding("q", "quit", "Quit"),
+                # The command palette, shown as "Settings" at the right of the footer: the theme (later:
+                # open the settings and documents in the editor)
+                Binding("ctrl+p", "command_palette", "Settings", show=False, priority=True)]
     # Sober look: neutral background, one accent color (focus), thin rounded borders
     # The screen never scrolls: header, tab bar and footer keep their lines, the body takes the rest
     # of the height (1fr) and scrolls by itself (the offers table, the home numbers)
@@ -161,15 +162,16 @@ class JobWatchApp(App):
     #offers { height: 1fr; margin: 0 2 1 2; background: $surface; border: round $accent 40%; }
     #offers:focus { border: round $accent; }
     .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
-    .watch-head { height: auto; margin: 1 2 0 2; }
-    #match-progress { margin: 1 2 0 2; }
-    .watch-line { height: 1; margin: 1 2 0 2; }
-    #match-lines { height: 3; margin: 0 2; color: $foreground-muted; }
-    #watch-body { height: 1fr; }
-    #match-results { height: 1fr; min-height: 5; margin: 1 2 1 2; background: $surface; border: round $accent 40%; }
+    .run-head { height: auto; margin: 1 2 0 2; }
+    #run-progress { margin: 1 2 0 2; }
+    .run-line { height: 1; margin: 1 2 0 2; }
+    #run-lines { height: 3; margin: 0 2; color: $foreground-muted; }
+    .run-body { height: 1fr; }
+    #run-results { height: 1fr; min-height: 5; margin: 1 2 1 2; background: $surface; border: round $accent 40%; }
     """
 
     theme_loaded = False
+    task: str | None = None         # the long task running ("collect", "match"): one at a time in the app
 
     def on_mount(self) -> None:
         self.theme = saved_theme(set(self.available_themes))

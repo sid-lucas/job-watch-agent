@@ -1,6 +1,9 @@
 from langgraph.graph import StateGraph, START, END
 
-from job_watch.offers.career_sites import fetch_career_sites
+from job_watch import config
+from job_watch.registry.store import load_registry
+
+from job_watch.offers.career_sites import fetch_career_sites, registry_companies
 from job_watch.offers.nodes import fetch_rss, triage_rss, deduplicate, score_offers, save_results
 from job_watch.offers.state import JobState
 
@@ -27,3 +30,11 @@ def build_graph():
     builder.add_edge("save_results", END)
 
     return builder.compile()
+
+
+def planned_steps(sources: list[str]) -> int:
+    """Steps of a run that end with "done" or "failed" whatever happens (progress of the terminal app):
+    each RSS feed, each career site collected, the criteria and the save."""
+    feeds = len(config.SETTINGS.rss_feeds) if "rss" in sources else 0
+    sites = len(registry_companies(load_registry(), None)) if "career_sites" in sources else 0
+    return feeds + sites + 2

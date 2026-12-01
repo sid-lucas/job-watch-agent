@@ -6,7 +6,7 @@ from textual.screen import Screen
 from textual.widgets import Footer, Header, Static
 
 # The tabs, always shown at the top: (mode, label); the key of each one is its number
-TABS = (("home", "Home"), ("watch", "Watch"), ("offers", "Offers"), ("generate", "Generate"), ("settings", "Settings"))
+TABS = (("home", "Home"), ("offers", "Offers"), ("collect", "Collect"), ("match", "Match"), ("generate", "Generate"))
 
 
 class TabLabel(Static):
