@@ -205,6 +205,9 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                     raise ModelSkipped(f"{name} unavailable for this run ({_unavailable[name]})")
             if log:
                 log(f"trying {shown}...")
+            provider, _, model = name.partition(":")
+            if provider == "gemini":
+                quota.using(model)                  # the model "used now", shown by the app
             start = time.monotonic()
             try:
                 result = runnable.invoke(value, config)

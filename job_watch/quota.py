@@ -15,6 +15,7 @@ from job_watch import config
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 _lock = threading.Lock()
+_current: str | None = None     # the Gemini model of the request in progress in this process, if any
 
 
 def pacific_day(now: datetime | None = None) -> str:
@@ -59,3 +60,33 @@ def chain_usage(chain: list[tuple[str, str, bool]], now: datetime | None = None)
     counts = today(now)
     return [(model, counts.get(model, 0), config.GEMINI_DAILY_LIMITS.get(model))
             for provider, model, enabled in chain if provider == "gemini" and enabled]
+
+
+def using(model: str) -> None:
+    """A request to this Gemini model starts (llm._guarded): the model "used now" of the app."""
+    global _current
+    _current = model
+
+
+def forget_current() -> None:
+    """A task of the app starts or ends: no model is used now until the next request."""
+    global _current
+    _current = None
+
+
+def short_name(model: str) -> str:
+    """"gemini-3.5-flash-lite" -> "3.5-lite", "gemini-3.8-flash" -> "3.8-flash"."""
+    return model.removeprefix("gemini-").replace("-flash-lite", "-lite")
+
+
+def active_model(chain: list[tuple[str, str, bool]], now: datetime | None = None) -> tuple[str, int, int | None] | None:
+    """(model, requests today, limit) to show: the model used now when a request was made in this
+    task, else the first enabled Gemini model of the chain that still has quota (all spent: the last
+    one, at its limit); None without a Gemini model in the chain."""
+    if _current:
+        return _current, today(now).get(_current, 0), config.GEMINI_DAILY_LIMITS.get(_current)
+    usage = chain_usage(chain, now)
+    for model, count, limit in usage:
+        if limit is None or count < limit:
+            return model, count, limit
+    return usage[-1] if usage else None

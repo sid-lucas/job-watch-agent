@@ -9,16 +9,17 @@ palette (Ctrl+P, "Settings" in the footer) and kept in config.UI_SETTINGS_PATH.
 import json
 
 from rich.text import Text
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.widgets import Static
 
-from job_watch import config
+from job_watch import config, quota
 from job_watch.tui.data import HomeNumbers, OfferRow, home_numbers, offer_rows, showing_line
 from job_watch.tui.format import when
 from job_watch.tui.table import Column, OfferTable, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
 from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
+from job_watch.tui.quotas import QuotasScreen
 from job_watch.tui.runs import CollectScreen, MatchScreen
 
 
@@ -127,6 +128,7 @@ class PlannedScreen(TabScreen):
 
 
 class GenerateScreen(PlannedScreen):
+    GEMINI_CHAIN = "LETTER_PUBLIC_CHAIN"        # the public texts of the letter
     TAB, PLANNED = "generate", "CV and cover letter for the selected offers (coming later)."
 
 
@@ -152,6 +154,15 @@ class JobWatchApp(App):
     CSS = """
     Screen { background: $background; overflow: hidden hidden; }
     TabBar { height: 1; margin: 0 1; }
+    .tab-spacer { width: 1fr; }
+    #gemini-badge { width: auto; padding: 0 1; }
+    QuotasScreen { align: center middle; }
+    AddCompanyScreen { align: center middle; }
+    #add-box { width: 76; max-width: 100%; height: auto; padding: 1 2; background: $surface; border: round $accent; }
+    #add-box Input { margin-top: 1; }
+    #add-help { margin-top: 1; color: $foreground-muted; }
+    #add-result { height: auto; margin-top: 1; }
+    #quotas-box { width: 50; max-width: 100%; height: auto; padding: 1 2; background: $surface; border: round $accent; }
     TabLabel.tab { width: auto; padding: 0 1; color: $foreground-muted; }
     TabLabel.tab:hover { color: $foreground; }
     TabLabel.tab.-active { color: $accent; text-style: bold underline; }
@@ -163,10 +174,11 @@ class JobWatchApp(App):
     .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
     .run-head { height: auto; margin: 1 2 0 2; }
     .run-blocked { height: auto; margin: 0 2; }
-    .run-gemini { height: auto; margin: 1 2 0 2; }
     .run-summary { height: auto; margin: 0 2; }
-    #sources { height: auto; margin: 1 2 0 2; }
-    #sources Checkbox { width: auto; margin-right: 2; }
+    #sources { height: 1; margin: 1 2 0 2; }
+    #sources Checkbox { width: auto; height: 1; margin-right: 1; }
+    .sources-label { width: auto; margin-right: 1; }
+    #companies-count { width: auto; }
     #companies-box { width: 70; max-width: 100%; height: 80%; margin: 2 4; padding: 1 2; background: $surface;
                      border: round $accent; }
     #companies-selected { height: 1; margin-bottom: 1; text-style: bold; }
@@ -182,7 +194,7 @@ class JobWatchApp(App):
     .run-line { height: 1; margin: 1 2 0 2; }
     #run-lines { height: 3; margin: 0 2; color: $foreground-muted; }
     .run-body { height: 1fr; }
-    #run-results { height: 1fr; min-height: 5; margin: 1 2 1 2; background: $surface; border: round $accent 40%; }
+    #run-results { height: 1fr; min-height: 4; margin: 1 2 1 2; background: $surface; border: round $accent 40%; }
     """
 
     theme_loaded = False
@@ -198,10 +210,21 @@ class JobWatchApp(App):
 
     def set_task(self, task: str | None, total: int = 0) -> None:
         """A long task starts (its kind and number of items) or ends (None): the tab shown updates its
-        greyed keys and its reason at once; the others when they are shown again."""
+        greyed keys and its reason at once; the others when they are shown again. The Gemini model
+        "used now" is forgotten: the badge shows the next request of the task, or the chain."""
         self.task, self.task_done, self.task_total = task, 0, total
+        quota.forget_current()
         if hasattr(self.screen, "task_changed"):
             self.screen.task_changed()
+
+    def get_system_commands(self, screen):
+        """The command palette (Settings): Textual's commands (theme...), and the Gemini quotas."""
+        yield from super().get_system_commands(screen)
+        yield SystemCommand("Gemini quotas", "Requests of today per Gemini model, and when the quotas reset",
+                            self.show_quotas)
+
+    def show_quotas(self) -> None:
+        self.push_screen(QuotasScreen())
 
     def action_close(self) -> None:
         """Esc: close a screen opened on top of a tab, never the tab itself."""

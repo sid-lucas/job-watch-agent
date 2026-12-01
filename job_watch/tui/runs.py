@@ -23,11 +23,12 @@ from textual.events import Key
 from textual.containers import Horizontal
 from textual.widgets import Checkbox, ProgressBar, Static
 
-from job_watch import config, quota, report
+from job_watch import config, report
 from job_watch.matching.run import OfferRun, match_with_profile, waiting_offers
 from job_watch.offers.career_sites import registry_companies
 from job_watch.offers.graph import build_graph, planned_steps
 from job_watch.registry.store import load_registry
+from job_watch.tui.add_company import AddCompanyScreen
 from job_watch.tui.companies import CompaniesScreen
 from job_watch.tui.table import SPINNER_SECONDS, Column, OfferTable, match_cell, spinner_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
@@ -141,7 +142,6 @@ class RunScreen(TabScreen):
         with VerticalScroll(classes="run-body"):         # scrolls by itself in a very small terminal
             yield Static(id="run-what", classes="run-head")
             yield from self.settings()
-            yield Static(id="gemini", classes="run-gemini")
             yield Static(id="run-blocked", classes="run-blocked")
             yield ProgressBar(id="run-progress", show_eta=False)
             yield Static(id="run-now", classes="run-line")
@@ -149,30 +149,7 @@ class RunScreen(TabScreen):
             yield OfferTable(self.COLUMNS, id="run-results")
             yield Static(id="run-summary", classes="run-summary")
 
-    def gemini_chain(self) -> list[tuple[str, str, bool]]:
-        """The chain whose Gemini models this tab uses (their requests of today are shown)."""
-        return []
-
-    def show_gemini(self) -> None:
-        """Requests of today per Gemini model of the tab's chain, next to its daily limit: warning color
-        from 80 %, error color once reached."""
-        usage = quota.chain_usage(self.gemini_chain())
-        line = self.query_one("#gemini", Static)
-        line.display = bool(usage)
-        if not usage:
-            return
-        text = Text(f"Gemini today (quotas reset at midnight Pacific, in {quota.hours_to_reset()}h): ",
-                    style=tone(self.app, "foreground-muted", "dim"))
-        for index, (model, count, limit) in enumerate(usage):
-            if index:
-                text.append(" · ", style=tone(self.app, "foreground-muted", "dim"))
-            name = "error" if limit and count >= limit else "warning" if limit and count >= 0.8 * limit else None
-            text.append(f"{model.removeprefix('gemini-')} {count}/{limit if limit else '?'}",
-                        style=tone(self.app, name) if name else "")
-        line.update(text)
-
     def on_mount(self) -> None:
-        self.show_gemini()
         self.show_what()
         self.query_one("#run-progress", ProgressBar).update(total=None)
         self.draw_results()
@@ -182,7 +159,6 @@ class RunScreen(TabScreen):
         self.stop_requested.set()
 
     def on_screen_resume(self) -> None:
-        self.show_gemini()                      # a script or another tab may have used Gemini
         self.task_changed()                     # a task may have started or ended in another tab
 
     def task_changed(self) -> None:
@@ -270,7 +246,6 @@ class RunScreen(TabScreen):
             self.spinner = None
         self.current = None
         self.draw_results()
-        self.show_gemini()
         self.query_one("#run-now", Static).update(Text(summary))
         self.refresh_bindings()
 
@@ -280,11 +255,8 @@ class RunScreen(TabScreen):
         self.query_one("#run-lines", Static).update(Text("\n".join(self.lines), no_wrap=True, overflow="ellipsis"))
 
     def spin(self) -> None:
-        """Next frame of the loading indicator in front of the item in progress, and its time; the Gemini
-        requests of today about every second."""
+        """Next frame of the loading indicator in front of the item in progress, and its time."""
         self.tick += 1
-        if self.tick % 12 == 0:
-            self.show_gemini()
         if self.current is not None:
             table = self.query_one("#run-results", OfferTable)
             table.set_cell("current", self.COLUMNS[0].label, spinner_cell(self.app, self.tick))
@@ -304,10 +276,10 @@ class RunScreen(TabScreen):
 class CollectScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "collect", "collect", COLLECT_COLUMNS, "company"
     START_ACTIONS = ("collect",)
-    SETTING_ACTIONS = ("rss", "sites", "companies")
+    SETTING_ACTIONS = ("rss", "sites", "companies", "add")
     BINDINGS = [Binding("c", "collect", "Collect"), Binding("r", "rss", "RSS"),
                 Binding("w", "sites", "Career sites"), Binding("o", "companies", "Companies"),
-                Binding("s", "stop", "Stop after this company")]
+                Binding("a", "add", "Add a company"), Binding("s", "stop", "Stop after this company")]
 
     def __init__(self):
         super().__init__()
@@ -319,14 +291,13 @@ class CollectScreen(RunScreen):
         self.current, self.steps, self.finished_steps = None, {}, []
         self.query_one("#run-summary", Static).update("")
 
-    def gemini_chain(self) -> list[tuple[str, str, bool]]:
-        return config.MODEL_CHAIN               # triage and criteria; the list agent and the details too
-
     def settings(self) -> ComposeResult:
+        """One compact line: "Sources: [x] RSS (r)  [x] Career sites (w): 1 of 39 companies (o)"."""
         with Horizontal(id="sources"):
-            yield Checkbox("RSS", True, id="source-rss")
-            yield Checkbox("Career sites", True, id="source-sites")
-        yield Static(id="companies-count", classes="run-line")
+            yield Static("Sources:", classes="sources-label")
+            yield Checkbox("RSS (r)", True, id="source-rss", compact=True)
+            yield Checkbox("Career sites (w):", True, id="source-sites", compact=True)
+            yield Static(id="companies-count")
 
     def all_companies(self) -> list[str]:
         """The companies of the registry that can be collected, in registry order."""
@@ -366,6 +337,9 @@ class CollectScreen(RunScreen):
         registry = load_registry()
         companies = [(name, registry[name].get("aliases") or []) for name in self.all_companies()]
         self.app.push_screen(CompaniesScreen(companies, set(self.unticked)), self.companies_chosen)
+
+    def action_add(self) -> None:
+        self.app.push_screen(AddCompanyScreen())
 
     def companies_chosen(self, unticked: set[str] | None) -> None:
         if unticked is not None:
@@ -475,14 +449,13 @@ class CollectScreen(RunScreen):
 
     def show_what(self) -> None:
         total, ticked = len(self.all_companies()), len(self.ticked_companies())
-        self.query_one("#run-what", Static).update(Text(
-            "c  Collect new offers from the ticked sources (r: RSS, w: career sites)"))
-        self.query_one("#companies-count", Static).update(Text(
-            f"Career sites: {ticked} of {total} companies ticked (o to choose)"))
+        self.query_one("#run-what", Static).update(Text("c  Collect new offers from the ticked sources"))
+        self.query_one("#companies-count", Static).update(Text(f"{ticked} of {total} companies (o)"))
 
 
 class MatchScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "match", "match", COLUMNS, "offer"
+    GEMINI_CHAIN = "REQUIREMENTS_CHAIN"         # the requirements of the ads (the comparison is local)
     START_ACTIONS = ("match",)
     BINDINGS = [Binding("m", "match", "Match"), Binding("s", "stop", "Stop after this offer")]
 
@@ -496,9 +469,6 @@ class MatchScreen(RunScreen):
 
     def reset(self) -> None:
         self.runs, self.current = [], None
-
-    def gemini_chain(self) -> list[tuple[str, str, bool]]:
-        return config.REQUIREMENTS_CHAIN        # the requirements of the ads (the comparison is local)
 
     def nothing_to_do(self) -> str:
         return "" if self.waiting else f"All offers with score >= {config.MIN_SCORE} are matched."

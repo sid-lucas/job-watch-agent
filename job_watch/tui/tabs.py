@@ -6,6 +6,7 @@ from textual.screen import Screen
 from rich.text import Text
 from textual.widgets import Footer, Header, Static
 
+from job_watch import config, quota
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, tone
 
 # The long tasks of the app, one at a time (app.task): what the task bar says while one runs, and the
@@ -40,6 +41,38 @@ class TabBar(Horizontal):
     def compose(self) -> ComposeResult:
         for number, (mode, label) in enumerate(TABS, 1):
             yield TabLabel(f"{number} {label}", mode, mode == self.active)
+        yield Static(classes="tab-spacer")
+        yield GeminiBadge(id="gemini-badge")
+
+
+def quota_tone(count: int, limit: int | None) -> str | None:
+    """Theme variable of a quota: error once reached, warning from 80 %."""
+    if not limit:
+        return None
+    return "error" if count >= limit else "warning" if count >= 0.8 * limit else None
+
+
+class GeminiBadge(Static):
+    """At the right of the tab bar, on every tab: the Gemini model used now (during a task), or the
+    first of the tab's chain that still has quota, with its requests of today ("Gemini 3.5-lite
+    14/500"). Read again every second; hidden without a Gemini model in the chain."""
+
+    def on_mount(self) -> None:
+        self.draw()
+        self.set_interval(1, self.draw)
+
+    def draw(self) -> None:
+        chain = getattr(config, getattr(self.screen, "GEMINI_CHAIN", "MODEL_CHAIN"))
+        found = quota.active_model(chain)
+        self.display = found is not None
+        if found is None:
+            return
+        model, count, limit = found
+        text = Text("Gemini ", style=tone(self.app, "foreground-muted", "dim"))
+        name = quota_tone(count, limit)
+        text.append(f"{quota.short_name(model)} {count}/{limit if limit else '?'}",
+                    style=tone(self.app, name) if name else "")
+        self.update(text)
 
 
 def blocked_reason(task: str | None, own: str = "") -> str:
@@ -73,6 +106,7 @@ class TaskBar(Static):
 class TabScreen(Screen):
     """A screen at the root of a tab: header, tab bar, its body, task bar, footer."""
     TAB = ""
+    GEMINI_CHAIN = "MODEL_CHAIN"                # the config chain whose Gemini quota the badge shows
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -90,6 +124,7 @@ class TabScreen(Screen):
         footer = self.query_one(Footer)
         footer.call_later(footer.recompose)          # in the footer's own context (its compose binds data)
         self.query_one(TaskBar).draw()
+        self.query_one(GeminiBadge).draw()
 
     def body(self) -> ComposeResult:
         yield from ()

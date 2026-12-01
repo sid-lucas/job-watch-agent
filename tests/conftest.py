@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from job_watch import config, report
+from job_watch import config, quota, report
 
 _SESSION_DIR = Path(tempfile.mkdtemp(prefix="job-watch-tests-"))
 _REAL_DATA = config.BASE_DIR / "data"
@@ -31,6 +31,7 @@ config.LOG_DIR = _SESSION_DIR / "logs"                                          
 def data_stays_out_of_reach():
     yield
     report.close_log()                          # a test that opened the run journal leaves it closed
+    quota.forget_current()                      # no Gemini model "used now" left for the next test
     assert Path(config.LOG_DIR).resolve() != (config.BASE_DIR / "logs").resolve(), "a test used the real journal"
     for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.GEMINI_USAGE_PATH, config.PROFILE_PATH,
                  config.CV_TEMPLATE_PATH, config.TEMPLATES_DIR, config.CATALOG_PATH, config.OLD_CATALOG_PATH,

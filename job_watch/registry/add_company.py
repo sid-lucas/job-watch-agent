@@ -1,0 +1,37 @@
+"""Adding a company to the registry from the terminal app, in steps the user follows one by one:
+
+1. check (here): the typed name in the registry (names and aliases, no case or accents, close spelling).
+   Found and no context given: already in the list (the user may add context if it is another company).
+   Else: the next step.
+2. identify (next, 7b): which company it is, from the name and the context: an LLM and a web search
+   (public data only, so cloud models are allowed). Every Serper request is confirmed by the user first,
+   with the number of requests. The user confirms the company found (its name and a short description),
+   or adds context and tries again; nothing is added before.
+3. careers page (then, 7c): its job list found and verified with the registry code (registry/add.py,
+   registry/verify.py), added to the registry, then a collection of its offers proposed.
+"""
+from typing import Literal
+
+from pydantic import BaseModel
+
+from job_watch.registry.lookup import RegistryMatch, find_company
+from job_watch.registry.store import load_registry
+
+
+class AddRequest(BaseModel):
+    name: str
+    context: str = ""                           # optional: what tells this company from another one
+
+
+class CheckResult(BaseModel):
+    request: AddRequest
+    found: RegistryMatch | None
+    next_step: Literal["already_listed", "identify"]
+
+
+def check(request: AddRequest, registry: dict | None = None) -> CheckResult:
+    """Step 1: is the company already in the registry? With a context, a company found under the same
+    name may be another one: the next step identifies it."""
+    found = find_company(request.name, load_registry() if registry is None else registry)
+    listed = found is not None and not request.context.strip()
+    return CheckResult(request=request, found=found, next_step="already_listed" if listed else "identify")

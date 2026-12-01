@@ -7,8 +7,6 @@ Enter moves to the list, where space ticks or unticks the highlighted company; u
 a letter, goes back to the search. Ctrl+A / Ctrl+N tick / untick the companies shown (the filtered
 ones). Esc clears the search, a second Esc closes the list.
 """
-import unicodedata
-
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -18,11 +16,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, SelectionList, Static
 from textual.widgets.selection_list import Selection
 
-
-def folded(text: str) -> str:
-    """Text for the search: no case, no accents ("Société" -> "societe")."""
-    decomposed = unicodedata.normalize("NFKD", text.casefold())
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
+from job_watch.registry.lookup import folded
 
 
 def matches(query: str, name: str, aliases: list[str]) -> bool:

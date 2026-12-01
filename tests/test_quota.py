@@ -54,3 +54,18 @@ def test_every_gemini_request_is_counted_answered_or_failed_and_only_gemini():
     gemini.on_llm_error(RuntimeError("503 overloaded"))
     local.on_llm_end(None)
     assert quota.today() == {"gemini-3.8-flash": 2}
+
+
+def test_the_model_to_show_used_now_else_the_first_with_quota(monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_DAILY_LIMITS", {"gemini-a": 2, "gemini-b": 20})
+    chain = [("ollama", "qwen3:8b", True), ("gemini", "gemini-a", True), ("gemini", "gemini-b", True)]
+    quota.forget_current()
+    assert quota.active_model(chain) == ("gemini-a", 0, 2)
+    quota.record("gemini-a")
+    quota.record("gemini-a")
+    assert quota.active_model(chain) == ("gemini-b", 0, 20)                     # a spent: the next one
+    quota.using("gemini-a")
+    assert quota.active_model(chain) == ("gemini-a", 2, 2)                      # used now
+    quota.forget_current()
+    assert quota.active_model([("ollama", "qwen3:8b", True)]) is None
+    assert quota.short_name("gemini-3.5-flash-lite") == "3.5-lite" and quota.short_name("gemini-3.8-flash") == "3.8-flash"

@@ -30,6 +30,9 @@ def databases(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MIN_SCORE", 20)
     monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
     monkeypatch.setattr(config, "REGISTRY_PATH", tmp_path / "career_sites.json")
+    monkeypatch.setattr(config, "GEMINI_USAGE_PATH", tmp_path / "gemini_usage.json")
+    from job_watch import quota
+    quota.forget_current()
     config.REGISTRY_PATH.write_text(json.dumps({                                   # 2 career sites to collect
         "Bank": {"status": "ok", "jobs_url": "https://bank.example/jobs", "aliases": ["Banque de Genève"]},
         "Gone": {"status": "blocked", "jobs_url": "https://gone.example/jobs"},
@@ -598,9 +601,9 @@ def test_collect_sources_are_checkboxes_and_c_is_greyed_with_nothing_ticked(data
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
             rss, sites = screen.query_one("#source-rss"), screen.query_one("#source-sites")
-            assert rss.value and sites.value and str(rss.label) == "RSS" and str(sites.label) == "Career sites"
+            assert rss.value and sites.value and str(rss.label) == "RSS (r)" and str(sites.label) == "Career sites (w):"
             assert str(screen.query_one("#companies-count").render()) == \
-                "Career sites: 2 of 2 companies ticked (o to choose)"                # "ok" companies only
+                "2 of 2 companies (o)"                                               # "ok" companies only
             assert screen.ticked_sources() == ["rss", "career_sites"] and screen.check_action("collect", ()) is True
             await pilot.press("r")
             assert not rss.value and screen.ticked_sources() == ["career_sites"]
@@ -637,7 +640,7 @@ def test_collect_companies_are_ticked_in_a_list_on_top_of_the_tab(databases):
             await pilot.press("escape")
             await pilot.pause()
             assert app.screen is screen and screen.unticked == {"Bank"} and screen.ticked_companies() == ["Watch"]
-            assert str(screen.query_one("#companies-count").render()).startswith("Career sites: 1 of 2")
+            assert str(screen.query_one("#companies-count").render()) == "1 of 2 companies (o)"
             await pilot.press("o")
             await pilot.pause()
             assert set(app.screen.query_one("#companies").selected) == {"Watch"}     # kept in memory
@@ -979,52 +982,112 @@ def has_color(app, widget, name: str) -> bool:
     return False
 
 
-def test_collect_and_match_show_the_gemini_requests_of_today_of_their_chain(databases, three_waiting, monkeypatch):
+def test_the_gemini_badge_shows_the_first_model_with_quota_of_the_tab_chain(databases, three_waiting, monkeypatch):
     from job_watch import quota
     from job_watch.tui import runs
-    monkeypatch.setattr(config, "MODEL_CHAIN", [("gemini", "gemini-a", True), ("gemini", "gemini-b", True),
+    monkeypatch.setattr(config, "MODEL_CHAIN", [("gemini", "gemini-a-flash-lite", True), ("gemini", "gemini-b", True),
                                                 ("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "gemini-b", True), ("ollama", "qwen3:8b", True)])
-    monkeypatch.setattr(config, "GEMINI_DAILY_LIMITS", {"gemini-a": 500, "gemini-b": 20})
+    monkeypatch.setattr(config, "GEMINI_DAILY_LIMITS", {"gemini-a-flash-lite": 500, "gemini-b": 20})
     for _ in range(400):
-        quota.record("gemini-a")
+        quota.record("gemini-a-flash-lite")
     for _ in range(19):
         quota.record("gemini-b")
 
     def fake_match(offers, **callbacks):
+        quota.using("gemini-b")
         quota.record("gemini-b")                                                 # one more request in the run
         return _fake_match()(offers[:1], **callbacks)
     monkeypatch.setattr(runs, "match_with_profile", fake_match)
 
-    def line(screen):
-        return screen.query_one("#gemini")
+    def badge(app):
+        return app.screen.query_one("#gemini-badge")
 
     async def run():
         app = JobWatchApp()
-        async with app.run_test(size=(160, 30)) as pilot:
-            collect = await _collect(app, pilot)
-            text = str(line(collect).render())
-            assert text.startswith("Gemini today (quotas reset at midnight Pacific, in ")
-            assert text.endswith("h): a 400/500 · b 19/20")
-            assert has_color(app, line(collect), "warning")                     # 80 % and more
-            match = await _match(app, pilot)
-            assert str(line(match).render()).endswith("h): b 19/20")             # its own chain
+        async with app.run_test(size=(140, 30)) as pilot:
+            monkeypatch.setattr(config, "LETTER_PUBLIC_CHAIN", config.MODEL_CHAIN)   # Generate: the letter chain
+            for key in "1235":                                                   # MODEL_CHAIN...
+                await pilot.press(key)
+                await pilot.pause()
+                assert str(badge(app).render()) == "Gemini a-lite 400/500"
+            assert has_color(app, badge(app), "warning")                         # 80 % and more
+            await _match(app, pilot)                                             # ...Match: its own chain
+            assert str(badge(app).render()) == "Gemini b 19/20" and has_color(app, badge(app), "warning")
             await pilot.press("m")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert str(line(match).render()).endswith("h): b 20/20")             # read again after the run
-            assert has_color(app, line(match), "error")                         # the limit is reached
+            badge(app).draw()
+            assert str(badge(app).render()) == "Gemini b 20/20"                  # all spent: the last one
+            assert has_color(app, badge(app), "error")
+            region = badge(app).region
+            assert region.right == app.screen.query_one("TabBar").region.right   # at the right of the tabs
     asyncio.run(run())
 
 
-def test_no_gemini_line_without_gemini_in_the_chain(databases, monkeypatch):
+def test_the_badge_shows_the_model_used_now_during_a_task(databases, monkeypatch):
+    from job_watch import quota
+    monkeypatch.setattr(config, "MODEL_CHAIN", [("gemini", "gemini-a", True), ("gemini", "gemini-c", True)])
+    monkeypatch.setattr(config, "GEMINI_DAILY_LIMITS", {"gemini-a": 500, "gemini-c": 20})
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause()
+            app.set_task("collect", 3)
+            quota.using("gemini-c")                                              # a request of the task
+            quota.record("gemini-c")
+            badge = app.screen.query_one("#gemini-badge")
+            badge.draw()
+            assert str(badge.render()) == "Gemini c 1/20"
+            app.set_task(None)                                                   # ended: the chain again
+            assert str(badge.render()) == "Gemini a 0/500"
+    asyncio.run(run())
+
+
+def test_no_gemini_badge_without_gemini_in_the_chain(databases, monkeypatch):
     monkeypatch.setattr(config, "MODEL_CHAIN", [("ollama", "qwen3:8b", True)])
 
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(160, 30)) as pilot:
-            collect = await _collect(app, pilot)
-            assert not collect.query_one("#gemini").display
+            await pilot.pause()
+            assert not app.screen.query_one("#gemini-badge").display
+    asyncio.run(run())
+
+
+def test_the_palette_has_a_gemini_quotas_command(databases, monkeypatch):
+    from job_watch import quota
+    from job_watch.tui.quotas import QuotasScreen
+    monkeypatch.setattr(config, "GEMINI_DAILY_LIMITS", {"gemini-3.5-flash-lite": 500, "gemini-3.8-flash": 20})
+    for _ in range(20):
+        quota.record("gemini-3.8-flash")
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause()
+            commands = {c.title: c for c in app.get_system_commands(app.screen)}
+            assert "Gemini quotas" in commands and "Theme" in " ".join(commands)
+            commands["Gemini quotas"].callback()
+            await pilot.pause()
+            assert isinstance(app.screen, QuotasScreen)
+            lines = str(app.screen.query_one("#quotas").render()).splitlines()
+            assert lines[0].startswith("Requests today; the quotas reset at midnight Pacific time, in ")
+            assert [line.split() for line in lines[2:]] == [["3.5-lite", "0/500"], ["3.8-flash", "20/20"]]
+            assert has_color(app, app.screen.query_one("#quotas"), "error")
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, QuotasScreen)
+    asyncio.run(run())
+
+
+def test_no_gemini_line_in_the_run_tabs_any_more(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            for screen in (await _collect(app, pilot), await _match(app, pilot)):
+                assert not screen.query("#gemini")
     asyncio.run(run())
 
 
@@ -1099,4 +1162,93 @@ def test_the_footer_keys_are_normal_again_as_soon_as_a_collect_ends(databases, m
             await pilot.pause()
             keys = greyed(app)                                                   # still in the other window
             assert not keys["c"] and not keys["r"] and not keys["w"] and not keys["o"] and keys["s"]
+    asyncio.run(run())
+
+
+def test_the_sources_fit_on_one_line(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(80, 24)) as pilot:
+            screen = await _collect(app, pilot)
+            line = screen.query_one("#sources")
+            assert line.region.height == 1
+            parts = [str(w.render()) if w.id != "source-rss" and w.id != "source-sites" else str(w.label)
+                     for w in line.children]
+            assert parts == ["Sources:", "RSS (r)", "Career sites (w):", "2 of 2 companies (o)"]
+            assert all(w.region.y == line.region.y for w in line.children)      # side by side
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 30)])
+def test_collect_and_match_never_scroll_at_usual_sizes(databases, three_waiting, monkeypatch, size):
+    """Idle, after a collection (summary under the table, two lines in 80 columns), and with a reason
+    shown next to the actions: neither the screen nor the body of the tab scrolls."""
+    from job_watch.tui import runs
+    graph, _seen = _fake_graph()
+    monkeypatch.setattr(runs, "build_graph", lambda: graph)
+    monkeypatch.setattr(runs, "planned_steps", lambda sources, companies=None: 5)
+
+    def no_scroll(screen):
+        return screen.max_scroll_y == 0 and screen.query_one(".run-body").max_scroll_y == 0
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=size) as pilot:
+            match = await _match(app, pilot)
+            assert no_scroll(match)
+            collect = await _collect(app, pilot)
+            assert no_scroll(collect)
+            await pilot.press("c")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(collect.query_one("#run-summary").render()).startswith("Done: ")
+            assert no_scroll(collect) and collect.query_one("#run-results").region.height >= 4
+            await pilot.press("r", "w")                                          # a reason is shown
+            await pilot.pause()
+            assert collect.query_one("#run-blocked").display and no_scroll(collect)
+    asyncio.run(run())
+
+
+def test_collect_add_a_company_checks_the_registry_without_network(databases, monkeypatch):
+    from textual.widgets import Input
+    from job_watch.tui.add_company import NEXT_STEP, AddCompanyScreen
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            collect = await _collect(app, pilot)
+            await pilot.press("a")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, AddCompanyScreen) and screen.focused.id == "add-name"
+            result = lambda: str(screen.query_one("#add-result").render())       # noqa: E731
+            await pilot.press("enter")                                           # no name
+            await pilot.pause()
+            assert result() == "A name is needed."
+            await pilot.press(*"banque de geneve", "enter")                      # an alias, no case or accents
+            await pilot.pause()
+            assert result() == ("Already in your list as “Bank” (matched its alias “Banque de Genève”). "
+                                "Another company with this name? Add some context (city, field...) and "
+                                "press Enter again.")
+            screen.query_one("#add-context", Input).focus()
+            await pilot.press(*"a cleaning firm", "enter")                       # another company
+            await pilot.pause()
+            assert result() == NEXT_STEP
+            name = screen.query_one("#add-name", Input)
+            name.value = "Gone"
+            screen.query_one("#add-context", Input).value = ""
+            name.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert "Its registry status is “blocked”: it is not collected." in result()
+            name.value = "Patek Philippe"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert result() == "Not in your list yet. Searching the web comes in the next step."
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen is collect
+            assert json.loads(config.REGISTRY_PATH.read_text()).keys() == {"Bank", "Gone", "Watch"}   # unchanged
+            app.set_task("match", 3)
+            assert collect.check_action("add", ()) is None                       # greyed during a task
     asyncio.run(run())
