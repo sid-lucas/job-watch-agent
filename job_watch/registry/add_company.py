@@ -9,8 +9,9 @@
    per try): no confirmation here, the use is said after; every other use of Serper asks first. The
    user confirms the company found (name, short description, source link), or adds context and tries
    again; nothing is added before.
-3. careers page (then, 7c): its job list found and verified with the registry code (registry/add.py,
-   registry/verify.py), added to the registry, then a collection of its offers proposed.
+3. careers page (registry/careers.py): its job list found and verified (its website first, then one web
+   search), and the registry entry planned (the company, or its group when the group publishes its
+   offers); written only after the user's OK to one final question; then a collection proposed.
 """
 from typing import Literal
 

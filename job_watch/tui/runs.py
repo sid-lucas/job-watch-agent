@@ -339,7 +339,15 @@ class CollectScreen(RunScreen):
         self.app.push_screen(CompaniesScreen(companies, set(self.unticked)), self.companies_chosen)
 
     def action_add(self) -> None:
-        self.app.push_screen(AddCompanyScreen())
+        self.app.push_screen(AddCompanyScreen(), self.company_added)
+
+    def company_added(self, company: str | None) -> None:
+        """The form closed after "Collect its offers now? y": that company alone, career sites only (the
+        ticks of the tab are not changed); the new company is ticked like the others."""
+        self.show_what()
+        if company and not self.app.task:
+            self.start(planned_steps(["career_sites"], [company]), f"Collecting from {company}...",
+                       lambda: self.worker(["career_sites"], [company]))
 
     def companies_chosen(self, unticked: set[str] | None) -> None:
         if unticked is not None:

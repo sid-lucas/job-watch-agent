@@ -14,20 +14,61 @@ LINKS_JS = "els => els.map(e => ({text: (e.innerText || '').trim(), url: e.href}
 FRAMES_JS = "els => els.map(e => ({text: 'iframe', url: e.src}))"
 
 
+# Browser errors in plain words: a connection closed at once is the usual answer of a bot protection to
+# a headless browser (it is accepted as it is, never worked around)
+BROWSER_ERRORS = (
+    (("ERR_HTTP2_PROTOCOL_ERROR", "ERR_CONNECTION_RESET", "ERR_EMPTY_RESPONSE", "ERR_CONNECTION_CLOSED"),
+     "connection closed by the site (bot protection?)"),
+    (("ERR_NAME_NOT_RESOLVED",), "unknown domain"),
+    (("ERR_ADDRESS_UNREACHABLE", "ERR_INTERNET_DISCONNECTED", "ERR_NETWORK_ACCESS_DENIED"), "site unreachable"),
+    (("ERR_CONNECTION_REFUSED",), "site unreachable, connection refused"),
+    (("ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT"), "no answer"),
+    (("ERR_CERT_", "ERR_SSL_"), "secure connection failed"),
+    (("ERR_TOO_MANY_REDIRECTS",), "too many redirects"),
+)
+
+
+def browser_problem(error: Exception) -> str:
+    text = str(error)
+    if isinstance(error, PlaywrightTimeoutError):
+        return f"no answer within {PAGE_TIMEOUT_MS // 1000} s"
+    for codes, words in BROWSER_ERRORS:
+        if any(code in text for code in codes):
+            return words
+    first = text.splitlines()[0] if text else type(error).__name__
+    return f"browser error ({first[:80]})"
+
+
+def http_problem(status: int) -> str:
+    protection = " (bot protection?)" if status in (401, 403, 429) else ""
+    return f"HTTP {status}{protection}"
+
+
 def render_page(url: str, max_chars: int = config.MAX_PAGE_CHARS) -> dict | None:
     """Render a page and return {url, text, links}, or None if forbidden or failed.
 
     url is the final URL after redirects; links are {text, url} with absolute URLs.
     """
-    if not web.can_fetch(url):
-        return None
+    return render_page_with_reason(url, max_chars)[0]
+
+
+def render_page_with_reason(url: str, max_chars: int = config.MAX_PAGE_CHARS) -> tuple[dict | None, str]:
+    """render_page, and why it failed ("" when it worked): forbidden by robots.txt (or its cause when it
+    could not be read), an HTTP error status, or the browser error in plain words."""
+    status = web.robots_status(url)
+    if status == web.DISALLOWED:
+        return None, "forbidden by robots.txt or blocked domain"
+    if status == web.ERROR:
+        return None, f"robots.txt unreadable ({web.robots_problem(url) or 'unknown cause'}): not opened, by caution"
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
             page = browser.new_page(user_agent=config.USER_AGENT)
             # "load" waits for every resource and can time out on heavy pages that are already usable
-            page.goto(url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)
+            response = page.goto(url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)
+            if response is not None and response.status >= 400:
+                return None, http_problem(response.status)
             try:
                 page.wait_for_load_state("load", timeout=LOAD_WAIT_MS)
             except PlaywrightTimeoutError:
@@ -37,8 +78,8 @@ def render_page(url: str, max_chars: int = config.MAX_PAGE_CHARS) -> dict | None
             text = page.inner_text("body")
             links = page.eval_on_selector_all("a[href]", LINKS_JS)
             frames = page.eval_on_selector_all("iframe[src]", FRAMES_JS)
-        except PlaywrightError:
-            return None
+        except PlaywrightError as error:
+            return None, browser_problem(error)
         finally:
             browser.close()
 
@@ -49,7 +90,7 @@ def render_page(url: str, max_chars: int = config.MAX_PAGE_CHARS) -> dict | None
             seen.add(link["url"])
             unique_links.append({"text": link["text"][:100], "url": link["url"]})
 
-    return {"url": final_url, "text": text[:max_chars], "links": unique_links}
+    return {"url": final_url, "text": text[:max_chars], "links": unique_links}, ""
 
 
 def page_links(url: str) -> list[str]:

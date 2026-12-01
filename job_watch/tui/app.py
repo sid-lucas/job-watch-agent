@@ -162,6 +162,7 @@ class JobWatchApp(App):
     #add-box Input { margin-top: 1; }
     #add-help { margin-top: 1; color: $foreground-muted; }
     #add-result { height: auto; margin-top: 1; }
+    #add-question { height: auto; margin-top: 1; padding: 0 1; background: $boost; display: none; }
     #quotas-box { width: 50; max-width: 100%; height: auto; padding: 1 2; background: $surface; border: round $accent; }
     TabLabel.tab { width: auto; padding: 0 1; color: $foreground-muted; }
     TabLabel.tab:hover { color: $foreground; }

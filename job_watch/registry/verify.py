@@ -1,6 +1,6 @@
 """Check registry job lists with the LLM page judge, following the links it proposes."""
 from job_watch.web import access as web
-from job_watch.web.browser import render_page
+from job_watch.web.browser import render_page_with_reason
 from job_watch.judges.page_judge import judge_page_with_retry
 from job_watch.registry.rules import domain_matches
 
@@ -18,14 +18,16 @@ def verify(company: str, start_url: str) -> tuple[str, str | None, list[dict]]:
         visited.add(url)
         access = web.robots_status(url)
         if access == web.ERROR:
-            trail.append({"url": url, "page_type": "not fetched", "reason": "robots.txt unreadable"})
+            problem = web.robots_problem(url) or "unknown cause"
+            trail.append({"url": url, "page_type": "not fetched",
+                          "reason": f"robots.txt unreadable ({problem}): not opened, by caution"})
             return "retry", None, trail
         if access == web.DISALLOWED:
             trail.append({"url": url, "page_type": "not fetched", "reason": "forbidden by robots.txt"})
             return "blocked", url, trail
-        page = render_page(url)
+        page, problem = render_page_with_reason(url)
         if page is None:
-            trail.append({"url": url, "page_type": "not fetched", "reason": "page failed to load"})
+            trail.append({"url": url, "page_type": "not fetched", "reason": f"page failed to load: {problem}"})
             return "retry", None, trail
 
         answer = judge_page_with_retry(company, page)
