@@ -1,37 +1,90 @@
 """The terminal app (Textual), keyboard only. Lot 1: the home screen and the offers table, read only.
 
     python -m job_watch.tui
+
+Colors come from the active Textual theme only (CSS variables, or the same variables resolved for the
+rich text of the screens, drawn again when the theme changes). The theme is chosen in the command
+palette (Ctrl+P) and kept in config.UI_SETTINGS_PATH.
 """
+import json
+
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.color import Color
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
 
 from job_watch import config
 from job_watch.tui.data import HomeNumbers, home_numbers, offer_rows
+from job_watch.tui.format import when
 
 
-def home_text(numbers: HomeNumbers) -> Text:
+def saved_theme(available: set[str]) -> str:
+    """The theme kept in the UI settings, or the default one when missing, unreadable or unknown."""
+    try:
+        name = json.loads(config.UI_SETTINGS_PATH.read_text(encoding="utf-8")).get("theme")
+    except (OSError, ValueError, AttributeError):
+        name = None
+    return name if name in available else config.UI_THEME_DEFAULT
+
+
+def save_theme(name: str) -> None:
+    """Keep the theme for the next launch (only display settings in this file, nothing personal)."""
+    try:
+        settings = json.loads(config.UI_SETTINGS_PATH.read_text(encoding="utf-8"))
+        settings = settings if isinstance(settings, dict) else {}
+    except (OSError, ValueError):
+        settings = {}
+    if settings.get("theme") == name:
+        return
+    settings["theme"] = name
+    config.UI_SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    config.UI_SETTINGS_PATH.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+
+
+def tone(app: App, name: str) -> str:
+    """A color variable of the active theme ("success", "foreground-muted"...) as an opaque hex
+    color for rich text (a transparent color is blended on the theme background)."""
+    color = Color.parse(app.theme_variables[name])
+    if color.a < 1:
+        color = Color.parse(app.theme_variables["background"]) + color
+    return color.hex
+
+
+def match_tone(match: float, blocking: list[str]) -> str | None:
+    """Theme variable of a match percent: error with a blocking gap, success >= 70, warning >= 50."""
+    return "error" if blocking else "success" if match >= 70 else "warning" if match >= 50 else None
+
+
+def home_text(app: App, numbers: HomeNumbers) -> Text:
     """The numbers of the home screen, plain text (titles from the web are never read as markup)."""
-    text = Text()
+    muted, text = tone(app, "foreground-muted"), Text()
     lines = [("Offers in the database", f"{numbers.total}"),
              ("Kept (scored, not rejected)", f"{numbers.kept}"),
              (f"Shown (score >= {config.MIN_SCORE})", f"{numbers.shown}"),
              ("Matched against the profile", f"{numbers.matched} of {numbers.shown}"),
              ("Rejected by the criteria", f"{numbers.rejected}"),
-             ("Last collection", numbers.last_fetched or "-")]
+             ("Last collection", when(numbers.last_fetched))]
     for label, value in lines:
-        text.append(f"  {label:<32}", style="dim")
+        text.append(f"{label:<32}", style=muted)
         text.append(f"{value}\n", style="bold")
-    text.append(f"  {'Best match':<32}", style="dim")
+    text.append(f"{'Best match':<32}", style=muted)
     if numbers.best:
-        best = numbers.best
-        text.append(f"{best.match:.0f}%", style="bold green")
-        text.append(f"  {best.title} @ {best.company}\n")
+        best, name = numbers.best, match_tone(numbers.best.match, numbers.best.blocking)
+        text.append(f"{best.match:.0f}%", style=f"bold {tone(app, name)}" if name else "bold")
+        text.append(f"  {best.title} @ {best.company}")
     else:
-        text.append("-\n", style="bold")
+        text.append("-", style="bold")
     return text
+
+
+def match_cell(app: App, match: float | None, blocking: list[str]) -> Text:
+    if match is None:
+        return Text("-", style=tone(app, "foreground-muted"), justify="right")
+    name = match_tone(match, blocking)
+    return Text(f"{match:.0f}%" + (" !" if blocking else ""), style=tone(app, name) if name else "",
+                justify="right")
 
 
 class HomeScreen(Screen):
@@ -42,16 +95,15 @@ class HomeScreen(Screen):
         yield Static(id="numbers")
         yield Footer()
 
+    def on_mount(self) -> None:
+        self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
+
     def on_screen_resume(self) -> None:
         """Read the numbers again each time the screen is shown."""
-        self.query_one("#numbers", Static).update(home_text(home_numbers()))
+        self.draw()
 
-
-def match_cell(match: float | None, blocking: list[str]) -> Text:
-    if match is None:
-        return Text("-", style="dim")
-    style = "red" if blocking else "green" if match >= 70 else "yellow" if match >= 50 else ""
-    return Text(f"{match:.0f}%" + (" !" if blocking else ""), style=style, justify="right")
+    def draw(self) -> None:
+        self.query_one("#numbers", Static).update(home_text(self.app, home_numbers()))
 
 
 class OffersScreen(Screen):
@@ -60,29 +112,55 @@ class OffersScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         yield Static(id="count")
-        yield DataTable(id="offers", cursor_type="row", zebra_stripes=True)
+        yield DataTable(id="offers", cursor_type="row")
         yield Footer()
 
     def on_mount(self) -> None:
-        rows = offer_rows()
-        table = self.query_one("#offers", DataTable)
-        table.add_columns("Match", "Score", "Title", "Company", "Source", "Seen")
+        self.query_one("#offers", DataTable).add_columns("Match", "Score", "Title", "Company", "Source", "First seen")
+        self.draw()
+        self.query_one("#offers", DataTable).focus()
+        self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
+
+    def draw(self) -> None:
+        """Fill the table (again after a theme change: the match colors come from the theme)."""
+        rows, table = offer_rows(), self.query_one("#offers", DataTable)
+        cursor = table.cursor_row
+        table.clear()
         for row in rows:
-            table.add_row(match_cell(row.match, row.blocking), Text(str(row.score), justify="right"),
-                          Text(row.title), Text(row.company), Text(row.source), Text(row.fetched), key=str(row.id))
+            table.add_row(match_cell(self.app, row.match, row.blocking), Text(str(row.score), justify="right"),
+                          Text(row.title), Text(row.company), Text(row.source), Text(when(row.fetched)),
+                          key=str(row.id))
+        if rows:
+            table.move_cursor(row=min(cursor, len(rows) - 1))
         matched = sum(r.match is not None for r in rows)
-        self.query_one("#count", Static).update(
-            Text(f" {len(rows)} kept offers with score >= {config.MIN_SCORE}, {matched} matched; best match first "
-                 f"(! = blocking gap)", style="dim"))
-        table.focus()
+        self.query_one("#count", Static).update(Text(
+            f"{len(rows)} kept offers with score >= {config.MIN_SCORE}, {matched} matched; best match first "
+            f"(! = blocking gap)"))
 
 
 class JobWatchApp(App):
     TITLE = "job-watch"
     SCREENS = {"home": HomeScreen, "offers": OffersScreen}
+    # Sober look: neutral background, one accent color (focus), thin rounded borders
+    CSS = """
+    Screen { background: $background; }
+    #numbers { height: auto; margin: 1 2; padding: 1 2; background: $surface; border: round $accent 40%; }
+    #count { margin: 1 2 0 2; color: $foreground-muted; }
+    #offers { margin: 0 2 1 2; background: $surface; border: round $accent 40%; }
+    #offers:focus { border: round $accent; }
+    """
+
+    theme_loaded = False
 
     def on_mount(self) -> None:
+        self.theme = saved_theme(set(self.available_themes))
+        self.theme_loaded = True
         self.push_screen("home")
+
+    def watch_theme(self, name: str) -> None:
+        """Keep a theme chosen in the app; never the startup default before the saved one is loaded."""
+        if self.theme_loaded:
+            save_theme(name)
 
 
 def main() -> None:

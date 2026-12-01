@@ -18,6 +18,9 @@ SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEE
 BASE_DIR = Path(__file__).parent.parent
 DB_PATH = BASE_DIR / "data" / "offers.db"
 REGISTRY_PATH = BASE_DIR / "data" / "career_sites.json"
+# Terminal app: display settings chosen in the app (theme), kept between two launches; not personal
+UI_SETTINGS_PATH = BASE_DIR / "data" / "ui_settings.json"
+UI_THEME_DEFAULT = "tokyo-night"
 
 # LLM chain for public web data, the same for every task (triage, list extraction, list agent,
 # criteria, page judge): tried in order, the first one is the preferred one. (provider, model, enabled).

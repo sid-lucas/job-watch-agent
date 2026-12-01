@@ -1,5 +1,9 @@
 """The terminal app, lot 1: home numbers and offers table, read only (temporary databases, no model)."""
 import asyncio
+import json
+import re
+from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -7,7 +11,9 @@ from job_watch import config
 from job_watch.matching import store
 from job_watch.offers import storage
 from job_watch.tui import data
-from job_watch.tui.app import JobWatchApp
+from job_watch.tui import app as tui_app
+from job_watch.tui.app import JobWatchApp, tone
+from job_watch.tui.format import when
 
 
 def _offer(key, company, score, fetched, status="new", source="career_site"):
@@ -20,6 +26,7 @@ def databases(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
     monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
     monkeypatch.setattr(config, "MIN_SCORE", 20)
+    monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
     storage.save_offers([_offer("a", "Bank", 50, "2026-11-01T10:00:00"), _offer("b", "Bank", 40, "2026-11-02T10:00:00"),
                          _offer("c", "Watch", 30, "2026-11-28T09:30:00", source="swissdevjobs"),
                          _offer("d", "Bank", 10, "2026-11-03"), _offer("e", "Bank", 90, "2026-11-04", status="rejected")])
@@ -61,6 +68,7 @@ def test_the_app_shows_home_then_the_offers_table_keyboard_only(databases):
             table = app.screen.query_one("#offers")
             assert table.row_count == 3 and [str(c) for c in table.get_row_at(0)][:3] == ["80%", "40", "Job [b]"]
             assert str(table.get_row_at(1)[0]) == "60% !"                       # blocking gap marked
+            assert str(table.get_row_at(1)[5]) == "28 Nov 2026 · " + when("2026-11-28").split(" · ")[1]
             await pilot.press("escape")
             await pilot.pause()
             assert app.screen.query("#numbers")
@@ -72,3 +80,48 @@ def test_the_app_refuses_a_cloud_model_in_the_match_chain(databases, monkeypatch
     monkeypatch.setattr(config, "MATCH_CHAIN", [("gemini", "gemini-3.1-flash-lite", True)])
     with pytest.raises(llm.CloudModelRefused):
         data.home_numbers()
+
+
+@pytest.mark.parametrize("days, text", [(0, "today"), (1, "yesterday"), (3, "3 days ago"), (7, "1 week ago"),
+                                        (20, "2 weeks ago"), (45, "1 month ago"), (200, "6 months ago"),
+                                        (400, "1 year ago"), (800, "2 years ago")])
+def test_dates_short_and_relative(days, text):
+    today = date(2026, 12, 3)
+    assert when(date.fromordinal(today.toordinal() - days).isoformat() + "T10:00:00", today).endswith(" · " + text)
+    assert when("2026-11-30T09:30:00", today) == "30 Nov 2026 · 3 days ago"
+
+
+def test_dates_missing_unreadable_or_in_the_future():
+    assert when(None) == when("") == when("soon") == "-"
+    assert when("2026-12-10", date(2026, 12, 3)) == "10 Dec 2026"
+
+
+def test_no_color_is_written_in_the_app_code():
+    """Colors come from the theme variables only."""
+    source = Path(tui_app.__file__).read_text(encoding="utf-8")
+    assert not re.search(r"\b(red|green|yellow|blue|cyan|magenta|white|black)\b|#[0-9a-fA-F]{6}\b", source)
+
+
+def test_default_theme_then_the_chosen_one_is_kept_and_colors_follow_it(databases):
+    async def run(expected_theme, new_theme=None):
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            assert app.theme == expected_theme
+            if new_theme:
+                app.theme = new_theme
+                await pilot.pause()
+            await pilot.press("o")
+            await pilot.pause()
+            cell = app.screen.query_one("#offers").get_row_at(0)[0]           # 80%: success
+            assert str(cell.style) == tone(app, "success")
+    asyncio.run(run("tokyo-night", new_theme="nord"))
+    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": "nord"}
+    asyncio.run(run("nord"))
+
+
+def test_an_unknown_or_broken_saved_theme_falls_back_to_the_default(databases):
+    config.UI_SETTINGS_PATH.write_text("{broken", encoding="utf-8")
+    assert tui_app.saved_theme({"tokyo-night", "nord"}) == "tokyo-night"
+    config.UI_SETTINGS_PATH.write_text('{"theme": "nope"}', encoding="utf-8")
+    assert tui_app.saved_theme({"tokyo-night", "nord"}) == "tokyo-night"

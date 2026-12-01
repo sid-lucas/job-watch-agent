@@ -198,6 +198,9 @@ Known limitations:
 - Textual (`job_watch/tui/`), keyboard only, interface in English. Lot 1: the home screen (counts of the database, offers matched, best match, last collection) and the offers table, best match first then score criteria, read only; launched with `python -m job_watch.tui` (`python main.py` will open it, the command-line collection moving to `scripts/collect.py`).
 - What it shows comes from `tui/data.py`, read only, no model call: offers from `offers.db`, the match percent from `data/personal/matching.db` through `matching/store.py`, which checks `MATCH_CHAIN` first. Personal data is shown locally only.
 - Text from the web (titles, companies) is always shown as plain text (`rich.text.Text`), never read as markup.
+- No color is written in the code (a test checks it): only the variables of the active Textual theme (`$accent`, `$surface`, `$success`, `$warning`, `$error`...), in the CSS or resolved for rich text (`tone()`), drawn again when the theme changes. Match percent: error with a blocking gap, success from 70 %, warning from 50 %. Sober look: neutral background, one accent color, thin rounded borders.
+- Theme: `tokyo-night` by default (`config.UI_THEME_DEFAULT`), changed in the command palette (Ctrl+P), kept in `data/ui_settings.json` (`config.UI_SETTINGS_PATH`): display settings only, written by the app, so not in `user_config.py` (a Python file the app must not rewrite) and not in `data/personal/`. A missing, broken or unknown setting falls back to the default.
+- Dates: short and relative everywhere, e.g. `30 Nov 2026 · 3 days ago` (`tui/format.py`).
 
 ## Web access and security
 
