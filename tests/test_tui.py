@@ -78,7 +78,7 @@ def test_the_app_shows_home_then_the_offers_tab_keyboard_only(databases):
             await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
-            assert table.row_count == 3 and [str(c) for c in table.get_row_at(0)][:5] == ["●", "80%", "40", "Bank", "Job [b]"]
+            assert table.row_count == 3 and [str(c).strip() for c in table.get_row_at(0)][:5] == ["●", "80%", "40", "Bank", "Job [b]"]
             assert str(table.get_row_at(1)[1]) == "60% !"                       # blocking gap marked
             assert str(table.get_row_at(1)[7]) == "28 Nov 2026 · " + when("2026-11-28").split(" · ")[1]
             await pilot.press("1")
@@ -1727,7 +1727,7 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
     monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
 
     def marks(table):
-        return [(str(table.get_row_at(i)[0]), str(table.get_row_at(i)[4])) for i in range(table.row_count)]
+        return [(str(table.get_row_at(i)[0]).strip(), str(table.get_row_at(i)[4])) for i in range(table.row_count)]
 
     async def run():
         app = JobWatchApp()
@@ -1961,4 +1961,138 @@ def test_the_proofs_of_the_profile_are_shown_without_markdown(databases, monkeyp
             lines = str(app.screen.query_one("#detail-requirements").render()).splitlines()
             assert lines[1] == "must  covered  IT apprenticeship  — L24 Apprenti informaticien — CFC"
             assert lines[2].strip() == "The line proves it"
+    asyncio.run(run())
+
+
+def test_space_ticks_offers_for_generate_in_memory_only(databases, monkeypatch):
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+
+    def mark(table, row):
+        return str(table.get_row_at(row)[0])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            assert mark(table, 0) == " ●" and app.selection == set()
+            await pilot.press("space")                                           # b ticked, then the next row
+            await pilot.pause()
+            assert mark(table, 0) == "✓●" and table.cursor_row == 1 and len(app.selection) == 1
+            assert str(offers.query_one("#count").render()).endswith("f: active · 1 selected")
+            await pilot.press("space")                                           # c ticked too
+            await pilot.press("up")
+            await pilot.pause()
+            assert "✓ selected for Generate" in str(offers.query_one("#preview-text").render())
+            await pilot.press("5")                                               # kept between tabs
+            await pilot.pause()
+            assert str(app.screen.query_one(".planned").render()).startswith("2 offers selected (Space in Offers).")
+            await pilot.press("2", "space")                                      # untick c (the row selected)
+            await pilot.pause()
+            assert len(app.selection) == 1 and mark(table, 1) == " ●"
+    asyncio.run(run())
+
+    async def again():
+        app = JobWatchApp()                                                      # a new launch: none selected
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            assert app.selection == set() and str(app.screen.query_one("#offers").get_row_at(0)[0]) == " ●"
+    asyncio.run(again())
+
+
+def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(databases, monkeypatch):
+    import threading
+    import time
+    from job_watch.tui import detail
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    holding, release = threading.Event(), threading.Event()
+
+    def match(offer_id, log=None):
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        store.save("Bank", "a", {}, "m", "p", 70.0, [])                         # the offer a matched
+        return ""
+    monkeypatch.setattr(detail, "match_offer", match)
+    monkeypatch.setattr(detail, "offer_steps", lambda offer_id: tui_data.Steps(scored=True, matched=False))
+
+    def row_of(table, title):
+        return next(i for i in range(table.row_count) if str(table.get_row_at(i)[4]) == title)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            table.move_cursor(row=row_of(table, "Job [a]"))                      # a: not matched ("-")
+            await pilot.press("enter", "m")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            await pilot.press("escape")                                          # back to the table meanwhile
+            frames = set()
+            for _ in range(5):
+                await pilot.pause(0.1)
+                row = row_of(table, "Job [a]")
+                frames.add(str(table.get_row_at(row)[1]))                        # the Match column
+            assert frames <= set(SPINNER) and len(frames) > 1                    # it turns, in place of "-"
+            state = str(offers.query_one("#preview-working").render())
+            assert any(state == f"Match: {frame} running…" for frame in SPINNER)  # the preview: its state line
+            assert "Match …" in str(offers.query_one("#preview-text").render())   # the rest drawn once
+            await pilot.press("space")                                           # still ticked meanwhile
+            await pilot.pause(0.2)
+            row = row_of(table, "Job [a]")
+            assert str(table.get_row_at(row)[0]).startswith("✓") and str(table.get_row_at(row)[1]) in SPINNER
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            row = row_of(table, "Job [a]")
+            assert str(table.get_row_at(row)[1]) == "70%" and app.working == {}  # read again: its percent
+    asyncio.run(run())
+
+
+def test_a_turning_row_never_moves_the_scroll_the_cursor_or_the_rows(databases, monkeypatch):
+    """While a row turns, the user scrolls and moves the cursor: nothing moves by itself, and the table
+    is never built again (one cell changes at each frame)."""
+    from job_watch.tui import table as table_module
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    storage.save_offers([_offer(f"x{i}", "Bank", 21 + i % 60, "2026-11-30") for i in range(80)])
+    builds = []
+    real = table_module.OfferTable.draw
+    monkeypatch.setattr(table_module.OfferTable, "draw", lambda self: builds.append(1) or real(self))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            rows = table.row_count
+            await pilot.press(*["down"] * 30)
+            await pilot.pause()
+            app.working[int(table.keys[30])] = "Match"                           # the selected row turns
+            app.working[int(table.keys[60])] = "Docs"                            # and one far below
+            built = len(builds)
+            for scroll in (5, 40, 12):                                           # the wheel, far from the cursor
+                table.scroll_to(y=scroll, animate=False)
+                await pilot.pause()
+                for _ in range(4):
+                    await pilot.pause(0.15)
+                    assert (table.scroll_y, table.cursor_row, table.row_count) == (scroll, 30, rows)
+            await pilot.press("down", "down")
+            for _ in range(4):
+                await pilot.pause(0.15)
+                assert table.cursor_row == 32 and table.row_count == rows
+            assert len(builds) == built                                          # never built again
+            assert str(table.get_row_at(60)[5]) in SPINNER                       # the Docs cell turns
+            table.scroll_to(y=20, animate=False)
+            await pilot.pause()
+            app.working.clear()
+            app.screen.draw()                                                    # read again (an action ended)
+            await pilot.pause()
+            await pilot.pause()
+            assert (table.scroll_y, table.cursor_row, table.row_count) == (20, 32, rows)   # no jump either
     asyncio.run(run())

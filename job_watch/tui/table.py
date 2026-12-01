@@ -17,6 +17,7 @@ from job_watch import config
 # Loading indicator of a run (braille), one frame per tick, in the accent color
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 SPINNER_SECONDS = 0.08
+SPINNER_CELL_SECONDS = 0.15     # the indicator in one cell of a table (a row an action runs on): slower
 
 
 def tone(app: App, name: str, fallback: str = "") -> str:
@@ -123,7 +124,7 @@ class OfferTable(DataTable):
         self.draw()
 
     def draw(self) -> None:
-        cursor = self.cursor_row
+        cursor, scrolled = self.cursor_row, (self.scroll_x, self.scroll_y)
         self.clear(columns=True)
         texts = [i for i, column in enumerate(self.spec) if column.widest]
         others = [i for i, column in enumerate(self.spec) if not column.widest]
@@ -140,5 +141,6 @@ class OfferTable(DataTable):
             self.add_column(column.label, width=width[i], key=column.label)
         for row, key in zip(rows, self.keys):
             self.add_row(*(cut(cell, width[i]) if i in texts else cell for i, cell in enumerate(row)), key=key)
-        if self.rows_data:
-            self.move_cursor(row=min(cursor, len(self.rows_data) - 1))
+        if self.rows_data:                          # the same row and the same scroll: the list never jumps
+            self.move_cursor(row=min(cursor, len(self.rows_data) - 1), scroll=False)
+            self.call_after_refresh(self.scroll_to, x=scrolled[0], y=scrolled[1], animate=False)

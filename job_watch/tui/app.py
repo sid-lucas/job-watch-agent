@@ -19,7 +19,8 @@ from job_watch.tui.data import (VIEWS, HomeNumbers, OfferRow, Preview, home_numb
                                 docs_words, showing_line, toggle_dismissed)
 from job_watch.tui.format import when
 from job_watch.tui.detail import DetailScreen
-from job_watch.tui.table import Column, OfferTable, link_text, match_cell, match_tone, text_widths, tone  # noqa: F401  (text_widths: tests)
+from job_watch.tui.table import (SPINNER, SPINNER_CELL_SECONDS, SPINNER_SECONDS, Column, OfferTable, link_text, match_cell,  # noqa: F401
+                                 match_tone, spinner_cell, text_widths, tone)                        # text_widths: tests
 from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
 from job_watch.tui.quotas import QuotasScreen
 from job_watch.tui.runs import CollectScreen, MatchScreen
@@ -94,7 +95,7 @@ STATUS_WORDS = {"new": ("New: not opened yet", "accent"), "seen": ("Seen", None)
                 "dismissed": ("Dismissed (x to restore)", "warning"), "closed": ("Closed", None)}
 
 
-def preview_text(app: App, found: Preview | None) -> Text:
+def preview_text(app: App, found: Preview | None, selected: bool = False, working: str = "") -> Text:
     """The preview panel: the offer in full (plain text: titles from the web are never markup)."""
     if found is None:
         return Text("No offer selected.", style=tone(app, "foreground-muted", "dim"))
@@ -102,14 +103,26 @@ def preview_text(app: App, found: Preview | None) -> Text:
     text = Text(found.title + "\n", style="bold")
     text.append(" · ".join(part for part in (found.company, found.location, found.source) if part) + "\n", style=muted)
     words, color = STATUS_WORDS.get(found.status, (found.status, None))
-    text.append(words + "\n", style=tone(app, color) if color else muted)
+    text.append(words, style=tone(app, color) if color else muted)
+    if selected:
+        text.append(" · ✓ selected for Generate", style=f"bold {tone(app, 'accent')}")
+    text.append("\n")
+    spinner = Text("…", style=tone(app, "accent"))  # the value being computed (the state line below turns)
     generated = found.generated.cv or found.generated.letter
-    text.append(docs_words(found.generated) + "\n", style=tone(app, "success") if generated else muted)
+    if working == "Docs":                       # an action runs on this offer: its value is being computed
+        text.append("Docs: ")
+        text.append_text(spinner)
+        text.append("\n")
+    else:
+        text.append(docs_words(found.generated) + "\n", style=tone(app, "success") if generated else muted)
     text.append(f"First seen {when(found.fetched)}\n\n", style=muted)
     text.append("Score ")
-    text.append(f"{found.score if found.score is not None else '-'}", style="bold")
+    if working == "Score":
+        text.append_text(spinner)
+    else:
+        text.append(f"{found.score if found.score is not None else '-'}", style="bold")
     text.append("   Match ")
-    text.append_text(match_cell(app, found.match, found.blocking))
+    text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking))
     text.append("\n")
     for gap in found.blocking:
         text.append(f"! {gap}\n", style=tone(app, "error"))
@@ -133,12 +146,14 @@ class OffersScreen(TabScreen):
     COLUMNS = [Column(" "), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
                Column("Title", config.TUI_TITLE_WIDTH), Column("Docs"), Column("Source"), Column("First seen")]
     BINDINGS = [Binding("enter", "open_detail", "Detail", show=True), Binding("l", "open_link", "Open link"),
-                Binding("x", "dismiss", "Dismiss/restore"), Binding("f", "filter", "Filter"),
+                Binding("space", "select", "Select"), Binding("x", "dismiss", "Dismiss/restore"),
+                Binding("f", "filter", "Filter"),
                 Binding("p", "preview", "Preview")]
 
     def __init__(self):
         super().__init__()
         self.preview_shown: bool | None = None      # None: by the width; True / False: chosen with p
+        self.shown: Preview | None = None           # the offer of the preview
         self.view = "active"                        # the filter: active (new and seen), dismissed, all
 
     def body(self) -> ComposeResult:
@@ -147,12 +162,41 @@ class OffersScreen(TabScreen):
             yield OfferTable(self.COLUMNS, id="offers")
             with VerticalScroll(id="preview"):
                 yield Static(id="preview-text")
+                yield Static(id="preview-working")
                 yield Static(id="preview-link", classes="link-line")
 
     def on_mount(self) -> None:
         self.draw()
         self.query_one("#offers", OfferTable).focus()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self.draw())
+        self.tick = 0
+        self.set_interval(SPINNER_CELL_SECONDS, self.spin_working)
+
+    def spin_working(self) -> None:
+        """The offers an action runs on (app.working): the loading indicator in the column of the value
+        being computed, in place of its value; the first column (✓ ●) never changes."""
+        if not self.app.working:
+            return
+        self.tick += 1
+        table = self.query_one("#offers", OfferTable)
+        for offer_id, column in self.app.working.items():           # one cell each: never the table
+            if str(offer_id) in table.keys:
+                table.set_cell(str(offer_id), column, spinner_cell(self.app, self.tick))
+        self.show_working()
+
+    def show_working(self) -> None:
+        """The state line of the preview (its only line drawn at each frame): "Match: ⠋ running…"."""
+        line = self.query_one("#preview-working", Static)
+        column = self.app.working.get(self.selected(), "") if self.selected() is not None else ""
+        line.display = bool(column)
+        if column:
+            line.update(Text(f"{column}: ") + Text(SPINNER[self.tick % len(SPINNER)], style=tone(self.app, "accent"))
+                        + Text(" running…", style=tone(self.app, "foreground-muted", "dim")))
+
+    def task_changed(self) -> None:
+        """A task started or ended: the rows read again (the value computed shows)."""
+        super().task_changed()
+        self.draw()
 
     def on_resize(self) -> None:
         self.place_preview()
@@ -181,7 +225,11 @@ class OffersScreen(TabScreen):
         if not self.query_one("#preview").display:
             return
         found = preview(self.selected()) if self.selected() is not None else None
-        self.query_one("#preview-text", Static).update(preview_text(self.app, found))
+        self.shown = found                          # kept for the indicator (no read at each frame)
+        self.query_one("#preview-text", Static).update(
+            preview_text(self.app, found, selected=self.selected() in self.app.selection,
+                         working=self.app.working.get(self.selected(), "")))
+        self.show_working()
         self.query_one("#preview-link", Static).update(link_text(found.link if found else "", self.app))
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
@@ -192,6 +240,18 @@ class OffersScreen(TabScreen):
     def action_open_detail(self) -> None:
         if self.selected() is not None:
             self.app.push_screen(DetailScreen(self.selected()))
+
+    def action_select(self) -> None:
+        """Space: tick or untick the selected offer for the Generate tab (in memory only), then go to the
+        next row."""
+        offer_id = self.selected()
+        if offer_id is None:
+            return
+        self.app.selection ^= {offer_id}
+        table = self.query_one("#offers", OfferTable)
+        row = table.cursor_row
+        self.draw()
+        table.move_cursor(row=min(row + 1, table.row_count - 1))
 
     def action_dismiss(self) -> None:
         """x: dismiss the selected offer, or restore it; the selection stays at the same place."""
@@ -225,10 +285,13 @@ class OffersScreen(TabScreen):
         rows = in_view(every, self.view)
         muted = tone(self.app, "foreground-muted", "dim")
 
+        selection = self.app.selection
+
         def cells(row, relative_only):
-            """A new offer (never opened) marked with ●; a dismissed one greyed (shown by the filter)."""
+            """Selected for Generate: ✓; a new offer (never opened): ●; a dismissed one greyed (the filter)."""
             grey = muted if row.status == "dismissed" else ""
-            new = Text("●", style=tone(self.app, "accent")) if row.status == "new" else Text("")
+            new = Text("✓" if row.id in selection else " ", style=f"bold {tone(self.app, 'accent')}")
+            new.append("●" if row.status == "new" else " ", style=tone(self.app, "accent"))
             match = Text("-", style=muted, justify="right") if grey else match_cell(self.app, row.match, row.blocking)
             return (new, match, Text(str(row.score), style=grey, justify="right"), Text(row.company, style=grey),
                     Text(row.title, style=grey), Text(row.docs, style=grey or tone(self.app, "success")),
@@ -238,8 +301,9 @@ class OffersScreen(TabScreen):
                                                    narrow_rows=[cells(r, True) for r in rows])
         matched = sum(r.match is not None for r in rows)
         dismissed = sum(r.status == "dismissed" for r in every)
+        selected = f" · {len(selection)} selected" if selection else ""
         self.query_one("#count", Static).update(Text(               # one line, cut in a narrow terminal
-            showing_line(len(rows), matched, self.view, dismissed), no_wrap=True, overflow="ellipsis"))
+            showing_line(len(rows), matched, self.view, dismissed) + selected, no_wrap=True, overflow="ellipsis"))
         self.place_preview()
         self.show_preview()
 
@@ -255,6 +319,11 @@ class PlannedScreen(TabScreen):
 class GenerateScreen(PlannedScreen):
     GEMINI_CHAIN = "LETTER_PUBLIC_CHAIN"        # the public texts of the letter
     TAB, PLANNED = "generate", "CV and cover letter for the selected offers (coming later)."
+
+    def on_screen_resume(self) -> None:
+        count = len(self.app.selection)
+        self.query_one(".planned", Static).update(Text(
+            f"{count} {'offer' if count == 1 else 'offers'} selected (Space in Offers). {self.PLANNED}"))
 
 
 
@@ -300,6 +369,7 @@ class JobWatchApp(App):
     #preview { width: 40%; height: 1fr; margin-left: 1; padding: 0 1; background: $surface;
                border: round $accent 40%; }
     .link-line { height: 1; margin-top: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+    #preview-working { height: 1; display: none; }
     #detail-body { height: 1fr; margin: 1 2 0 2; padding: 0 1; background: $surface; border: round $accent 40%; }
     #detail-body:focus { border: round $accent; }
     .detail-section { height: auto; margin-top: 1; }
@@ -334,6 +404,11 @@ class JobWatchApp(App):
     task: str | None = None         # the long task running ("collect", "match"): one at a time in the app
     task_done = 0                   # its progress, for the task bar of every tab
     task_total = 0
+
+    def __init__(self):
+        super().__init__()
+        self.selection: set[int] = set()        # offers ticked for the Generate tab (ids), in memory only
+        self.working: dict[int, str] = {}       # offers an action runs on -> the column being computed
 
     def on_mount(self) -> None:
         self.theme = saved_theme(set(self.available_themes))

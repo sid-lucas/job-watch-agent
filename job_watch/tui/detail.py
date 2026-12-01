@@ -107,6 +107,7 @@ class DetailScreen(TabScreen):
             return
         task = {"score": "score-offer", "match": "match-offer"}.get(action, "generate")
         self.running, self.stage = action, {"score": "Scoring", "match": "Matching"}.get(action, "Generating") + "…"
+        self.app.working[self.offer_id] = {"score": "Score", "match": "Match"}.get(action, "Docs")   # its row in Offers
         self.app.set_task(task, 1)
         self.query_one("#detail-progress", Static).update("")
         self.run_worker(lambda: self.act_worker(action), thread=True, exclusive=True, group="detail")
@@ -146,6 +147,7 @@ class DetailScreen(TabScreen):
 
     def act_done(self, message: str, ok: bool) -> None:
         self.running = ""
+        self.app.working.pop(self.offer_id, None)       # before the task ends: the rows are read again then
         self.app.set_task(None)
         self.draw()
         self.query_one("#detail-progress", Static).update(
