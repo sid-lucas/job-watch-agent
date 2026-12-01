@@ -5,6 +5,10 @@ the item in progress first, with the loading indicator, then one row per finishe
 - Collect: the collection of scripts/collect.py (RSS feeds, career sites), the sources and the companies
   ticked here (in memory only); one row per feed, company and step; stopped after the current company on request, what was collected is
   still saved. Written to the run journal (public run information), which is closed at its end.
+- Generate: the CV, the letter or both of every offer ticked in Offers (Space), one after the other;
+  an offer not matched is skipped ("Match first"), an offer whose documents asked are all written is
+  skipped ("Already generated"); stopped after the current offer on request. The row of the offer
+  being written turns in the Offers table too (app.working).
 - Match: the offers waiting to be matched (score of at least MIN_SCORE, not matched yet), best score
   first, compared with the profile (local models only); stopped after the current offer on request. Its lines and results hold personal data: shown here only, never written to the
   run journal.
@@ -30,11 +34,15 @@ from job_watch.offers.graph import build_graph, planned_steps
 from job_watch.registry.store import load_registry
 from job_watch.tui.add_company import AddCompanyScreen
 from job_watch.tui.companies import CompaniesScreen
+from job_watch.tui.data import QueueItem, docs_mark, generate_documents, queue_items, to_make
 from job_watch.tui.table import SPINNER_SECONDS, Column, OfferTable, match_cell, spinner_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
 COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
            Column("Time"), Column("Note", config.TUI_NOTE_WIDTH)]
+GENERATE_COLUMNS = [Column("State"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
+                    Column("Time"), Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]       # a long note, as in Collect
+WHAT_WORDS = {"cv": "CV", "letter": "Letter", "both": "CV and letter"}
 COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time"),
                    Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]
 # Steps of a collection after the sources: no row in the table, said on the progress line
@@ -558,3 +566,154 @@ class MatchScreen(RunScreen):
             line += f"; {self.without_text} without ad text cannot be matched"
         self.query_one("#run-what", Static).update(Text(
             f"{line}\nm  Match them, best score first, against your profile (local models only)"))
+
+
+class GenerateScreen(RunScreen):
+    TAB, KIND, COLUMNS, STOP_AFTER = "generate", "queue", GENERATE_COLUMNS, "offer"
+    GEMINI_CHAIN = "LETTER_PUBLIC_CHAIN"        # the public texts of the letter (the rest is local)
+    START_ACTIONS = ("cv", "letter", "both")
+    BINDINGS = [Binding("v", "cv", "CV only"), Binding("t", "letter", "Letter only"),
+                Binding("b", "both", "CV and letter"), Binding("s", "stop", "Stop after this offer")]
+
+    def __init__(self):
+        super().__init__()
+        self.items: list[QueueItem] = []        # the offers ticked, as read last
+        self.results: dict[int, tuple[str, str, float]] = {}    # finished: offer id -> (state, note, seconds)
+        self.waiting: list[int] = []            # the offers still to write in this run, in order
+        self.started = 0.0
+
+    def reset(self) -> None:
+        self.current, self.results, self.waiting = None, {}, []
+
+    def on_screen_resume(self) -> None:
+        if not self.running:
+            self.show_what()                    # the selection may have changed in Offers
+            self.draw_results()
+        super().on_screen_resume()
+
+    def nothing_to_do(self) -> str:
+        if not self.items:
+            return "Nothing selected: tick offers in Offers (Space)."
+        if not any(item.matched for item in self.items):
+            return "No offer selected is matched: Match first."
+        return ""
+
+    def action_cv(self) -> None:
+        self.run_queue("cv")
+
+    def action_letter(self) -> None:
+        self.run_queue("letter")
+
+    def action_both(self) -> None:
+        self.run_queue("both")
+
+    def run_queue(self, what: str) -> None:
+        """The skips first (not matched, already written), then the others one by one in a worker thread."""
+        if self.app.task or self.reason():
+            return
+        self.show_what()
+        plan = [(item, None if not item.matched else to_make(what, item.generated)) for item in self.items]
+        to_run = [(item, make) for item, make in plan if make]
+        self.start(len(to_run), f"Writing {WHAT_WORDS[what]} for {len(to_run)} offers...",
+                   lambda: self.worker(to_run))
+        for item, make in plan:
+            if not item.matched:
+                self.results[item.id] = ("–", "Match first", 0.0)
+            elif make is None:
+                self.results[item.id] = ("–", f"Already generated ({docs_mark(item.generated)})", 0.0)
+        self.waiting = [item.id for item, _ in to_run]
+        self.draw_results()
+
+    def worker(self, to_run: list) -> None:
+        call = self.app.call_from_thread
+        with report.echo_to(lambda line: call(self.add_line, line)):
+            for index, (item, make) in enumerate(to_run):
+                if self.stop_requested.is_set():
+                    break
+                call(self.offer_started, index, len(to_run), item)
+                start = time.monotonic()
+                try:
+                    done = generate_documents(item.id, make, log=lambda line: call(self.add_line, line))
+                    failures = [f for f in (done.failure, f"CV: {done.cv_failure}" if done.cv_failure else "",
+                                            f"letter: {done.letter_failure}" if done.letter_failure else "") if f]
+                    holes = f" · {done.holes} text(s) to write by hand" if done.holes else ""
+                    result = ("✗", "; ".join(failures)) if failures else ("✓", f"{WHAT_WORDS[make]} written{holes}")
+                except Exception as error:      # one offer must not stop the others
+                    result = ("✗", f"{type(error).__name__}: {error}")
+                call(self.offer_done, item, result, time.monotonic() - start)
+        call(self.finished)
+
+    def offer_started(self, index: int, total: int, item: QueueItem) -> None:
+        self.current, self.started = item, time.monotonic()
+        self.app.working[item.id] = "Docs"          # its row turns in the Offers table too
+        if not self.stop_requested.is_set():
+            self.query_one("#run-now", Static).update(Text(f"Writing offer {index + 1} of {total}"))
+        self.draw_results()
+
+    def offer_done(self, item: QueueItem, result: tuple[str, str], seconds: float) -> None:
+        self.app.working.pop(item.id, None)
+        if hasattr(self.app.screen, "refresh_row"):  # Offers shown: its row read again, alone
+            self.app.screen.refresh_row(item.id)
+        self.results[item.id] = (*result, seconds)
+        self.waiting = [offer_id for offer_id in self.waiting if offer_id != item.id]
+        self.current = None
+        self.advance()
+        self.draw_results()
+
+    def finished(self) -> None:
+        written = sum(state == "✓" for state, _, _ in self.results.values())
+        failed = sum(state == "✗" for state, _, _ in self.results.values())
+        not_matched = sum(note == "Match first" for _, note, _ in self.results.values())
+        already = sum(note.startswith("Already generated") for _, note, _ in self.results.values())
+        summary = (f"{written} written, {failed} failed, skipped: {not_matched} not matched, "
+                   f"{already} already generated")
+        if self.stop_requested.is_set() and self.waiting:
+            self.end(f"Stopped after the current offer: {summary}; {len(self.waiting)} not written.")
+        else:
+            self.end(f"Done: {summary}.")
+        self.show_what()
+
+    def current_start(self) -> float:
+        return self.started
+
+    def draw_results(self) -> None:
+        """The offer being written first (indicator, time so far), the finished ones, then the others:
+        waiting, or (before a run) where each stands."""
+        muted, by_id = tone(self.app, "foreground-muted", "dim"), {item.id: item for item in self.items}
+        rows, keys = [], []
+        if self.current is not None:
+            rows.append((spinner_cell(self.app, self.tick), self.current.company, self.current.title,
+                         duration(time.monotonic() - self.started), "writing..."))
+            keys.append("current")
+        for offer_id, (state, note, seconds) in self.results.items():
+            item = by_id.get(offer_id)
+            if item is None:
+                continue
+            color = {"✓": "success", "✗": "error"}.get(state)
+            rows.append((Text(state, style=tone(self.app, color) if color else muted, justify="right"),
+                         item.company, item.title, duration(seconds) if seconds else Text(""), note))
+            keys.append(str(offer_id))
+        for item in self.items:
+            if item.id in self.results or (self.current is not None and item.id == self.current.id):
+                continue
+            if self.running:
+                note = "waiting"
+            elif not item.matched:
+                note = "Match first"
+            else:
+                note = f"{docs_mark(item.generated)} written" if docs_mark(item.generated) else "ready"
+            rows.append((Text("·", style=muted, justify="right"), item.company, item.title, Text(""), note))
+            keys.append(str(item.id))
+        self.query_one("#run-results", OfferTable).show(rows, keys)
+
+    def show_what(self) -> None:
+        """The offers ticked in Offers, read again (each time the tab is shown)."""
+        if not self.running:
+            self.items = queue_items(self.app.selection)
+        matched = sum(item.matched for item in self.items)
+        count = len(self.items)
+        self.query_one("#run-what", Static).update(Text(
+            f"{count} {'offer' if count == 1 else 'offers'} selected (Space in Offers): {matched} matched, "
+            f"{count - matched} not matched (Match first)\n"
+            f"v  CV only   t  Letter only   b  CV and letter, for every matched offer (the documents already "
+            f"written are skipped)"))

@@ -24,7 +24,7 @@ from job_watch.tui.table import (SPINNER, SPINNER_CELL_SECONDS, SPINNER_SECONDS,
                                  match_tone, spinner_cell, text_widths, tone)                        # text_widths: tests
 from job_watch.tui.tabs import TABS, TabBar, TabLabel, TabScreen  # noqa: F401  (TabBar, TabLabel: tests)
 from job_watch.tui.quotas import QuotasScreen
-from job_watch.tui.runs import CollectScreen, MatchScreen
+from job_watch.tui.runs import CollectScreen, GenerateScreen, MatchScreen
 
 
 def saved_theme(available: set[str]) -> str:
@@ -344,26 +344,6 @@ class OffersScreen(TabScreen):
             self.show_preview()
 
 
-class PlannedScreen(TabScreen):
-    """A tab not built yet: says what it will hold."""
-    PLANNED = ""
-
-    def body(self) -> ComposeResult:
-        yield Static(self.PLANNED, classes="planned")
-
-
-class GenerateScreen(PlannedScreen):
-    GEMINI_CHAIN = "LETTER_PUBLIC_CHAIN"        # the public texts of the letter
-    TAB, PLANNED = "generate", "CV and cover letter for the selected offers (coming later)."
-
-    def on_screen_resume(self) -> None:
-        count = len(self.app.selection)
-        self.query_one(".planned", Static).update(Text(
-            f"{count} {'offer' if count == 1 else 'offers'} selected (Space in Offers). {self.PLANNED}"))
-
-
-
-
 class JobWatchApp(App):
     TITLE = "job-watch"
     # One mode per tab, each with its own stack of screens: a screen opened on top (offer detail,
@@ -410,7 +390,6 @@ class JobWatchApp(App):
     #detail-body:focus { border: round $accent; }
     .detail-section { height: auto; margin-top: 1; }
     #offers:focus { border: round $accent; }
-    .planned { height: 1fr; margin: 1 2; color: $foreground-muted; }
     .run-head { height: auto; margin: 1 2 0 2; }
     .run-blocked { height: auto; margin: 0 2; }
     .run-summary { height: auto; margin: 0 2; }

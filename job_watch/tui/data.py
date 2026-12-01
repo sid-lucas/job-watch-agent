@@ -248,3 +248,35 @@ def match_offer(offer_id: int, log=None) -> str:
 def generate_documents(offer_id: int, what: What, log=None) -> Generation:
     """The CV, the letter or both (application/run.py: the app never holds the profile or the catalog)."""
     return generate(offer_id, what, log=log)
+
+
+class QueueItem(BaseModel):
+    """An offer ticked for the Generate tab, and where it stands."""
+    id: int
+    company: str
+    title: str
+    matched: bool                               # its stored match usable: needed to write its CV and letter
+    generated: Generated = Generated()
+
+
+def queue_items(offer_ids: set[int]) -> list[QueueItem]:
+    """The offers ticked (still stored), best match first, as in the Offers table."""
+    matched = scores()
+    items = []
+    for offer_id in offer_ids:
+        offer = storage.offer_by_id(offer_id)
+        if offer is None:
+            continue
+        steps = offer_steps(offer_id)
+        items.append((matched.get((offer["company"], offer["key"]), (-1.0, []))[0] or -1.0,
+                      QueueItem(id=offer_id, company=offer["company"], title=offer["title"],
+                                matched=bool(steps and steps.matched), generated=generated_for([offer])[0])))
+    return [item for _, item in sorted(items, key=lambda pair: (-pair[0], pair[1].title))]
+
+
+def to_make(what: What, generated: Generated) -> What | None:
+    """The documents asked that are not written yet ("both" with a CV already written: the letter only);
+    None when every one asked is already written."""
+    missing = [doc for doc in (("cv", "letter") if what == "both" else (what,))
+               if not (generated.cv if doc == "cv" else generated.letter)]
+    return None if not missing else "both" if len(missing) == 2 else missing[0]

@@ -1987,7 +1987,7 @@ def test_space_ticks_offers_for_generate_in_memory_only(databases, monkeypatch):
             assert "✓ selected for Generate" in str(offers.query_one("#preview-text").render())
             await pilot.press("5")                                               # kept between tabs
             await pilot.pause()
-            assert str(app.screen.query_one(".planned").render()).startswith("2 offers selected (Space in Offers).")
+            assert str(app.screen.query_one("#run-what").render()).startswith("2 offers selected (Space in Offers):")
             await pilot.press("2", "space")                                      # untick c (the row selected)
             await pilot.pause()
             assert len(app.selection) == 1 and mark(table, 1) == " ●"
@@ -2143,4 +2143,125 @@ def test_space_and_one_row_changes_never_build_the_table_again(databases, monkey
             await pilot.press("x")                                               # dismissed: it leaves the view
             await pilot.pause()
             assert len(builds) == built + 1 and table.row_count == rows - 1
+    asyncio.run(run())
+
+
+def test_what_is_left_to_write_for_an_offer():
+    from job_watch.application.document import Generated
+    none, cv, both = Generated(), Generated(folder="f", cv=True), Generated(folder="f", cv=True, letter=True)
+    assert tui_data.to_make("both", none) == "both" and tui_data.to_make("both", cv) == "letter"
+    assert tui_data.to_make("cv", cv) is None and tui_data.to_make("letter", cv) == "letter"
+    assert tui_data.to_make("both", both) is None and tui_data.to_make("cv", none) == "cv"
+
+
+def _queue(monkeypatch, gate=None):
+    """Four offers ticked: ready, already written, the CV only written, not matched; a fake writing."""
+    import threading
+    from job_watch.application.document import Generated
+    from job_watch.application.run import Generation
+    from job_watch.tui import runs
+    ids = {r.title: r.id for r in tui_data.offer_rows()}                       # Job [b], [c], [a]
+    items = [tui_data.QueueItem(id=ids["Job [b]"], company="Bank", title="Job [b]", matched=True),
+             tui_data.QueueItem(id=ids["Job [c]"], company="Watch", title="Job [c]", matched=True,
+                                generated=Generated(folder="f", cv=True, letter=True)),
+             tui_data.QueueItem(id=ids["Job [a]"], company="Bank", title="Job [a]", matched=True,
+                                generated=Generated(folder="f", cv=True)),
+             tui_data.QueueItem(id=99, company="Lab", title="Job [z]", matched=False)]
+    monkeypatch.setattr(runs, "queue_items", lambda selection: [i for i in items if i.id in selection or i.id == 99])
+    written = []
+
+    def generate(offer_id, what, log=None):
+        written.append((offer_id, what))
+        log(f"writing {what}")
+        if gate:
+            gate(offer_id)
+        return Generation(folder="f", holes=1 if what == "letter" else 0)
+    monkeypatch.setattr(runs, "generate_documents", generate)
+    return ids, written
+
+
+def test_generate_with_nothing_selected_is_greyed_with_the_reason(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("5")
+            await pilot.pause()
+            screen = app.screen
+            assert str(screen.query_one("#run-what").render()).startswith("0 offers selected (Space in Offers)")
+            assert screen.check_action("both", ()) is None
+            assert str(screen.query_one("#run-blocked").render()) == "Nothing selected: tick offers in Offers (Space)."
+            await pilot.press("b")
+            await pilot.pause()
+            assert [n.message for n in app._notifications] == ["Nothing selected: tick offers in Offers (Space)."]
+    asyncio.run(run())
+
+
+def test_generate_writes_the_selection_one_by_one_and_skips_with_the_reason(databases, monkeypatch):
+    ids, written = _queue(monkeypatch)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            app.selection = {ids["Job [b]"], ids["Job [c]"], ids["Job [a]"]}
+            await pilot.press("5")
+            await pilot.pause()
+            screen = app.screen
+            table = screen.query_one("#run-results")
+            notes = [str(table.get_row_at(i)[4]) for i in range(table.row_count)]
+            assert notes == ["ready", "CV · L written", "CV written", "Match first"]     # before a run
+            await pilot.press("b")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert written == [(ids["Job [b]"], "both"), (ids["Job [a]"], "letter")]   # only what is missing
+            rows = {str(table.get_row_at(i)[2]): (str(table.get_row_at(i)[0]), str(table.get_row_at(i)[4]))
+                    for i in range(table.row_count)}
+            assert rows == {"Job [z]": ("–", "Match first"), "Job [c]": ("–", "Already generated (CV · L)"),
+                            "Job [b]": ("✓", "CV and letter written"),
+                            "Job [a]": ("✓", "Letter written · 1 text(s) to write by hand")}
+            assert str(screen.query_one("#run-now").render()) == \
+                "Done: 2 written, 0 failed, skipped: 1 not matched, 1 already generated."
+            assert app.task is None and app.working == {}
+    asyncio.run(run())
+
+
+def test_generate_turns_the_row_in_offers_and_stops_after_the_current_offer(databases, monkeypatch):
+    import threading
+    import time
+    holding, release = threading.Event(), threading.Event()
+
+    def gate(offer_id):
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    ids, written = _queue(monkeypatch, gate)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            app.selection = {ids["Job [b]"], ids["Job [a]"]}
+            await pilot.press("5")
+            await pilot.pause()
+            generate = app.screen
+            await pilot.press("b")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            assert app.task == "queue" and app.working == {ids["Job [b]"]: "Docs"}
+            await pilot.press("2")                                               # Offers meanwhile
+            frames = set()
+            for _ in range(4):
+                await pilot.pause(0.15)
+                offers = app.screen.query_one("#offers")
+                row = next(i for i in range(offers.row_count) if str(offers.get_row_at(i)[4]) == "Job [b]")
+                frames.add(str(offers.get_row_at(row)[5]))                       # the Docs column turns
+            assert frames <= set(SPINNER) and len(frames) > 1
+            await pilot.press("5")
+            await pilot.press("s")                                               # stop after the current offer
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert written == [(ids["Job [b]"], "both")]                          # a not written
+            assert str(generate.query_one("#run-now").render()).startswith("Stopped after the current offer:")
+            assert str(generate.query_one("#run-now").render()).endswith("; 1 not written.")
+            assert app.working == {} and app.task is None
     asyncio.run(run())
