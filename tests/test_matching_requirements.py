@@ -26,10 +26,18 @@ def item(quote, label, kind="must", category="skill", options=(), min_years=None
 LOCAL_ONLY = [("ollama", "qwen3:8b")]
 
 
+def use_chain(monkeypatch, models):
+    """The enabled models seen by req: the whole chain (llm_chain, for its local part) and its cloud
+    part (cloud_models), so that both parts of the extraction see the same models."""
+    monkeypatch.setattr(req, "llm_chain", lambda chain=None: models)
+    monkeypatch.setattr(req, "cloud_models",
+                        lambda chain=None: tuple((p, m) for p, m in models if p not in config.LOCAL_PROVIDERS))
+
+
 def fake_calls(monkeypatch, items, draft="must ; skill ; Python ; \"Strong Python skills\"", fail=None):
     """Only the local model in MODEL_CHAIN; req.local_call replaced: the draft, then the JSON list.
     fail: {call number: reason} of failed calls."""
-    monkeypatch.setattr(req, "llm_chain", lambda chain=None: LOCAL_ONLY)
+    use_chain(monkeypatch, LOCAL_ONLY)
     seen = []
     def local_call(messages, max_tokens, timeout, think=False, schema=None, chain=None):
         seen.append({"messages": messages, "think": think, "schema": schema, "max_tokens": max_tokens,
@@ -43,7 +51,7 @@ def fake_calls(monkeypatch, items, draft="must ; skill ; Python ; \"Strong Pytho
 
 def fake_cloud(monkeypatch, reply):
     """A cloud model first in MODEL_CHAIN, answering `reply` (None: every cloud model failed)."""
-    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "g"), *LOCAL_ONLY])
+    use_chain(monkeypatch, [("gemini", "g"), *LOCAL_ONLY])
     monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
     seen = []
     class Chain:
@@ -64,7 +72,7 @@ def test_public_ad_goes_to_the_cloud_models_in_one_structured_call(monkeypatch):
     seen = fake_cloud(monkeypatch, req.Requirements(requirements=[
         req.Requirement(**item("Strong Python skills", "Python"))]))
     local = fake_calls(monkeypatch, [])
-    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "g"), *LOCAL_ONLY])
+    use_chain(monkeypatch, [("gemini", "g"), *LOCAL_ONLY])
     extraction = req.extract_requirements(OFFER)
     assert [r.label for r in extraction.requirements] == ["Python"] and extraction.raw[0]["label"] == "Python"
     assert seen[0] == (("gemini", "g"),) and local == []                 # cloud models only, no local call
@@ -74,7 +82,7 @@ def test_public_ad_goes_to_the_cloud_models_in_one_structured_call(monkeypatch):
 def test_every_cloud_model_failed_falls_back_to_the_local_model(monkeypatch):
     cloud = fake_cloud(monkeypatch, None)            # one pass on the cloud chain, no second one
     local = fake_calls(monkeypatch, [item("Strong Python skills", "Python")])
-    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "g"), *LOCAL_ONLY])
+    use_chain(monkeypatch, [("gemini", "g"), *LOCAL_ONLY])
     assert [r.label for r in req.extract_requirements(OFFER).requirements] == ["Python"]
     assert len(local) == 2 and local[0]["chain"] == [("ollama", "qwen3:8b", True)]
     assert [m for m in cloud if isinstance(m, list)] and len([m for m in cloud if isinstance(m, list)]) == 1
@@ -367,7 +375,7 @@ def test_fewer_than_five_requirements_from_the_focus_are_extracted_again_on_the_
         return [item("Strong Python skills", "Python"), item("At least 3 years in a SOC", "3 years in a SOC",
                                                              category="experience", min_years=3)], "gemini:a"
     monkeypatch.setattr(req, "_ask_cloud", ask)
-    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "a")])
+    use_chain(monkeypatch, [("gemini", "a")])
     monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
     lines = []
     extraction = req.extract_requirements(OfferInput(company="Bank", title="SOC Analyst", ad=FULL_AD), log=lines.append)
@@ -378,7 +386,7 @@ def test_fewer_than_five_requirements_from_the_focus_are_extracted_again_on_the_
 
 def test_the_local_path_also_extracts_again_on_the_whole_ad(monkeypatch):
     monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", True)
-    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("ollama", "qwen3:8b")])
+    use_chain(monkeypatch, [("ollama", "qwen3:8b")])
     asked = []
     def ask_local(offer_prompt, log, chain):
         asked.append(offer_prompt)
@@ -433,7 +441,7 @@ def test_union_asks_the_next_cloud_model_and_merges(monkeypatch):
         asked.append(models)
         return replies[models[0][1]], f"gemini:{models[0][1]}"
     monkeypatch.setattr(req, "_ask_cloud", ask)
-    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "a"), ("gemini", "b"), *LOCAL_ONLY])
+    use_chain(monkeypatch, [("gemini", "a"), ("gemini", "b"), *LOCAL_ONLY])
     monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
     extraction = req.extract_requirements(OFFER)
     assert asked == [(("gemini", "a"), ("gemini", "b")), (("gemini", "b"),)]
@@ -450,7 +458,7 @@ def test_missed_pass_asks_the_same_model_with_the_list(monkeypatch):
             return [item("Strong Python skills", "Python")], "gemini:a"
         return [item("German is a plus", "German", kind="nice"), item("Strong Python skills", "Python")], "gemini:a"
     monkeypatch.setattr(req, "_ask_cloud", ask)
-    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("gemini", "a"), ("gemini", "b")])
+    use_chain(monkeypatch, [("gemini", "a"), ("gemini", "b")])
     monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
     extraction = req.extract_requirements(OFFER)
     assert asked[1][0] == (("gemini", "a"),) and "<extracted>" in asked[1][1] and "Python" in asked[1][1]

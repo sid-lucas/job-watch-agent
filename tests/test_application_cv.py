@@ -351,7 +351,8 @@ def test_step_3_code_has_no_way_to_a_cloud_model():
     personal data; every other model call of step 3 is local_call on MATCH_CHAIN or LETTER_LOCAL_CHAIN."""
     import ast
     root = config.BASE_DIR
-    cloud = {"structured_llm", "tool_llm", "call_with_retry", "_client", "llm_chain", "_chain", "attempts_logged"}
+    cloud = {"structured_llm", "tool_llm", "call_with_retry", "_client", "llm_chain", "cloud_models", "_chain",
+             "attempts_logged"}
     personal = ("job_watch.matching", "job_watch.application.catalog", "job_watch.application.cv",
                 "job_watch.application.letter_texts", "job_watch.application.letter")
     for path in [*sorted((root / "job_watch" / "application").glob("*.py")), root / "scripts" / "apply.py"]:

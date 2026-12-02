@@ -308,11 +308,17 @@ def llm_chain(chain: list[tuple[str, str, bool]] | None = None) -> list[tuple[st
     return found
 
 
+def cloud_models(chain: list[tuple[str, str, bool]] | None = None) -> tuple[tuple[str, str], ...]:
+    """The cloud models of a chain (config.MODEL_CHAIN by default), as llm_chain gives them (enabled,
+    LLM_ONLY applied), in their order: the part of a chain tried before its local fallback."""
+    return tuple((p, m) for p, m in llm_chain(chain) if p not in config.LOCAL_PROVIDERS)
+
+
 def only_local_left(chain: list[tuple[str, str, bool]] | None = None) -> bool:
     """True when every cloud model of the chain (config.MODEL_CHAIN by default) is skipped for the
     rest of the run (daily quota spent, key refused): only local models can still answer."""
     with _calls_lock:
-        return all(f"{p}:{m}" in _unavailable for p, m in llm_chain(chain) if p not in config.LOCAL_PROVIDERS)
+        return all(f"{p}:{m}" in _unavailable for p, m in cloud_models(chain))
 
 
 @cache

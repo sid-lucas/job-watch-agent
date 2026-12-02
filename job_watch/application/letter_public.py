@@ -26,7 +26,7 @@ from job_watch.application import letter_checks as checks
 from job_watch.application.letter_checks import TextCheck, Written, max_tokens, sampling, write_with_checks
 from job_watch.application.letter_lang import LetterLanguage, PublicExample
 from job_watch.list_agent.tools import _untrusted
-from job_watch.llm import LocalCallFailed, attempts_logged, calls_since, llm_chain, local_call, model_calls, \
+from job_watch.llm import LocalCallFailed, attempts_logged, calls_since, cloud_models, local_call, model_calls, \
     only_local_left, structured_llm
 
 COMPANY, GROWTH = "COMPANY_PARAGRAPH", "GROWTH_SENTENCE"
@@ -131,7 +131,7 @@ def ask(messages: list, number: int, log: Callable[[str], None]) -> tuple[dict, 
     """(raw answer, model): the cloud models of LETTER_PUBLIC_CHAIN in one pass, then its local ones.
     Raises LocalCallFailed when every model failed."""
     chain, options = config.LETTER_PUBLIC_CHAIN, sampling(number)
-    cloud = tuple((p, m) for p, m in llm_chain(chain) if p not in config.LOCAL_PROVIDERS)
+    cloud = cloud_models(chain)
     if cloud and not only_local_left(chain):
         before = model_calls()
         try:

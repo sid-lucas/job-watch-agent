@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from job_watch import config
 from job_watch.list_agent.tools import _untrusted
-from job_watch.llm import (LocalCallFailed, attempts_logged, calls_since, llm_chain, local_call, model_calls,
+from job_watch.llm import (LocalCallFailed, attempts_logged, calls_since, cloud_models, llm_chain, local_call, model_calls,
                            only_local_left, structured_llm)
 from job_watch.offers import storage
 from job_watch.offers.ask_criteria import OfferInput, ad_text, checked_text
@@ -417,7 +417,7 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
     chain = config.REQUIREMENTS_CHAIN if chain is None else chain
     offer_prompt, text = _offer_prompt(offer, log), checked_text(offer)
     messages = [("system", RULES), ("user", offer_prompt)]
-    cloud = tuple((p, m) for p, m in llm_chain(chain) if p not in config.LOCAL_PROVIDERS)
+    cloud = cloud_models(chain)
     if cloud and not only_local_left(chain):
         # One pass on the cloud models (no second pass of the whole chain), then the local fallback
         first = _ask_cloud(messages, cloud, log)
