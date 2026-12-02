@@ -1,6 +1,6 @@
 """Find a company in the registry by a typed name, and step 1 of adding a company (no network, no LLM)."""
 from job_watch.registry.add_company import AddRequest, check
-from job_watch.registry.lookup import find_company, folded
+from job_watch.registry.lookup import find_company
 
 REGISTRY = {
     "Lombard Odier": {"status": "ok", "aliases": ["LODH", "Banque Lombard Odier & Cie"]},
@@ -13,10 +13,6 @@ REGISTRY = {
 def found(typed):
     match = find_company(typed, REGISTRY)
     return None if match is None else (match.name, match.how)
-
-
-def test_folded_text_has_no_case_accents_or_extra_spaces():
-    assert folded("  Société   Générale ") == "societe generale"
 
 
 def test_a_name_or_an_alias_without_case_or_accents():

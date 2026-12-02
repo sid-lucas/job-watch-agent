@@ -17,7 +17,6 @@ first, the honest user agent, no protection worked around.
 A batch of checks shares one browser (check_link(..., renderer=)), launched only when a link needs it.
 """
 import re
-import unicodedata
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -27,6 +26,7 @@ from pydantic import BaseModel
 from job_watch import config
 from job_watch.web import access as web
 from job_watch.web.browser import PageRenderer
+from job_watch.text import fold
 
 LINK_TIMEOUT = 15           # seconds
 MIN_TEXT_CHARS = 200        # less visible text in a raw answer without JobPosting: rendered in the browser
@@ -46,10 +46,6 @@ JOB_POSTING = re.compile(r"""["']@type["']\s*:\s*\[?\s*["']JobPosting["']|itemty
 class LinkCheck(BaseModel):
     result: Literal["ok", "closed", "unknown"]
     note: str = ""
-
-
-def _folded(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c))
 
 
 def _path(url: str) -> str:
@@ -78,7 +74,7 @@ def expired_words(html: str) -> str:
 
 def gone_words(text: str) -> str:
     """The words of a text saying the offer or the page is gone, or ""."""
-    found = EXPIRED.search(_folded(" ".join(text.split())))
+    found = EXPIRED.search(fold(" ".join(text.split())))
     return found.group(0) if found else ""
 
 

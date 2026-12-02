@@ -28,7 +28,6 @@ folder of the offer shared with the CV.
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-import unicodedata
 
 from pydantic import BaseModel
 
@@ -38,6 +37,7 @@ from job_watch.application.document import (Compiler, DocumentError, copy_assets
                                              typst_lines, typst_text, update_notes)
 from job_watch.application.letter_lang import LetterLanguage, letter_template_path
 from job_watch.application.catalog import Catalog
+from job_watch.text import fold
 from job_watch.application.letter_public import public_texts
 from job_watch.application.letter_texts import (BRIDGE, COMPANY, CONTRIBUTION, GROWTH, Contribution, LetterTexts,
                                                 ad_text, combine, contribution, ready, without_last_sentence)
@@ -49,16 +49,11 @@ MODEL_TAGS = ("COMPANY_PARAGRAPH", "CONTRIBUTION_PARAGRAPH", "GROWTH_SENTENCE")
 LETTER_TAGS = CODE_TAGS + MODEL_TAGS
 
 
-def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).casefold().split())
-
-
 def company_settings(name: str) -> Company:
     """The COMPANIES entry of the company of the offer, by name or alias (case and accents ignored)."""
-    wanted = _fold(name)
+    wanted = fold(name, spaces=True)
     for key, company in config.SETTINGS.companies.items():
-        if wanted in {_fold(n) for n in (key, *company.aliases)}:
+        if wanted in {fold(n, spaces=True) for n in (key, *company.aliases)}:
             return company
     return Company()
 

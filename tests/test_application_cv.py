@@ -6,6 +6,7 @@ import pytest
 
 from job_watch import config, llm
 from job_watch.application import catalog as catalog_module, cv, document
+from job_watch.text import fold
 from job_watch.application.catalog import CatalogError, parse_catalog, read_catalog, read_template
 from job_watch.matching.compare import Matched
 
@@ -298,7 +299,7 @@ def test_projects_are_shown_to_the_model_with_their_matches_most_relevant_first(
 
 
 def test_keywords_match_whole_words_only():
-    assert cv.matches(["SOC", "IA", "Docker"], cv._fold("Associate engineer, Docker and IA")) == ["IA", "Docker"]
+    assert cv.matches(["SOC", "IA", "Docker"], fold("Associate engineer, Docker and IA", spaces=True)) == ["IA", "Docker"]
 
 
 def test_folder_name_without_parentheses_cut_between_words():

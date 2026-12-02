@@ -16,13 +16,13 @@ from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, SelectionList, Static
 from textual.widgets.selection_list import Selection
 
-from job_watch.registry.lookup import folded
+from job_watch.text import fold
 
 
 def matches(query: str, name: str, aliases: list[str]) -> bool:
     """A part of the name or of an alias, without case or accents; an empty search matches all."""
-    wanted = folded(query.strip())
-    return not wanted or any(wanted in folded(text) for text in (name, *aliases))
+    wanted = fold(query.strip(), spaces=True)
+    return not wanted or any(wanted in fold(text, spaces=True) for text in (name, *aliases))
 
 
 class CompanyList(SelectionList[str]):

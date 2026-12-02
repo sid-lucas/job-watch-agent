@@ -21,6 +21,7 @@ from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
+from job_watch.text import fold
 
 MAX_PROFILE_CHARS = 1000    # a short context for the LLM, never a CV
 MAX_LABEL_CHARS = 50        # name of a criterion in the reasons shown
@@ -335,8 +336,7 @@ YEARS_LOOK_BACK = 5         # words before a word for years where its numbers ar
 
 
 def _words(text: str) -> list[str]:
-    folded = "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c))
-    return re.findall(r"\d{1,2}\+?|[a-z]+", folded)
+    return re.findall(r"\d{1,2}\+?|[a-z]+", fold(text))
 
 
 def _number(word: str) -> int | None:
@@ -360,8 +360,7 @@ _YEARS_ASKED = re.compile(r"(?:at least|minimum(?: of)?|au moins|minimum de|mind
 
 def years_asked(question: str) -> int | None:
     """The number of years a question asks for ("at least 4 years", "au moins 4 ans", "4+ years")."""
-    folded = "".join(c for c in unicodedata.normalize("NFKD", question.casefold()) if not unicodedata.combining(c))
-    found = _YEARS_ASKED.search(folded)
+    found = _YEARS_ASKED.search(fold(question))
     return _number(found.group(1) or found.group(2)) if found else None
 
 

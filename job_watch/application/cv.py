@@ -21,7 +21,6 @@ from datetime import date
 import json
 from pathlib import Path
 import re
-import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -31,6 +30,7 @@ from job_watch.application.catalog import Catalog, Project, Skill
 from job_watch.application.document import (Compiler, DocumentError, copy_assets, fill_tags, output_folder,
                                              page_count, update_notes)
 from job_watch.list_agent.tools import _untrusted
+from job_watch.text import fold
 from job_watch.llm import LocalCallFailed, local_call
 from job_watch.matching.compare import Matched
 
@@ -86,19 +86,14 @@ CvError = DocumentError
 
 # ---------- choice by the local model ----------
 
-def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).casefold().split())
-
-
 def offer_words(offer: dict, results: list[Matched]) -> str:
     """Text of the offer the keywords are looked for in: title and requirement labels and options."""
-    return _fold(" ".join([offer["title"], *(f"{m.label} {m.option}" for m in results)]))
+    return fold(" ".join([offer["title"], *(f"{m.label} {m.option}" for m in results)]), spaces=True)
 
 
 def matches(keywords: list[str], text: str) -> list[str]:
     """Keywords found in the text of the offer, as whole words (case and accents ignored)."""
-    return [k for k in keywords if k.strip() and re.search(rf"(?<!\w){re.escape(_fold(k))}(?!\w)", text)]
+    return [k for k in keywords if k.strip() and re.search(rf"(?<!\w){re.escape(fold(k, spaces=True))}(?!\w)", text)]
 
 
 def ranked_projects(offer: dict, results: list[Matched], catalog: Catalog) -> list[tuple[Project, list[str]]]:
@@ -155,7 +150,7 @@ def ask_choice(offer: dict, results: list[Matched], catalog: Catalog,
 
 def category_key(name: str) -> str:
     """A category compared without brackets, spaces, case or accents ("[Outils] " is "outils")."""
-    return _fold(name.strip().strip("[]*:").strip())
+    return fold(name.strip().strip("[]*:").strip(), spaces=True)
 
 
 def check_choice(raw: dict, catalog: Catalog) -> Selection:

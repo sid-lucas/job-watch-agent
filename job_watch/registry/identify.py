@@ -28,7 +28,8 @@ from pydantic import BaseModel
 
 from job_watch import config, llm
 from job_watch.registry.add_company import AddRequest
-from job_watch.registry.lookup import find_company, folded
+from job_watch.registry.lookup import find_company
+from job_watch.text import fold
 from job_watch.web import search
 
 MAX_RESULTS = 8             # search results read (one Serper request)
@@ -116,13 +117,13 @@ def same_site(a: str, b: str) -> bool:
 
 
 def significant_words(name: str) -> list[str]:
-    return [w for w in re.sub(r"[^a-z0-9]+", " ", folded(name)).split() if w not in LEGAL_FORMS and len(w) >= 3]
+    return [w for w in re.sub(r"[^a-z0-9]+", " ", fold(name, spaces=True)).split() if w not in LEGAL_FORMS and len(w) >= 3]
 
 
 def name_in(name: str, text: str) -> bool:
     """The name, without case, accents or its legal form ("Patek Philippe SA"), in the text."""
-    words = [w for w in re.sub(r"[^a-z0-9]+", " ", folded(name)).split() if w not in LEGAL_FORMS]
-    return bool(words) and f" {' '.join(words)} " in f" {re.sub(r'[^a-z0-9]+', ' ', folded(text))} "
+    words = [w for w in re.sub(r"[^a-z0-9]+", " ", fold(name, spaces=True)).split() if w not in LEGAL_FORMS]
+    return bool(words) and f" {' '.join(words)} " in f" {re.sub(r'[^a-z0-9]+', ' ', fold(text, spaces=True))} "
 
 
 def plain(text: str, max_words: int = MAX_DESCRIPTION_WORDS) -> bool:
@@ -187,7 +188,7 @@ def checked(reply: Identification, found: dict, guess: Guess, registry: dict) ->
             continue
         sites.append(site)
         is_guessed = (site and same_site(site, guess.official_domain)) or \
-            (guess.official_name and folded(guess.official_name) == folded(candidate.name))
+            (guess.official_name and fold(guess.official_name, spaces=True) == fold(candidate.name, spaces=True))
         proposals.append(Proposal(
             name=candidate.name.strip(), description=candidate.description.strip(), website=site,
             website_status=website_status(site, candidate.name, guess, links, graph_site), source=source,

@@ -12,13 +12,13 @@ Format of the profile: sections "## N. Title" (see tests/fixtures/profile_exampl
 """
 import hashlib
 import re
-import unicodedata
 
 from pydantic import BaseModel
 
 from job_watch import config
 from job_watch.llm import local_models
 from job_watch.offers.criteria import _normal
+from job_watch.text import fold
 
 LEVELS = ("Pro", "Projet", "Labo", "Cours", "En cours")
 # Levels that cap a must requirement at "partial": theory only, still learning
@@ -57,8 +57,7 @@ def profile_id(profile: str) -> str:
 def section_key(title: str) -> str:
     """Name of a section to compare: number, accents and case dropped ("0. Résumé" -> "resume")."""
     title = re.sub(r"^\s*\d+[.)]?\s*", "", title)
-    folded = unicodedata.normalize("NFKD", title)
-    return " ".join("".join(c for c in folded if not unicodedata.combining(c)).casefold().split())
+    return fold(title, spaces=True)
 
 
 class ProfileLine(BaseModel):

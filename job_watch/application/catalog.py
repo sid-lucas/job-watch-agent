@@ -31,13 +31,13 @@ always: yes, letter) and section names (Projects, Skills, Letter) are accepted t
 """
 from pathlib import Path
 import re
-import unicodedata
 
 from pydantic import BaseModel
 
 from job_watch import config
 from job_watch.application.letter_lang import letter_language, letter_template_path
 from job_watch.llm import local_models
+from job_watch.text import fold
 
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _KEYS = {"ligne": "line", "line": "line", "mots-cles": "keywords", "keywords": "keywords", "categorie": "category",
@@ -93,17 +93,12 @@ class CatalogError(ValueError):
     """The catalog does not follow its format; the message names the entry."""
 
 
-def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold().strip()
-
-
 def parse_catalog(text: str) -> Catalog:
     section, entries, current = None, {"projects": [], "skills": [], "letters": []}, None
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.rstrip()
         if line.startswith("## "):
-            name = _fold(line[3:])
+            name = fold(line[3:]).strip()
             section = "projects" if name.startswith(("projet", "project")) else \
                 "skills" if name.startswith(("competence", "skill")) else \
                 "letters" if name.startswith(("lettre", "letter")) else None
@@ -117,8 +112,8 @@ def parse_catalog(text: str) -> Catalog:
             entries[section].append(current)
             continue
         field = re.match(r"^-\s*([^:]+?)\s*:\s?(.*)$", line)
-        if field and current is not None and _fold(field.group(1)) in _KEYS:
-            current[_KEYS[_fold(field.group(1))]] = field.group(2).strip()
+        if field and current is not None and fold(field.group(1)).strip() in _KEYS:
+            current[_KEYS[fold(field.group(1)).strip()]] = field.group(2).strip()
     projects, skills, letters, seen = [], [], [], set()
     for kind, required in (("projects", ("line",)), ("skills", ("category", "item")), ("letters", ("letter",))):
         for entry in entries[kind]:
@@ -141,7 +136,7 @@ def parse_catalog(text: str) -> Catalog:
                 projects.append(Project(id=entry["id"], line=entry["line"], keywords=keywords,
                                         letter=entry.get("letter", "")))
             else:
-                always = _fold(entry.get("always", ""))
+                always = fold(entry.get("always", "")).strip()
                 if always not in _YES + _NO:
                     raise CatalogError(f"{entry['id']}: 'toujours' is 'oui' or 'non', not {entry['always']!r}")
                 skills.append(Skill(id=entry["id"], category=entry["category"], item=entry["item"], keywords=keywords,

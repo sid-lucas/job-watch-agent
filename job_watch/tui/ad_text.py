@@ -17,9 +17,10 @@ General rules, never a rule of one site:
 """
 import html
 import re
-import unicodedata
 
 from pydantic import BaseModel
+
+from job_watch.text import fold
 
 # Navigation words of job pages (EN, FR, DE, IT): a line equal to one of them is not part of the ad
 NAVIGATION = {
@@ -54,8 +55,7 @@ class AdLine(BaseModel):
 
 
 def _key(line: str) -> str:
-    folded = "".join(c for c in unicodedata.normalize("NFKD", line.casefold()) if not unicodedata.combining(c))
-    return " ".join(folded.split()).strip(" :·|•-–.!?…,;")
+    return fold(line, spaces=True).strip(" :·|•-–.!?…,;")
 
 
 def is_navigation(line: str) -> bool:

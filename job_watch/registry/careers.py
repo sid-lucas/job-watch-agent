@@ -24,7 +24,8 @@ from pydantic import BaseModel
 
 from job_watch.registry import verify as registry_verify
 from job_watch.registry.identify import Proposal, domain, not_a_company_site, same_site, significant_words
-from job_watch.registry.lookup import find_company, folded
+from job_watch.registry.lookup import find_company
+from job_watch.text import fold
 from job_watch.registry.store import detect_platform, load_registry, save_registry
 from job_watch.web import search
 
@@ -52,7 +53,7 @@ def owner_of(url: str, proposal: Proposal) -> Literal["company", "group"]:
     on the company's website); else the company's."""
     if not proposal.parent_group or (proposal.website and same_site(domain(url), proposal.website)):
         return "company"
-    text = re.sub(r"[^a-z0-9]+", " ", folded(url))
+    text = re.sub(r"[^a-z0-9]+", " ", fold(url, spaces=True))
     mine = any(word in text for word in significant_words(proposal.name))
     group = any(word in text for word in significant_words(proposal.parent_group))
     return "group" if group and not mine else "company"
@@ -130,7 +131,7 @@ def plan(typed_name: str, context: str, proposal: Proposal, page: CareersPage, r
     names = [proposal.name, typed_name] if page.owner == "group" else [typed_name]   # the brand as written first
     aliases = []
     for name in names:
-        if folded(name) != folded(key) and folded(name) not in [folded(a) for a in aliases]:
+        if fold(name, spaces=True) != fold(key, spaces=True) and fold(name, spaces=True) not in [fold(a, spaces=True) for a in aliases]:
             aliases.append(name)
     existing = find_company(key, registry)
     if existing is None:
@@ -138,9 +139,9 @@ def plan(typed_name: str, context: str, proposal: Proposal, page: CareersPage, r
     else:
         existing_name = existing.name
     if existing_name:
-        known = [folded(existing_name)] + [folded(a) for a in registry[existing_name].get("aliases") or []]
-        brand = [proposal.name] if folded(proposal.name) not in [folded(a) for a in aliases] else []
-        return Plan(key=existing_name, aliases=[a for a in brand + aliases if folded(a) not in known],
+        known = [fold(existing_name, spaces=True)] + [fold(a, spaces=True) for a in registry[existing_name].get("aliases") or []]
+        brand = [proposal.name] if fold(proposal.name, spaces=True) not in [fold(a, spaces=True) for a in aliases] else []
+        return Plan(key=existing_name, aliases=[a for a in brand + aliases if fold(a, spaces=True) not in known],
                     existing=existing_name)
     entry = {
         "aliases": aliases,

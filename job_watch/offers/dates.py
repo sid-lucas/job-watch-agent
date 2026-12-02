@@ -6,8 +6,9 @@ the offer: a page that lists other offers further down ("Similar jobs") gives th
 An open bound ("30+ days ago") gives no date: an unknown date never takes points away.
 """
 import re
-import unicodedata
 from datetime import date, timedelta
+
+from job_watch.text import fold
 
 _NUMBER = r"(?P<n>\d{1,3})(?P<plus>\+?)"
 _DAY = {"day": 1, "week": 7, "month": 30}
@@ -23,14 +24,9 @@ _PATTERNS = [
 _COMPILED = [(re.compile(rf"(?<![\w-]){pattern}(?![\w-])"), units) for pattern, units in _PATTERNS]
 
 
-def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text or "")
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold().replace("’", "'")
-
-
 def posted_in_text(text: str, read_on: date) -> date | None:
     """Publication date from the first relative date of the text, or None."""
-    folded = _fold(text)
+    folded = fold(text or "").replace("’", "'")
     found = [(m.start(), m, units) for pattern, units in _COMPILED for m in [pattern.search(folded)] if m]
     if not found:
         return None
