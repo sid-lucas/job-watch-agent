@@ -272,7 +272,7 @@ def active_tab(app) -> str:
     """The mode of the tab marked active in the bar of the screen shown; exactly one is marked, in the
     accent color and underlined, the others not."""
     labels = list(app.screen.query_one(tui_app.TabBar).query(tui_app.TabLabel))
-    assert [str(label.render()) for label in labels] == ["1 Home", "2 Offers", "3 Collect", "4 Match", "5 Generate"]
+    assert [str(label.render()) for label in labels] == ["[1] Home", "[2] Offers", "[3] Collect", "[4] Match", "[5] Generate"]
     marked = [label for label in labels if label.has_class("-active")]
     assert len(marked) == 1
     for label in labels:
@@ -430,7 +430,7 @@ def test_match_counts_the_offers_waiting_and_greys_m_when_all_are_matched(databa
             what = str(screen.query_one("#run-what").render())
             assert what.splitlines() == [
                 "1 offer waiting to be matched (score >= 20); 1 without ad text cannot be matched",
-                "m  Match them, best score first, against your profile (local models only)"]
+                "[m] Match them, best score first, against your profile (local models only)"]
             assert screen.check_action("match", ()) is True and not screen.query_one("#run-blocked").display
             assert [o["key"] for o in screen.waiting] == ["f"]
             store.save("Bank", "f", {}, "m", "p", 75.0, [])                      # matched meanwhile
@@ -611,9 +611,9 @@ def test_collect_sources_are_checkboxes_and_c_is_greyed_with_nothing_ticked(data
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
             rss, sites = screen.query_one("#source-rss"), screen.query_one("#source-sites")
-            assert rss.value and sites.value and str(rss.label) == "RSS (r)" and str(sites.label) == "Career sites (w):"
+            assert rss.value and sites.value and str(rss.label) == "RSS [r]" and str(sites.label) == "Career sites [w]:"
             assert str(screen.query_one("#companies-count").render()) == \
-                "2 of 2 companies (o)"                                               # "ok" companies only
+                "2 of 2 companies [o]"                                               # "ok" companies only
             assert screen.ticked_sources() == ["rss", "career_sites"] and screen.check_action("collect", ()) is True
             await pilot.press("r")
             assert not rss.value and screen.ticked_sources() == ["career_sites"]
@@ -650,7 +650,7 @@ def test_collect_companies_are_ticked_in_a_list_on_top_of_the_tab(databases):
             await pilot.press("escape")
             await pilot.pause()
             assert app.screen is screen and screen.unticked == {"Bank"} and screen.ticked_companies() == ["Watch"]
-            assert str(screen.query_one("#companies-count").render()) == "1 of 2 companies (o)"
+            assert str(screen.query_one("#companies-count").render()) == "1 of 2 companies [o]"
             await pilot.press("o")
             await pilot.pause()
             assert set(app.screen.query_one("#companies").selected) == {"Watch"}     # kept in memory
@@ -1184,7 +1184,7 @@ def test_the_sources_fit_on_one_line(databases):
             assert line.region.height == 1
             parts = [str(w.render()) if w.id != "source-rss" and w.id != "source-sites" else str(w.label)
                      for w in line.children]
-            assert parts == ["Sources:", "RSS (r)", "Career sites (w):", "2 of 2 companies (o)"]
+            assert parts == ["Sources:", "RSS [r]", "Career sites [w]:", "2 of 2 companies [o]"]
             assert all(w.region.y == line.region.y for w in line.children)      # side by side
     asyncio.run(run())
 
@@ -1326,7 +1326,7 @@ def test_add_a_company_found_in_the_registry_needs_no_web_search(databases, monk
             assert (await _ask(app, pilot, ""))[0] == "A name is needed."
             result, usage = await _ask(app, pilot, "banque de geneve")             # an alias, no case or accents
             assert result == ("Already in your list as “Bank” (matched its alias “Banque de Genève”). "
-                              "Another company with this name? Add context and press Enter.") and usage == ""
+                              "Another company with this name? Add context and press [ENTER].") and usage == ""
             result, _ = await _ask(app, pilot, "Gone")
             assert "Its registry status is “blocked”: it is not collected." in result
             assert asked == [] and _question(screen) == ""                       # no Serper request, no question
@@ -1394,7 +1394,7 @@ def test_add_a_company_one_proposal_goes_straight_to_its_careers_page_then_one_f
             assert str(screen.query_one("#add-result").render()) == \
                 "✓ Nespresso added to your company list (careers page: https://www.nespresso.com/ch/en/jobs)."
             assert has_color(app, screen.query_one("#add-result"), "success")
-            assert _question(screen) == "▶ Collect its offers now?   [y] Yes (Enter)   [n] No" and _waits_for_a_key(screen)
+            assert _question(screen) == "▶ Collect its offers now?   [y] Yes ([ENTER])   [n] No" and _waits_for_a_key(screen)
             await pilot.press("enter")                                           # Enter = y
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -2000,7 +2000,7 @@ def test_space_ticks_offers_for_generate_in_memory_only(databases, monkeypatch):
             assert "✓ selected for Generate" in str(offers.query_one("#preview-text").render())
             await pilot.press("5")                                               # kept between tabs
             await pilot.pause()
-            assert str(app.screen.query_one("#run-what").render()).startswith("2 offers selected (Space in Offers):")
+            assert str(app.screen.query_one("#run-what").render()).startswith("2 offers selected ([SPACE] Select in Offers):")
             await pilot.press("2", "space")                                      # untick c (the row selected)
             await pilot.pause()
             assert len(app.selection) == 1 and mark(table, 1) == " ●"
@@ -2200,12 +2200,12 @@ def test_generate_with_nothing_selected_is_greyed_with_the_reason(databases):
             await pilot.press("5")
             await pilot.pause()
             screen = app.screen
-            assert str(screen.query_one("#run-what").render()).startswith("0 offers selected (Space in Offers)")
+            assert str(screen.query_one("#run-what").render()).startswith("0 offers selected ([SPACE] Select in Offers)")
             assert screen.check_action("both", ()) is None
-            assert str(screen.query_one("#run-blocked").render()) == "Nothing selected: tick offers in Offers (Space)."
+            assert str(screen.query_one("#run-blocked").render()) == "Nothing selected: tick offers in Offers ([SPACE] Select)."
             await pilot.press("b")
             await pilot.pause()
-            assert [n.message for n in app._notifications] == ["Nothing selected: tick offers in Offers (Space)."]
+            assert [n.message for n in app._notifications] == ["Nothing selected: tick offers in Offers ([SPACE] Select)."]
     asyncio.run(run())
 
 
@@ -2606,7 +2606,7 @@ def test_too_few_requirements_said_everywhere_and_the_page_read_again_from_the_d
                 [("60% !", "Job [c]"), ("1 req. only", "Job [b]")]       # after the offers matched well
             await pilot.press("down")
             await pilot.pause()
-            assert ("Only 1 must requirement in the ad: the percent is not a score (detail, a: read the page again)"
+            assert ("Only 1 must requirement in the ad: the percent is not a score (detail: [a] Read ad again)"
                     in str(app.screen.query_one("#preview-text").render()))
             await pilot.press("enter")
             await pilot.pause()
@@ -2730,3 +2730,96 @@ def test_the_match_tab_says_too_few_requirements_as_the_offers_tab():
     app = JobWatchApp()
     assert str(result_cells(app, run(1))[0]) == "1 req. only"
     assert str(result_cells(app, run(3))[0]) == "100%"
+
+
+# ---------- One format for every key: "[x] Action" ----------
+
+KEY_FORMAT = re.compile(r"\[([a-z0-9]|[A-Z]+(\+[A-Z0-9]+)*)\]")
+
+
+@pytest.mark.parametrize("key, label", [("x", "[x]"), ("1", "[1]"), ("escape", "[ESC]"), ("enter", "[ENTER]"),
+                                        ("space", "[SPACE]"), ("ctrl+p", "[CTRL+P]"), ("ctrl+a", "[CTRL+A]"),
+                                        ("down", "[DOWN]")])
+def test_a_letter_in_lower_case_a_special_key_in_capitals(key, label):
+    from job_watch.tui.format import key_label
+    assert key_label(key) == label and KEY_FORMAT.fullmatch(label)
+
+
+def _footer(screen) -> list[tuple[str, bool]]:
+    """The keys of a footer as drawn ("[x] Dismiss/restore"), and whether each one is greyed."""
+    from textual.widgets._footer import FooterKey
+    return [(str(key.render()).strip(), key.has_class("-disabled")) for key in screen.query(FooterKey)]
+
+
+def _check_footer(screen) -> list[tuple[str, bool]]:
+    keys = _footer(screen)
+    assert keys, f"no footer on {type(screen).__name__}"
+    for text, _greyed in keys:
+        shown_key, _, action = text.partition(" ")
+        assert KEY_FORMAT.fullmatch(shown_key) and action and action[0].isupper(), text
+        assert "^" not in text and "⏎" not in text and "escape" not in text, text
+    assert keys[-1] == ("[CTRL+P] Settings", False)                             # the palette, at the right
+    return keys
+
+
+def test_every_footer_writes_its_keys_as_key_then_action(databases):
+    """Every screen: tabs, detail, forms, quotas, and the footer under the open palette; a greyed key
+    keeps the format."""
+    from textual.command import CommandPalette
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(200, 40)) as pilot:
+            await pilot.pause()
+            assert _check_footer(app.screen) == [("[q] Quit", False), ("[CTRL+P] Settings", False)]    # Home
+            await pilot.press("2")
+            await pilot.pause()
+            offers = [text for text, _ in _check_footer(app.screen)]
+            assert offers[:6] == ["[ENTER] Open", "[l] Open link", "[SPACE] Select", "[x] Dismiss/restore",
+                                  "[f] Filter", "[p] Preview"]
+            await pilot.press("enter")                                           # the detail
+            await pilot.pause()
+            detail = [text for text, _ in _check_footer(app.screen)]
+            assert detail[0] == "[ESC] Back"
+            assert all(KEY_FORMAT.fullmatch(key) for key in re.findall(r"\[[^\]]*\]", _actions(app.screen)))
+            await pilot.press("escape", "3")                                     # Collect, then its forms
+            await pilot.pause()
+            assert "[c] Collect" in [text for text, _ in _check_footer(app.screen)]
+            await pilot.press("o")
+            await pilot.pause()
+            assert ("[ESC] Clear search / back", False) in _footer(app.screen)
+            assert all(KEY_FORMAT.fullmatch(key) for key in
+                       re.findall(r"\[[^\]]*\]", str(app.screen.query_one("#companies-help").render())))
+            await pilot.press("escape")
+            await pilot.pause()
+            await pilot.press("a")
+            await pilot.pause()
+            assert ("[ESC] Back", False) in _footer(app.screen)
+            assert str(app.screen.query_one("#add-help").render()) == "[ENTER] Check · [ESC] Back"
+            await pilot.press("escape", "4")                                     # Match
+            await pilot.pause()
+            assert "[m] Match" in [text for text, _ in _check_footer(app.screen)]
+            await pilot.press("5")                                               # Generate: keys greyed
+            await pilot.pause()
+            generate = _check_footer(app.screen)
+            assert ("[b] CV and letter", True) in generate and ("[v] CV only", True) in generate
+            app.show_quotas()                                                    # Gemini quotas
+            await pilot.pause()
+            assert ("[ESC] Back", False) in _footer(app.screen)
+            await pilot.press("escape", "ctrl+p")                                # the palette open
+            await pilot.pause()
+            assert isinstance(app.screen, CommandPalette)
+            _check_footer(app.screen_stack[-2])
+    asyncio.run(run())
+
+
+def test_the_tab_bar_writes_each_number_as_a_key_and_underlines_the_active_tab(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            active = app.screen.query_one("#tab-offers")
+            assert str(active.render()) == "[2] Offers" and active.has_class("-active")
+            assert active.styles.text_style.underline
+    asyncio.run(run())

@@ -44,7 +44,7 @@ class CompanyList(SelectionList[str]):
 
 class CompaniesScreen(ModalScreen[set[str]]):
     """Gives, when closed, the companies left unticked."""
-    BINDINGS = [Binding("escape", "back", "Clear search / close"),
+    BINDINGS = [Binding("escape", "back", "Clear search / back"),
                 Binding("ctrl+a", "all", "Tick shown", priority=True),
                 Binding("ctrl+n", "none", "Untick shown", priority=True)]
 
@@ -59,8 +59,8 @@ class CompaniesScreen(ModalScreen[set[str]]):
         with Vertical(id="companies-box"):
             yield Static(id="companies-selected")
             yield Input(placeholder="Search a name or an alias", id="company-search")
-            yield Static(Text("Type to search; down: the list, space ticks or unticks; "
-                              "ctrl+a / ctrl+n: tick / untick the companies shown; Esc: clear, then close."),
+            yield Static(Text("Type to search; [DOWN] the list, [SPACE] tick or untick; "
+                              "[CTRL+A] / [CTRL+N] tick / untick the companies shown; [ESC] clear, then back."),
                          id="companies-help")
             yield CompanyList(id="companies")
         yield Footer()

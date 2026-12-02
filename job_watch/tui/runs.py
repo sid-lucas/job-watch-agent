@@ -212,7 +212,7 @@ class RunScreen(TabScreen):
         reason = self.reason()
         if reason and event.key in self.start_keys():
             event.stop()
-            self.notify(reason, severity="warning", timeout=4)
+            self.notify(reason, severity="warning", timeout=4, markup=False)
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         """Keys shown greyed when they do nothing now: one long task at a time in the app, no change of
@@ -314,11 +314,12 @@ class CollectScreen(RunScreen):
             self.query_one("#run-results", OfferTable).full_widths = False
 
     def settings(self) -> ComposeResult:
-        """One compact line: "Sources: [x] RSS (r)  [x] Career sites (w): 1 of 39 companies (o)"."""
+        """One compact line: "Sources: [x] RSS [r]  [x] Career sites [w]: 1 of 39 companies [o]" (labels as
+        Text: "[r]" would be read as markup)."""
         with Horizontal(id="sources"):
             yield Static("Sources:", classes="sources-label")
-            yield Checkbox("RSS (r)", True, id="source-rss", compact=True)
-            yield Checkbox("Career sites (w):", True, id="source-sites", compact=True)
+            yield Checkbox(Text("RSS [r]"), True, id="source-rss", compact=True)
+            yield Checkbox(Text("Career sites [w]:"), True, id="source-sites", compact=True)
             yield Static(id="companies-count")
 
     def all_companies(self) -> list[str]:
@@ -541,9 +542,9 @@ class CollectScreen(RunScreen):
 
     def show_what(self) -> None:
         total, ticked = len(self.all_companies()), len(self.ticked_companies())
-        self.query_one("#run-what", Static).update(Text("c  Collect new offers from the ticked sources   "
-                                                        "k  Check all links"))
-        self.query_one("#companies-count", Static).update(Text(f"{ticked} of {total} companies (o)"))
+        self.query_one("#run-what", Static).update(Text("[c] Collect new offers from the ticked sources   "
+                                                        "[k] Check all links"))
+        self.query_one("#companies-count", Static).update(Text(f"{ticked} of {total} companies [o]"))
 
 
 class MatchScreen(RunScreen):
@@ -653,7 +654,7 @@ class MatchScreen(RunScreen):
         if self.without_text:
             line += f"; {self.without_text} without ad text cannot be matched"
         self.query_one("#run-what", Static).update(Text(
-            f"{line}\nm  Match them, best score first, against your profile (local models only)"))
+            f"{line}\n[m] Match them, best score first, against your profile (local models only)"))
 
 
 class GenerateScreen(RunScreen):
@@ -683,7 +684,7 @@ class GenerateScreen(RunScreen):
 
     def nothing_to_do(self) -> str:
         if not self.items:
-            return "Nothing selected: tick offers in Offers (Space)."
+            return "Nothing selected: tick offers in Offers ([SPACE] Select)."
         if not any(item.matched and not item.rejected for item in self.items):
             if all(item.rejected for item in self.items):
                 return "Every offer selected is rejected by the criteria."
@@ -837,8 +838,8 @@ class GenerateScreen(RunScreen):
         matched = sum(item.matched and not item.rejected for item in self.items)
         count = len(self.items)
         self.query_one("#run-what", Static).update(Text(
-            f"{count} {'offer' if count == 1 else 'offers'} selected (Space in Offers): {matched} matched, "
+            f"{count} {'offer' if count == 1 else 'offers'} selected ([SPACE] Select in Offers): {matched} matched, "
             f"{count - matched - rejected} not matched (Match first)"
             + (f", {rejected} rejected by the criteria" if rejected else "") + "\n"
-            f"v  CV only   t  Letter only   b  CV and letter, for every matched offer (the documents already "
+            f"[v] CV only   [t] Letter only   [b] CV and letter, for every matched offer (the documents already "
             f"written are skipped)"))

@@ -21,7 +21,7 @@ from job_watch.tui.ad_text import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
                                 few_requirements, few_words, mark_seen, no_ad_words, match_offer, offer_detail,
                                 offer_steps, read_ad_again, score_offer, toggle_dismissed)
-from job_watch.tui.format import when
+from job_watch.tui.format import key_label, when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
@@ -114,7 +114,7 @@ class DetailScreen(TabScreen):
         for action, key, _label in ACTIONS:
             if event.key == key and self.reason(action):
                 event.stop()
-                self.notify(self.reason(action), severity="warning", timeout=4)
+                self.notify(self.reason(action), severity="warning", timeout=4, markup=False)
 
     def action_act(self, action: str) -> None:
         if self.reason(action):
@@ -218,7 +218,7 @@ class DetailScreen(TabScreen):
         for action, key, label in ACTIONS:
             why = self.reason(action)
             text.append("  ")
-            text.append(f"[{key}]", style=muted if why else accent)
+            text.append(key_label(key), style=muted if why else accent)
             label = "Read ad again" if action == "ad" and self.thin() else label
             text.append(f" {label}", style=muted if why else "")
             if why and not self.app.task:
@@ -292,7 +292,7 @@ class DetailScreen(TabScreen):
         for gap in offer.blocking:
             text.append(f"\n  ! {gap}", style=tone(self.app, "error"))
         if self.thin():
-            text.append(f"\n  {few_words(offer.musts)} · a: read the page again", style=tone(self.app, "warning"))
+            text.append(f"\n  {few_words(offer.musts)} · [a] Read ad again", style=tone(self.app, "warning"))
         return text
 
     def requirements_text(self) -> Text:

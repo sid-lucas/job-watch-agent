@@ -7,6 +7,7 @@ from rich.text import Text
 from textual.widgets import Footer, Header, Static
 
 from job_watch import config, quota
+from job_watch.tui.format import key_label
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, tone
 
 # The long tasks of the app, one at a time (app.task): (what the task bar says, its name, the tab where it
@@ -46,7 +47,7 @@ class TabBar(Horizontal):
 
     def compose(self) -> ComposeResult:
         for number, (mode, label) in enumerate(TABS, 1):
-            yield TabLabel(f"{number} {label}", mode, mode == self.active)
+            yield TabLabel(f"{key_label(str(number))} {label}", mode, mode == self.active)
         yield Static(classes="tab-spacer")
         yield GeminiBadge(id="gemini-badge")
 

@@ -1,7 +1,7 @@
 """The whole journey in the terminal app, keyboard only, without network or LLM.
 
 Home (empty) -> Collect (the real graph, one RSS offer, the criteria answered by a fake) -> Match (the
-real run, fake cloud and local models) -> Offers (the offer matched, ticked with Space) -> Generate (a
+real run, fake cloud and local models) -> Offers (the offer matched, ticked with [SPACE]) -> Generate (a
 fake writing that leaves the two PDFs in the real output folder) -> Offers and Home show the result.
 """
 import asyncio

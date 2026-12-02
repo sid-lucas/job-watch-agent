@@ -23,11 +23,12 @@ from job_watch.registry.add_company import AddRequest, CheckResult, check
 from job_watch.registry.careers import CareersPage, Plan, find_careers_page, plan, write
 from job_watch.registry.identify import Identified, Proposal, identify
 from job_watch.registry.store import load_registry
+from job_watch.tui.format import key_label
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, tone
 
 NOT_IDENTIFIED = "Could not identify this company from the search results. Add context and try again."
 LOCAL_MODEL = "Gemini unavailable: using the local model, results may be less accurate."
-NOTHING_WRITTEN = "Nothing written. Add context and press Enter to try again."
+NOTHING_WRITTEN = "Nothing written. Add context and press [ENTER] to try again."
 QUESTIONS = ("same", "choose", "final", "alias", "collect")     # the states that wait for a key
 # How each website status is shown after the domain: (words, theme color or None)
 WEBSITE = {"confirmed": ("website confirmed", "success"), "likely": ("", None),
@@ -41,7 +42,7 @@ def listed_text(result: CheckResult) -> str:
            "close": f" (closest name: “{found.matched}”)"}[found.how]
     status = "" if found.status == "ok" else f" Its registry status is “{found.status}”: it is not collected."
     return (f"Already in your list as “{found.name}”{how}.{status} Another company with this name? "
-            f"Add context and press Enter.")
+            f"Add context and press [ENTER].")
 
 
 def site_words(proposal: Proposal) -> tuple[str, str | None]:
@@ -52,7 +53,7 @@ def site_words(proposal: Proposal) -> tuple[str, str | None]:
 
 class AddCompanyScreen(ModalScreen[str | None]):
     """Gives, when it closes after "Collect its offers now? y", the registry name to collect."""
-    BINDINGS = [Binding("escape", "app.pop_screen", "Close"), Binding("y", "yes", "Yes"),
+    BINDINGS = [Binding("escape", "app.pop_screen", "Back"), Binding("y", "yes", "Yes"),
                 Binding("n", "no", "No"), Binding("enter", "enter", "Yes", show=False),
                 Binding("1", "choose(1)", "1", show=False), Binding("2", "choose(2)", "2", show=False),
                 Binding("3", "choose(3)", "3", show=False)]
@@ -77,7 +78,7 @@ class AddCompanyScreen(ModalScreen[str | None]):
             yield Input(placeholder="Name (needed)", id="add-name")
             yield Input(placeholder="Context (optional, public information only): city, field, website...",
                         id="add-context")
-            yield Static(Text("Enter: check · Esc: close"), id="add-help")
+            yield Static(Text("[ENTER] Check · [ESC] Back"), id="add-help")
             yield Static(id="add-result")
             yield Static(id="add-question")
             yield Static(id="add-usage")
@@ -113,7 +114,7 @@ class AddCompanyScreen(ModalScreen[str | None]):
         text = Text("▶ ", style=accent) + Text(question, style="bold")
         for key, label in options:
             text.append("   ")
-            text.append(f"[{key}]", style=accent)
+            text.append(key_label(key), style=accent)
             text.append(f" {label}")
         line = self.query_one("#add-question", Static)
         line.update(text)
@@ -304,7 +305,7 @@ class AddCompanyScreen(ModalScreen[str | None]):
                 return
             self.show(Text(f"✓ {key} added to your company list (careers page: {self.page.url}).",
                            style=tone(self.app, "success")))
-            self.ask("Collect its offers now?", [("y", "Yes (Enter)"), ("n", "No")], "collect")
+            self.ask("Collect its offers now?", [("y", "Yes ([ENTER])"), ("n", "No")], "collect")
         elif self.state == "collect":
             self.dismiss(self.planned.key)
 

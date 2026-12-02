@@ -25,7 +25,7 @@ from job_watch.tui.data import (VIEWS, HomeNumbers, OfferRow, Preview, home_numb
                                 preview,
                                 docs_words, few_requirements, few_words, files_to_edit, no_ad_words, showing_line,
                                 toggle_dismissed)
-from job_watch.tui.format import when
+from job_watch.tui.format import key_label, when
 from job_watch.tui.detail import DetailScreen
 from job_watch.tui.table import (SPINNER, SPINNER_CELL_SECONDS, SPINNER_SECONDS, Column, OfferTable, link_text, match_cell,  # noqa: F401
                                  match_tone, spinner_cell, text_widths, tone)                        # text_widths: tests
@@ -139,7 +139,7 @@ def preview_text(app: App, found: Preview | None, selected: bool = False, workin
     for gap in found.blocking:
         text.append(f"! {gap}\n", style=tone(app, "error"))
     if found.match is not None and few_requirements(found.musts):
-        text.append(few_words(found.musts) + " (detail, a: read the page again)\n", style=tone(app, "warning"))
+        text.append(few_words(found.musts) + " (detail: [a] Read ad again)\n", style=tone(app, "warning"))
     if found.counts:
         for kind in ("must", "nice"):
             counts = found.counts[kind]
@@ -157,11 +157,18 @@ def preview_text(app: App, found: Preview | None, selected: bool = False, workin
     return text
 
 
+class OffersTable(OfferTable):
+    """The table of the Offers tab: its own Enter (which opens the detail, see on_data_table_row_selected)
+    shown in the footer as "[ENTER] Open". The DataTable binds Enter hidden, and the focused table comes
+    before the screen in the footer: without this, Enter was never shown."""
+    BINDINGS = [Binding("enter", "select_cursor", "Open")]
+
+
 class OffersScreen(TabScreen):
     TAB = "offers"
     COLUMNS = [Column(" "), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
                Column("Title", config.TUI_TITLE_WIDTH), Column("Docs"), Column("Source"), Column("First seen")]
-    BINDINGS = [Binding("enter", "open_detail", "Detail", show=True), Binding("l", "open_link", "Open link"),
+    BINDINGS = [Binding("enter", "open_detail", "Open", show=True), Binding("l", "open_link", "Open link"),
                 Binding("space", "select", "Select"), Binding("x", "dismiss", "Dismiss/restore"),
                 Binding("f", "filter", "Filter"),
                 Binding("p", "preview", "Preview")]
@@ -177,7 +184,7 @@ class OffersScreen(TabScreen):
     def body(self) -> ComposeResult:
         yield Static(id="count")
         with Horizontal(id="offers-row"):
-            yield OfferTable(self.COLUMNS, id="offers")
+            yield OffersTable(self.COLUMNS, id="offers")
             with VerticalScroll(id="preview"):
                 yield Static(id="preview-text")
                 yield Static(id="preview-working")
@@ -283,8 +290,8 @@ class OffersScreen(TabScreen):
             return
         offer_id = self.selected()
         status = toggle_dismissed(offer_id)
-        self.notify("Dismissed: hidden from the active offers (f to see them)." if status == "dismissed"
-                    else "Restored.", timeout=3)
+        self.notify("Dismissed: hidden from the active offers ([f] Filter to see them)." if status == "dismissed"
+                    else "Restored.", timeout=3, markup=False)
         self.refresh_row(offer_id)                  # its row only, unless it leaves the view
 
     def action_filter(self) -> None:
@@ -509,6 +516,11 @@ class JobWatchApp(App):
 
     def show_quotas(self) -> None:
         self.push_screen(QuotasScreen())
+
+    def get_key_display(self, binding: Binding) -> str:
+        """Every key of every footer (greyed ones included) as format.key_label writes it: "[x]", "[ESC]",
+        "[CTRL+P]" (the palette key at the right too), never Textual's "^p" or "⏎"."""
+        return key_label(binding.key)
 
     def action_close(self) -> None:
         """Esc: close a screen opened on top of a tab, never the tab itself."""

@@ -3,6 +3,20 @@ from datetime import date, datetime
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
+# Special keys written by name in capitals ("escape" -> "[ESC]")
+KEY_NAMES = {"escape": "ESC", "enter": "ENTER", "space": "SPACE", "tab": "TAB", "up": "UP", "down": "DOWN",
+             "left": "LEFT", "right": "RIGHT", "backspace": "BACKSPACE", "delete": "DEL"}
+
+
+def key_label(key: str) -> str:
+    """One key as the app writes it everywhere (footer, tab bar, action lines, messages): a letter or a
+    digit in lower case ("[x]", "[1]"), a special key or a combination in capitals ("[ESC]", "[CTRL+P]")."""
+    *modifiers, name = key.split("+")
+    name = KEY_NAMES.get(name, name if len(name) == 1 else name.upper())
+    if modifiers:
+        return "[" + "+".join([m.upper() for m in modifiers] + [name.upper()]) + "]"
+    return f"[{name}]"
+
 
 def _ago(days: int) -> str:
     if days == 0:

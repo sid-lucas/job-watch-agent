@@ -27,7 +27,7 @@ def quota_lines(app) -> Text:
 
 
 class QuotasScreen(ModalScreen):
-    BINDINGS = [Binding("escape", "app.pop_screen", "Close")]
+    BINDINGS = [Binding("escape", "app.pop_screen", "Back")]
 
     def compose(self) -> ComposeResult:
         with Vertical(id="quotas-box"):
