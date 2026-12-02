@@ -12,7 +12,7 @@ import pytest
 from job_watch import config, quota, report
 
 _SESSION_DIR = Path(tempfile.mkdtemp(prefix="job-watch-tests-"))
-_REAL_DATA = config.BASE_DIR / "data"
+_REAL_DATA = config.DATA_DIR
 config.DB_PATH = _SESSION_DIR / "offers.db"
 config.REGISTRY_PATH = _SESSION_DIR / "career_sites.json"
 config.MATCH_DB_PATH = _SESSION_DIR / "personal" / "matching.db"

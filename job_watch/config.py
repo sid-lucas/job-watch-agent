@@ -14,16 +14,19 @@ from job_watch.offers.criteria import load_settings
 # Criteria of the user, validated at startup (a problem stops the program with a clear message)
 SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEEDS, COMPANIES)
 
-# Paths
+# Paths: every data file under DATA_DIR (out of Git); personal data under PERSONAL_DIR, read and
+# written by matching/ and application/ only
 BASE_DIR = Path(__file__).parent.parent
-DB_PATH = BASE_DIR / "data" / "offers.db"
-REGISTRY_PATH = BASE_DIR / "data" / "career_sites.json"
+DATA_DIR = BASE_DIR / "data"
+PERSONAL_DIR = DATA_DIR / "personal"
+DB_PATH = DATA_DIR / "offers.db"
+REGISTRY_PATH = DATA_DIR / "career_sites.json"
 # Gemini requests counted today per model (job_watch/quota.py): no personal data, out of Git
-GEMINI_USAGE_PATH = BASE_DIR / "data" / "gemini_usage.json"
+GEMINI_USAGE_PATH = DATA_DIR / "gemini_usage.json"
 # Journal of the runs (job_watch/report.py): logs/<date>.log, public run information only, out of Git
 LOG_DIR = BASE_DIR / "logs"
 # Terminal app: display settings chosen in the app (theme), kept between two launches; not personal
-UI_SETTINGS_PATH = BASE_DIR / "data" / "ui_settings.json"
+UI_SETTINGS_PATH = DATA_DIR / "ui_settings.json"
 UI_THEME_DEFAULT = "tokyo-night"
 # Offers table: widest Company and Title columns (characters), cut with "…"; narrower when the
 # terminal is too narrow for every column
@@ -96,10 +99,9 @@ OLLAMA_SEED = 42         # fixed sampling seed of the local model (temperature i
 
 # Matching against the profile (step 2): personal data, local models only. llm.local_models() stops
 # the program if this chain holds a cloud model. The profile is read only at run time, on this computer.
-PERSONAL_DIR = BASE_DIR / "data" / "personal"
 PROFILE_PATH = PERSONAL_DIR / "profile.md"
 # Answers of the matching (quotes of the profile: personal data), never in offers.db
-MATCH_DB_PATH = BASE_DIR / "data" / "personal" / "matching.db"
+MATCH_DB_PATH = PERSONAL_DIR / "matching.db"
 MATCH_CHAIN = [
     ("ollama", "qwen3:8b", True),
 ]

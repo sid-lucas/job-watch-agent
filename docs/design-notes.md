@@ -4,7 +4,7 @@ How things work and why they were built this way. Unordered notes, updated along
 
 ## Configuration
 
-- `job_watch/config.py`: technical settings (paths, models, web access), committed.
+- `job_watch/config.py`: technical settings (paths, models, web access), committed. Every data file is under `DATA_DIR` (`data/`, out of Git), personal data under `PERSONAL_DIR` (`data/personal/`); the other paths are derived from them.
 - `user_config.py`: personal settings (`COMPANIES` with their tier, aliases, domains and context; profile, criteria, kept triage domains, RSS feeds with a domain-triage flag each), not committed. Each user has their own; `user_config.example.py` is the template.
 - `config.py` re-exports the personal settings, so the rest of the code only imports `config`. A missing `user_config.py` stops the program with a clear message; a missing variable raises an import error naming it. `PROFILE`, `CRITERIA`, `CODE_CRITERIA`, `KEPT_DOMAINS`, `RSS_FEEDS` and `COMPANIES` are validated at import (`offers/criteria.py`, Pydantic): missing "ask", both "reject" and "points", "group" or "absence" on a reject criterion, a "label" over 50 characters, unknown key or code criterion type, the same question twice, an unknown triage domain, a name or alias shared by two companies, a `company_tier` tier that no company has; each problem is one line naming the criterion or the company.
 
