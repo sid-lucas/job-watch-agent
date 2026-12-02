@@ -88,6 +88,7 @@ def cut(text: str | Text, width: int) -> Text:
 class Column(NamedTuple):
     label: str
     widest: int = 0         # a text column (str or Text cells), cut with "…" at this width; 0: shown in full
+    width: int = 0          # a column shown in full: at least this wide (cells that change while it shows)
 
 
 class OfferTable(DataTable):
@@ -174,7 +175,8 @@ class OfferTable(DataTable):
                   min(self.spec[i].widest, max([cell_len(self.spec[i].label), *(cell_len(str(r[i])) for r in self.rows_data)]))
                   for i in texts]
         for rows in (self.rows_data, self.narrow_rows) if self.narrow_rows is not None else (self.rows_data,):
-            fixed = [max([cell_len(self.spec[i].label), *(r[i].cell_len for r in rows)]) for i in others]
+            fixed = [max([cell_len(self.spec[i].label), self.spec[i].width, *(r[i].cell_len for r in rows)])
+                     for i in others]
             widths = text_widths(self.available(), fixed, wanted, 2 * self.cell_padding) if self.available() \
                 else list(wanted)
             if sum(widths) >= min(config.TUI_TEXT_MIN_WIDTH, sum(wanted)):

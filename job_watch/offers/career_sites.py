@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from job_watch.list_agent.collect import CompanyCollection, DetailCollection, collect_company, collect_details
 from job_watch.list_agent.detail import plan_details
 from job_watch.list_agent.extraction import CheckedOffer
+from job_watch.offers.ad_text import SKIPPED_WORDS, page_note
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
 from job_watch.offers.listed import connect as connect_listed, stored_asked
@@ -61,6 +62,8 @@ def to_offers(collection: CompanyCollection, details: DetailCollection, fetched:
     """New offers kept by the filter, as V1 offers: the criteria answered on the page when it was
     read, else those answered on the listing data. The page text is kept as the description."""
     by_key = {d.key: d for d in details.details}
+    why_no_text = {s.key: SKIPPED_WORDS[s.reason] for s in details.skipped if s.reason in SKIPPED_WORDS}
+    why_no_text |= {p.key: page_note(p) for p in details.refused_pages}
     offers = []
     for listed in collection.new_kept:
         text = details.texts.get(listed.key, "")
@@ -69,6 +72,9 @@ def to_offers(collection: CompanyCollection, details: DetailCollection, fetched:
                       description=text, source=SOURCE, link=listed.link,
                       published=posted.isoformat() if posted else "",
                       fetched=fetched, list_url=collection.url, domain=listed.domain)
+        if not text and listed.key in why_no_text:
+            offer["detail_note"] = why_no_text[listed.key]
+            offer["detail_tries"] = int(listed.key in {p.key for p in details.refused_pages})
         asked = by_key[listed.key].asked if listed.key in by_key else listed.asked
         if asked is not None:
             offer.update(asked.model_dump())

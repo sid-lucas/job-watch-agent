@@ -165,6 +165,37 @@ def score_offers(state: JobState) -> dict:
     return {"offers": offers}
 
 
+def check_links(state: JobState) -> dict:
+    """Node: offers no longer online -> closed (matching/links.py): the offers missing from complete
+    readings of their list, then the LINK_CHECK_PER_RUN active ones checked the longest ago. Never on a
+    collection stopped by the user."""
+    if state.get("stop") and state["stop"]():
+        say("check_links: skipped (collection stopped)")
+        return {}
+    from job_watch.matching.links import run_checks         # statuses: data/personal/matching.db
+    step(state, "links", "Links", "running", "checking offer links...")
+    summary = run_checks(state.get("collections", []), log=lambda line: say(line))
+    say(f"check_links: {summary}")
+    step(state, "links", "Links", "done", summary)
+    return {}
+
+
+def fetch_missing_ads(state: JobState) -> dict:
+    """Node: the pages of MISSING_DETAILS_PER_RUN offers without ad text opened again (offers/ad_text.py;
+    the closed and dismissed ones left out). Never on a collection stopped by the user."""
+    if state.get("stop") and state["stop"]():
+        say("fetch_missing_ads: skipped (collection stopped)")
+        return {}
+    from job_watch.matching.links import inactive_offers     # statuses: data/personal/matching.db
+    from job_watch.offers.ad_text import retry_missing
+    step(state, "ads", "Ad texts", "running", "opening the pages of offers without ad text...")
+    summary = retry_missing(config.MISSING_DETAILS_PER_RUN, inactive_offers(), log=lambda line: say(line),
+                            stop=state.get("stop"))
+    say(f"fetch_missing_ads: {summary}")
+    step(state, "ads", "Ad texts", "done", summary)
+    return {}
+
+
 def deduplicate(state: JobState) -> dict:
     """Node: remove offers with the same link, or the same company and title.
 

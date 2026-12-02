@@ -783,7 +783,7 @@ def test_collect_collect_through_the_real_graph_without_network(databases, monke
             assert str(screen.query_one("#run-summary").render()) == \
                 "Done: 0 listed, 0 new stored: 0 scored, 0 rejected (0 already known)"
             progress = screen.query_one("#run-progress")
-            assert progress.progress == progress.total == len(feeds) + 3         # and the link checks
+            assert progress.progress == progress.total == len(feeds) + 4         # links and ad texts
     asyncio.run(run())
 
 
@@ -1846,7 +1846,7 @@ def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(datab
             await pilot.press("2", "enter")
             await pilot.pause()
             screen = app.screen
-            assert _actions(screen) == ("Actions   [s] Score  [m] Match (Score first)  [v] CV (Match first)  "
+            assert _actions(screen) == ("Actions   [a] Fetch ad text  [s] Score  [m] Match (Score first)  [v] CV (Match first)  "
                                         "[t] Letter (Match first)  [b] CV and letter (Match first)  [k] Check link")
             assert screen.check_action("act", ("score",)) is True and screen.check_action("act", ("cv",)) is None
             await pilot.press("v")                                               # greyed: said, nothing runs
@@ -1856,7 +1856,7 @@ def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(datab
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert scored and str(screen.query_one("#detail-progress").render()) == "✓ Scored."
-            assert _actions(screen).startswith("Actions   [s] Score (Already scored)  [m] Match  [v] CV (Match first)")
+            assert _actions(screen).startswith("Actions   [a] Fetch ad text  [s] Score (Already scored)  [m] Match  [v] CV (Match first)")
             assert app.task is None
     asyncio.run(run())
 
@@ -2475,6 +2475,7 @@ def test_generate_one_row_per_offer_changed_in_place_for_the_whole_queue(databas
                 assert [title for _, title, _ in rows] == titles and table.fixed_rows == 0     # once each
                 assert rows[0][2] == "Match first"
                 assert rows[index + 1][2] == "writing CV..." and rows[index + 1][0] not in ("·", "✓")
+                assert str(table.get_row_at(index + 1)[3]).strip() == "0s"         # the time with its unit, never cut
                 assert [mark for mark, _, _ in rows[1:index + 1]] == ["✓"] * index
                 assert [note for _, _, note in rows[index + 2:]] == ["waiting"] * (3 - index)
                 gates[100 + index][0].set()
@@ -2520,4 +2521,51 @@ def test_table_follows_the_rows_changed_or_added_unless_scrolled_up():
             table.append_row("k41", (Text("✓"), "row 41"))
             await pilot.pause(0.2)                                           # followed at the next refresh
             assert table.scroll_y == table.max_scroll_y and table.row_count == 42
+    asyncio.run(run())
+
+
+def test_times_have_their_unit_and_are_never_cut():
+    from job_watch.tui.runs import TIME_WIDTH, duration
+    assert [str(duration(s)).strip() for s in (0, 13, 59.6, 174, 725, 3720)] == ["0s", "13s", "1m00", "2m54", "12m05", "1h02"]
+    assert all(len(str(duration(s))) == TIME_WIDTH for s in (13, 725, 3720))
+
+
+def test_no_ad_text_said_with_its_reason_and_fetched_from_the_detail(databases, monkeypatch):
+    """The offers of the fixture have no ad text; b keeps why. a: its page opened again (faked)."""
+    from job_watch.offers.ad_text import AdFetch
+    from job_watch.tui import detail
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    conn = storage.connect()
+    conn.execute("UPDATE offers SET detail_note = 'title not found in the page', detail_tries = 2 WHERE key = 'b'")
+    conn.commit()
+    conn.close()
+    fetched = []
+
+    def fetch(offer_id, log=None):
+        fetched.append(offer_id)
+        conn = storage.connect()
+        conn.execute("UPDATE offers SET description = 'Security engineer. You will protect.' WHERE rowid = ?",
+                     (offer_id,))
+        conn.commit()
+        conn.close()
+        return AdFetch(result="fetched", score=70, status="new")
+    monkeypatch.setattr(detail, "fetch_ad_text", fetch)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            assert "No ad text (title not found in the page, 2 tries)" in str(app.screen.query_one("#preview-text").render())
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            assert "No ad text (title not found in the page, 2 tries) · a: fetch it" in str(screen.query_one("#detail-ad").render())
+            await pilot.press("a")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(fetched) == 1
+            assert str(screen.query_one("#detail-progress").render()) == "✓ Ad text fetched, criteria asked on it: score 70."
+            assert "Security engineer. You will protect." in str(screen.query_one("#detail-ad").render())
+            assert "[a] Fetch ad text (Already stored)" in _actions(screen)
     asyncio.run(run())

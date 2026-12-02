@@ -39,16 +39,17 @@ from job_watch.tui.data import (QueueItem, check_all_links, docs_mark, generate_
 from job_watch.tui.table import SPINNER_SECONDS, Column, OfferTable, match_cell, spinner_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
+TIME_WIDTH = 5                  # "12m05": the widest time
 COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
-           Column("Time"), Column("Note", config.TUI_NOTE_WIDTH)]
+           Column("Time", width=TIME_WIDTH), Column("Note", config.TUI_NOTE_WIDTH)]
 GENERATE_COLUMNS = [Column("State"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
-                    Column("Time"), Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]       # a long note, as in Collect
+                    Column("Time", width=TIME_WIDTH), Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]       # a long note, as in Collect
 WHAT_WORDS = {"cv": "CV", "letter": "Letter", "both": "CV and letter"}
-COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time"),
+COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time", width=TIME_WIDTH),
                    Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]
 # Steps of a collection after the sources: no row in the table, said on the progress line
 AFTER_SOURCES = {"triage": "Triaging new RSS offers…", "score": "Scoring new offers…", "save": "Saving…",
-                 "links": "Checking offer links…"}
+                 "links": "Checking offer links…", "ads": "Fetching missing ad texts…"}
 REASONS = {"no_text": "no ad text stored", "no_requirement": "no requirement found in the ad",
            "requirements_only": "requirements only"}
 
@@ -58,10 +59,16 @@ def offer_label(offer: dict) -> str:
 
 
 def duration(seconds: float) -> Text:
-    """"35s", "2m05s": at most 5 characters, right aligned (the column keeps its width while it counts)."""
+    """"13s", "2m54", "12m05", "1h02": at most TIME_WIDTH characters, right aligned (the column Time is
+    at least that wide, so it never cuts a time while it counts)."""
     seconds = round(seconds)
-    text = f"{seconds}s" if seconds < 60 else f"{seconds // 60}m{seconds % 60:02d}s"
-    return Text(f"{text:>5}", justify="right")
+    if seconds < 60:
+        text = f"{seconds}s"
+    elif seconds < 3600:
+        text = f"{seconds // 60}m{seconds % 60:02d}"
+    else:
+        text = f"{seconds // 3600}h{seconds % 3600 // 60:02d}"
+    return Text(f"{text:>{TIME_WIDTH}}", justify="right")
 
 
 def note(run: OfferRun) -> str:

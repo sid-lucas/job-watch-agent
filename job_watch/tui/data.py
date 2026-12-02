@@ -10,6 +10,7 @@ from job_watch import config
 from job_watch.application.document import Generated, generated_for
 from job_watch.application.run import Generation, What, generate
 from job_watch.matching.run import match_with_profile, stored_matching
+from job_watch.offers.ad_text import AdFetch, fetch_ad
 from job_watch.offers.rescore import score_one
 from job_watch.offers.scoring import offer_verdict
 from job_watch.matching.links import LinkCheck, active_offers, check_all, check_one
@@ -163,6 +164,25 @@ class Preview(BaseModel):
     counts: dict[str, dict[str, int]] = {}      # kind ("must", "nice") -> verdict -> number
     missing: list[str] = []                     # must requirements missing (labels)
     why_no_details: str = ""                    # why the requirements are not shown
+    has_ad: bool = True                         # the text of its ad is stored
+    ad_note: str = ""                           # why not ("title not found in the page, 2 tries")
+
+
+def ad_note(offer: dict) -> str:
+    """Why an offer has no ad text, with its tries ("" when unknown: stored before the reasons were)."""
+    note, tries = offer.get("detail_note") or "", offer.get("detail_tries") or 0
+    return f"{note}, {tries} {'try' if tries == 1 else 'tries'}" if note and tries > 1 else note
+
+
+def no_ad_words(found: "Preview") -> str:
+    """"No ad text (reason)", the same words in the preview and the detail."""
+    return f"No ad text ({found.ad_note})" if found.ad_note else "No ad text"
+
+
+def fetch_ad_text(offer_id: int, log=None) -> AdFetch | None:
+    """The page of an offer without ad text opened again: its text, and the criteria asked on it."""
+    offer = storage.offer_by_id(offer_id)
+    return fetch_ad(offer, log=log) if offer else None
 
 
 def preview(offer_id: int) -> Preview | None:
@@ -176,7 +196,8 @@ def preview(offer_id: int) -> Preview | None:
                     score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking,
                     status=statuses().get((offer["company"], offer["key"]), "new"),
                     check_note=link_states().get((offer["company"], offer["key"]), {}).get("note", ""),
-                    generated=generated_for([offer])[0])
+                    generated=generated_for([offer])[0], has_ad=bool(offer.get("description")),
+                    ad_note=ad_note(offer))
     results, why = stored_matching(offer)
     if results is None:
         return found.model_copy(update={"why_no_details": why})

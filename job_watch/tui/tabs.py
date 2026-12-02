@@ -14,7 +14,10 @@ from job_watch.tui.table import SPINNER, SPINNER_SECONDS, tone
 TASKS = {"collect": ("Collecting", "collect", "Collect", True), "match": ("Matching", "match", "Match", True),
          "score-offer": ("Scoring", "score", "Offers", False), "match-offer": ("Matching", "match", "Offers", False),
          "generate": ("Generating", "generation", "Offers", False),
-         "queue": ("Generating", "generation", "Generate", True)}
+         "queue": ("Generating", "generation", "Generate", True),
+         "links": ("Checking", "link check", "Collect", True),
+         "check-offer": ("Checking", "link check", "Offers", False),
+         "fetch-ad": ("Fetching", "ad text", "Offers", False)}
 
 # The tabs, always shown at the top: (mode, label); the key of each one is its number
 TABS = (("home", "Home"), ("offers", "Offers"), ("collect", "Collect"), ("match", "Match"), ("generate", "Generate"))

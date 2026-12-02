@@ -19,6 +19,7 @@ FACT_COLUMNS = {
     "domain": "TEXT",                                                           # triage
     "criteria_questions": "TEXT", "criteria_answers": "TEXT", "criteria_model": "TEXT", "full_ad": "INTEGER",
     "ad_requirements": "TEXT", "ad_requirements_model": "TEXT", "ad_requirements_prompt": "TEXT",
+    "detail_note": "TEXT", "detail_tries": "INTEGER", "detail_tried": "TEXT",  # why no ad text (offers/ad_text.py)
 }
 JSON_COLUMNS = {"reasons", "criteria_answers", "ad_requirements"}
 NULLABLE_JSON = {"criteria_answers", "ad_requirements"}
@@ -99,7 +100,7 @@ def _row(offer: dict) -> tuple:
             return None if found is None else json.dumps(found, ensure_ascii=False)
         if name in JSON_COLUMNS:
             return json.dumps(found or [], ensure_ascii=False)
-        if name == "full_ad":
+        if name in ("full_ad", "detail_tries"):
             return None if found is None else int(found)
         return found if found is not None or name == "score" else ""
     return tuple(value(name) if name != "status" else offer.get("status", "new") for name in COLUMNS)

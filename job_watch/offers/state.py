@@ -17,8 +17,10 @@ class Offer(TypedDict):
     # Triage (offers.triage): RSS and career-site offers
     domain: NotRequired[str | None]
 
-    # Career-site offers only: list URL
+    # Career-site offers only: list URL; why the ad text is missing (offers/ad_text.py)
     list_url: NotRequired[str]
+    detail_note: NotRequired[str]
+    detail_tries: NotRequired[int]
 
     # Criteria answered by the LLM (offers/scoring.py): raw answers, checked again in code each time
     criteria_questions: NotRequired[str]            # fingerprint of the questions answered

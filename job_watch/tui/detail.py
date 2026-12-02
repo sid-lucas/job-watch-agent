@@ -18,7 +18,9 @@ from textual.widgets import Static
 from job_watch import report
 
 from job_watch.tui.ad_text import clean_ad, plain_line
-from job_watch.tui.data import (Detail, Steps, docs_words, generate_documents, mark_seen, match_offer, offer_detail,
+from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
+                                mark_seen, no_ad_words,
+                                match_offer, offer_detail,
                                 offer_steps, score_offer, toggle_dismissed)
 from job_watch.tui.format import when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
@@ -31,8 +33,8 @@ def open_folder(folder: str) -> None:
 
 
 # The actions of the detail: (action, key, label)
-ACTIONS = (("score", "s", "Score"), ("match", "m", "Match"), ("cv", "v", "CV"), ("letter", "t", "Letter"),
-           ("both", "b", "CV and letter"))
+ACTIONS = (("ad", "a", "Fetch ad text"), ("score", "s", "Score"), ("match", "m", "Match"), ("cv", "v", "CV"), ("letter", "t", "Letter"),
+           ("both", "b", "CV and letter"), ("link", "k", "Check link"))
 
 VERDICT_TONES = {"covered": "success", "partial": "warning", "missing": "error", "unknown": "foreground-muted"}
 
@@ -84,6 +86,12 @@ class DetailScreen(TabScreen):
         steps = self.steps
         if steps is None:
             return "This offer is no longer stored"
+        if action == "link":
+            return "" if self.detail and self.detail.preview.link else "No link"
+        if action == "ad":
+            if self.detail is None or self.detail.preview.has_ad:
+                return "Already stored"
+            return "" if self.detail.preview.link else "No link"
         if action == "score":
             return "Already scored" if steps.scored else ""
         if action == "match":
@@ -105,9 +113,13 @@ class DetailScreen(TabScreen):
     def action_act(self, action: str) -> None:
         if self.reason(action):
             return
-        task = {"score": "score-offer", "match": "match-offer"}.get(action, "generate")
-        self.running, self.stage = action, {"score": "Scoring", "match": "Matching"}.get(action, "Generating") + "…"
-        self.app.working[self.offer_id] = {"score": "Score", "match": "Match"}.get(action, "Docs")   # its row in Offers
+        task = {"score": "score-offer", "match": "match-offer", "link": "check-offer", "ad": "fetch-ad"}.get(
+            action, "generate")
+        self.running = action
+        self.stage = {"score": "Scoring", "match": "Matching", "link": "Checking the link",
+                      "ad": "Opening its page"}.get(action, "Generating") + "…"
+        if action != "link":                        # its row in Offers turns (a link check is short)
+            self.app.working[self.offer_id] = {"score": "Score", "match": "Match", "ad": "Score"}.get(action, "Docs")
         self.app.set_task(task, 1)
         self.query_one("#detail-progress", Static).update("")
         self.run_worker(lambda: self.act_worker(action), thread=True, exclusive=True, group="detail")
@@ -126,12 +138,29 @@ class DetailScreen(TabScreen):
                 elif action == "match":
                     problem = match_offer(self.offer_id, log=log)
                     result = ("✓ Matched." if not problem else f"Not matched: {problem}.", not problem)
+                elif action == "ad":
+                    result = self.fetch_message(fetch_ad_text(self.offer_id, log=log))
+                elif action == "link":
+                    check = check_offer_link(self.offer_id)
+                    result = ({"ok": f"✓ Link working ({check.note}).", "closed": f"Closed: {check.note}.",
+                               "unknown": f"Unknown: {check.note} (nothing changed)."}[check.result],
+                              check.result == "ok") if check else ("This offer is no longer stored.", False)
                 else:
                     done = generate_documents(self.offer_id, action, log=log)
                     result = self.generation_message(action, done)
         except (Exception, SystemExit) as error:            # SystemExit: a cloud model in a local chain...
             result = (f"Stopped: {type(error).__name__}: {error}", False)
         call(self.act_done, *result)
+
+    @staticmethod
+    def fetch_message(done) -> tuple[str, bool]:
+        if done is None:
+            return "This offer is no longer stored.", False
+        if done.result == "fetched":
+            verdict = f"score {done.score}" if done.status == "new" else "now rejected by the criteria"
+            note = f" ({done.note})" if done.note else ""
+            return f"✓ Ad text fetched, criteria asked on it: {verdict}{note}.", True
+        return f"Not fetched: {done.note}.", False
 
     @staticmethod
     def generation_message(action: str, done) -> tuple[str, bool]:
@@ -219,7 +248,7 @@ class DetailScreen(TabScreen):
         text = Text("The ad\n", style="bold")
         lines = clean_ad(self.detail.description)
         if not lines:
-            text.append("No ad text stored.", style=tone(self.app, "foreground-muted", "dim"))
+            text.append(no_ad_words(self.detail.preview) + " · a: fetch it", style=tone(self.app, "warning"))
             return text
         for index, line in enumerate(lines):
             text.append(line.text, style="bold" if line.heading else "")

@@ -215,6 +215,10 @@ MAX_PAGE_CHARS = 8000   # page text is truncated to this size
 AGENT_MAX_LLM_CALLS = 50                  # agent turns per job list (UBS, 13 pages: about 30)
 AGENT_MAX_CLICKS_WITHOUT_NEW_CONTENT = 3  # consecutive pagination clicks that bring no line never seen
 MAX_DETAIL_PAGES = 20   # offer pages opened per career-site run (detail phase)
+# Links of active offers checked at each collection, the ones checked the longest ago (matching/links.py)
+LINK_CHECK_PER_RUN = 15
+MISSING_DETAILS_PER_RUN = 10   # offers without ad text whose page is opened again at each collection
+MISSING_DETAILS_TRIES = 3      # tries of a page refused before the collection stops trying (the app still can)
 DETAIL_PAUSE_SECONDS = 2     # pause between two offer pages, out of politeness to the site
 DETAIL_MAX_CHARS = 20000     # raw text kept per offer page (for the detail extraction and V2)
 ROBOTS_TIMEOUT = 10     # seconds

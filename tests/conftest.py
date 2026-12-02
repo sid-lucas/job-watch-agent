@@ -24,6 +24,8 @@ config.CATALOG_PATH = _FIXTURES / "catalog_example.md"
 config.OLD_CATALOG_PATH = _SESSION_DIR / "personal" / "cv_catalog.md"
 config.APPLICATIONS_DIR = _SESSION_DIR / "personal" / "applications"
 config.GEMINI_USAGE_PATH = _SESSION_DIR / "gemini_usage.json"                         # Gemini requests today
+config.LINK_CHECK_PER_RUN = 0                   # no link of a test offer checked on the network by a collection
+config.MISSING_DETAILS_PER_RUN = 0              # no page of a test offer opened by a collection
 config.LOG_DIR = _SESSION_DIR / "logs"                                                  # journal of the runs
 
 
