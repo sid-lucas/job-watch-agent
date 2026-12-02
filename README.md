@@ -1,225 +1,237 @@
 # job-watch
 
-Job monitoring system for IT positions in Switzerland.
-It collects job offers from authorized sources, filters and scores them against a candidate profile, and prepares application drafts for human review.
+An LLM agent that watches IT job offers in Switzerland, and the code that keeps it safe.
+
+job-watch reads the job lists of a set of target companies, scores each offer against the user's own
+criteria, compares the best ones with a personal profile, and drafts a CV and a cover letter for human
+review. It is built on one idea: **use agents for security, and secure agents**. The LLM makes the
+decisions that depend on page content; the code provides the harness around it: tools, guardrails,
+budgets, validation, storage and evaluation.
+
+## What it does
+
+```
+Career sites and RSS -> collect -> score -> match -> generate -> human review
+```
+
+- **Collect.** For each company of a registry of verified job lists, an LLM agent walks the list
+  (pagination, "load more" controls, cookie banners) and the code extracts and checks the offers; an
+  RSS feed adds more. New offers are deduplicated and stored in SQLite; their links are checked later,
+  and closed offers are marked.
+- **Score.** The LLM answers the user's questions about each ad (dealbreakers and points), each answer
+  backed by a quote of the ad. The code checks every quote against the text and computes the score: the
+  model never scores.
+- **Match.** The requirements of an ad are extracted (public data, cloud model) and compared with the
+  user's profile by a **local model only**. Proofs are line ids of the profile, read and checked by the
+  code, which computes the match percent and the blocking gaps.
+- **Generate.** A one-page CV and a cover letter, built from the user's own catalog and Typst templates
+  by a local model: the model chooses entries by id and the code inserts their exact text. Every written
+  sentence is checked; a text that fails the checks is left marked to write by hand.
+- **Human review.** The program writes files. It never sends, applies or submits anything.
+
+Everything runs from a keyboard-driven terminal app, or from the command line.
+
+## Design: agentic, with guardrails in code
+
+Job lists differ from one site to the next: plain pages, Workday, Oracle, SuccessFactors, custom
+JavaScript widgets. Early versions used site-specific rules (URL patterns, CSS selectors, name
+matching); rules tuned on one list of companies failed on another. job-watch therefore uses one general
+agent, held by strict limits, and measures it on several company lists.
+
+**The LLM decides** what depends on the page: where the job list is, which control leads to the next
+page, which offers the page lists, how the user's criteria apply to an ad.
+
+**The code enforces** everything else:
+
+- the agent acts only through tools, each with its guardrails in code;
+- only allowed URLs (the host of the job list), robots.txt checked before every page;
+- a limited number of steps, pages and searches per run;
+- never a click on apply, login, submit or register controls, never a form submitted;
+- every LLM output validated (Pydantic schemas, quotes found in the text, ids that exist);
+- a stop reason, a budget and a log for every run.
+
+## Security and privacy
+
+- **Web content is untrusted.** Pages and ads are passed between tags and treated as data, never as
+  instructions; a local trap site (`tests/trap_site/`) with injected instructions, login forms and
+  disguised controls tests the guarded browser session end to end.
+- **Polite access.** robots.txt is respected; bot protections are never bypassed and the browser never
+  pretends to be a human. A blocked domain stays blocked.
+- **Personal data stays local.** The profile, the catalog, the CV and the letters are only ever read by
+  local models (Ollama). A cloud model in a chain that reads personal data stops the program before any
+  call, and tests check which modules may read personal files. Only public data (ads, job lists) goes to
+  cloud models.
+- **No secrets in the repository.** API keys live in `.env`, personal settings in `user_config.py`, and
+  personal files and databases in `data/`, all ignored by git.
+
+## Evaluation
+
+The behaviour that depends on an LLM is measured with evaluations that call a real model, kept apart
+from the unit tests:
+
+- **Page judge** (`evals/check_page_judge.py`): whether a page is accepted as a company's job list,
+  on pages verified by hand.
+- **List agent** (`evals/check_list_agent.py`): collection on 12 job lists checked by hand, from two
+  different company lists (banks and security, watchmakers): offers found against the total stated by
+  the page, offers grounded in the page, sample titles found on the first and later pages, pages
+  reached, stop reason, LLM calls and time. `--quick` runs 3 cases after each small change.
+- **List navigation** (`evals/check_list_navigation.py`): the same cases, navigation only: pages
+  reached, furthest sample seen, stop reason, calls and tokens.
+- **Requirements** (`evals/check_requirements.py`): extraction of the requirements of an ad against a
+  frozen expected output: must requirements found (also without soft skills), kind correct,
+  alternatives grouped, minimum years. The real cases are whole ads of real companies and stay local;
+  the repository holds a fictitious example of the format (`evals/cases/requirements.example.json`).
+
+Results vary from one run to another; each run can write a report to `evals/reports/` (kept locally).
+The unit and end-to-end tests run without network or LLM: `python -m pytest`.
+
+## Requirements
+
+- Python 3.14 and the packages of `requirements.txt`
+- Playwright with Chromium (headless browser)
+- [Ollama](https://ollama.com) with `qwen3:8b` (matching) and `gemma4:12b` (cover letter)
+- The [Typst](https://typst.app) CLI (CV and letter PDFs)
+- A Gemini API key (public data: job lists, criteria, requirements, public parts of the letter)
+- A Serper API key, only to search the career sites of new companies when building the registry
 
 ## Setup
 
 ```bash
-git clone git@github.com:sid-lucas/job-watch-agent.git
+git clone https://github.com/sid-lucas/job-watch-agent.git
 cd job-watch-agent
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 playwright install chromium
+ollama pull qwen3:8b
+ollama pull gemma4:12b
 ```
 
-Personal settings (target companies, profile, criteria, kept triage domains, RSS feeds):
+Personal settings (target companies, criteria, RSS feeds), not committed:
 
 ```bash
 cp user_config.example.py user_config.py
 ```
 
-Then edit `user_config.py`. This file is not committed: each user keeps their own.
-
-API keys go in a `.env` file at the project root (not committed):
+API keys, in a `.env` file at the project root (not committed):
 
 ```
-SERPER_API_KEY=...
 GEMINI_API_KEY=...
-MISTRAL_API_KEY=...     # optional: Mistral is disabled in MODEL_CHAIN by default (no free tier)
+SERPER_API_KEY=...
 ```
 
-Local tools, needed for the matching and the CV (personal data never goes to a cloud model):
-
-- [Ollama](https://ollama.com) with `ollama pull qwen3:8b`: the local model of `MATCH_CHAIN`, also the last fallback of the other chains.
-- The [Typst](https://typst.app) CLI (`TYPST_BIN` in `job_watch/config.py`) to compile the CV.
-
-Personal files go in `data/personal/` (not committed, never read by a cloud model):
+Personal files, in `data/personal/` (not committed, read by local models only):
 
 ```
 data/personal/
   profile.md              your profile (format: tests/fixtures/profile_example.md)
-  catalog.md              projects, skills and letter sentences the CV and the letter can use (format below)
-  templates/CV.typ        your Typst CV with the tags {{PROJECTS}} and {{TECH_SKILLS}} (example: tests/fixtures/templates/)
-  templates/LETTER.typ    your Typst cover letter, French (tags listed in the comment of tests/fixtures/templates/LETTER.typ)
-  matching.db             written by scripts.match_offers
-  applications/           written by scripts.apply, one folder per offer
+  catalog.md              projects, skills and letter sentences for the CV and the letter
+                          (format: tests/fixtures/catalog_example.md)
+  templates/CV.typ        your Typst CV (example: tests/fixtures/templates/CV.typ)
+  templates/LETTER.typ    your Typst cover letter (example: tests/fixtures/templates/LETTER.typ)
 ```
 
-## Project structure
-
-```
-job_watch/              application code (package)
-  offers/               V1 pipeline: RSS and career sites -> triage -> criteria -> score -> SQLite (offers, listed_offers)
-  list_agent/           V1.2 career sites: list agent (LangGraph), offer extraction, detail phase
-  registry/             V1.1 career sites registry (storage, resolution rules, verification)
-  matching/             step 2: requirements of an offer, match against the profile (profile: local models only)
-  application/          step 3: application documents, CV and cover letter (local models only)
-  judges/               LLM judge of career pages
-  web/                  web access (robots.txt, fetching), headless browser, web search
-  config.py, llm.py     technical settings, LLM chains and calls (cloud, and local-only for personal data)
-scripts/                entry points: registry, offers, rescoring, matching, CV, model checks
-evals/                  evaluations that call a real LLM (page judge, list agent, requirements extraction)
-tests/                  unit and end-to-end tests, without LLM or network (python -m pytest)
-docs/                   design notes
-data/                   local database and registry, data/personal/ (not committed)
-main.py                 entry point: the terminal app
-user_config.example.py  template for personal settings
-```
-
-Run everything from the project root: `python main.py` (terminal app), and `python -m scripts.<name>` for scripts.
-
-How things work and why: see [docs/design-notes.md](docs/design-notes.md).
+The examples are fictitious and show every field. Settings and criteria are checked at startup: a
+problem stops the program with a message that names it.
 
 ## Usage
 
 ```bash
-python main.py                         # terminal app (v3.1, in progress): home numbers, offers table
-python -u -m scripts.collect           # RSS and career sites: collect, filter, score, store, list the best new ones
-python -u -m scripts.collect --sources rss           # RSS feed only
-python -u -m scripts.collect --sources career_sites --companies "Lombard Odier,ICRC"   # some registry companies only
-python -u -m scripts.collect --db /tmp/try.db --registry /tmp/registry.json            # another database and registry
-LLM_ONLY=ollama python -u -m scripts.collect ...     # local model only (Gemini quota exhausted)
-python -m scripts.show_offers [--top N] [--company NAME] [--min-score S] [--source SRC]   # best kept offers of the whole database (read only)
-python -u -m scripts.match_offers --top 3   # match % and gaps of the best offers vs the profile (local only; --details, --refresh)
-python -u -m scripts.match_offers --requirements-only --offer-id N   # requirements of one ad only (public data, cloud first)
-python -m scripts.match_offers --rescore [--dry-run]   # match scores again from the stored answers, no LLM call
-python -m scripts.show_offers --by-match   # kept offers, best match first
-python -u -m scripts.apply --offer-id N [--dry-run]   # one-page CV and cover letter for one offer (local only, Typst)
-python -u -m scripts.apply --offer-id N --cv-only | --letter-only   # one of them
-python -u -m scripts.apply --offer-id N --local-model gemma4:12b   # another installed Ollama model, this run only
-python -u -m scripts.check_model gemini:MODEL   # structured output and tool calling of one model, before enabling it
+python main.py
 ```
 
-Career sites (V1.2): for each registry company with status `ok`, an LLM agent walks the job list
-(pagination and cookie banners only, guardrails in code), the code extracts and checks the offers and
-stores every listed offer in `listed_offers`. New offers are triaged by domain, then the criteria of
-`user_config.py` are answered on the listing data (a reject sets the offer aside), the pages of the
-kept ones are opened and the criteria answered again on the page, then every offer, RSS included, is
-scored by the same criteria and stored in `offers`, rejected ones with their reasons and quotes. The
-titles set aside before the detail are listed at the end of the run. One company at a time, nothing written:
-`python -u -m scripts.collect_career_site COMPANY URL --db /tmp/try.db --details`.
+The terminal app has five tabs, switched with `[1]` to `[5]`:
 
-Career sites registry, in order:
+- **Home**: counts of the database, the best match, the last collection and link check.
+- **Offers**: the kept offers, best match first, with a preview of the selected one.
+  `[ENTER] Open` the detail, `[l] Open link`, `[SPACE] Select` for Generate, `[x] Dismiss/restore`,
+  `[f] Filter` (active, dismissed, closed, all), `[p] Preview`.
+- **Offer detail**: score with its reasons and quotes, match with each requirement and its proof, the
+  ad. `[a] Fetch ad text`, `[s] Score`, `[m] Match`, `[v] CV`, `[t] Letter`, `[b] CV and letter`,
+  `[k] Check link`, `[o] Open folder`, `[ESC] Back`.
+- **Collect**: `[c] Collect` (RSS and career sites), `[r] RSS`, `[w] Career sites`, `[o] Companies`,
+  `[a] Add a company`, `[k] Check all links`, `[s] Stop after this one`.
+- **Match**: `[m] Match` the offers waiting, best score first; `[s] Stop after this offer`.
+- **Generate**: the selected offers; `[v] CV only`, `[t] Letter only`, `[b] CV and letter`,
+  `[s] Stop after this offer`.
+
+`[CTRL+P] Settings` opens the command palette: theme, Gemini quotas, and the personal files to edit
+(opened in `$VISUAL` or `$EDITOR`, else nano or vi). `[q] Quit`.
+
+The same steps from the command line (run from the project root):
 
 ```bash
-python -m scripts.build_registry       # search the career sites of new target companies (Serper credits)
-python -m scripts.resolve_registry     # propose a job list URL for each company (rules + headless browser)
-python -m scripts.verify_registry      # confirm the job lists with the LLM page judge (Gemini calls)
-python -m scripts.verify_registry --company "NAME"   # judge one entry again, even if verified (no Serper)
-python -m scripts.show_registry        # overview of the registry (read only)
-python -m scripts.add_registry_entry "COMPANY" URL   # add a known job list (robots.txt + page judge, no Serper)
+python -u -m scripts.collect                     # collect, score and store new offers
+python -u -m scripts.collect --sources rss       # one source only (rss, career_sites)
+python -m scripts.show_offers --top 20           # best kept offers (read only)
+python -u -m scripts.match_offers --top 3        # match the best offers against the profile (local)
+python -u -m scripts.apply --offer-id N          # CV and cover letter for one offer (local)
+python -m scripts.rescore --dry-run              # apply changed criteria to stored answers, no LLM call
+
+python -m scripts.build_registry                 # find the career sites of new companies (Serper)
+python -m scripts.resolve_registry               # propose a job list URL for each company
+python -m scripts.verify_registry                # confirm the job lists with the page judge
+python -m scripts.add_registry_entry "NAME" URL  # add a known job list
+python -m scripts.show_registry                  # registry overview (read only)
+
+python -u -m evals.check_list_agent --quick      # evaluations (real LLM calls)
+python -m pytest                                 # tests (no network, no LLM)
 ```
 
-Matching (step 2): the requirements of an ad are extracted once (public data, `REQUIREMENTS_CHAIN`, cloud first) and stored with the offer; each one is then compared with `data/personal/profile.md` by the local model, which answers a verdict and the ids of the profile lines that prove it; the code checks the lines, the levels and the languages, and computes the match % and the blocking gaps. CV (step 3): the local model chooses projects and skills of the catalog by id, the code inserts their exact text into the Typst template and keeps the CV on one page. Cover letter (step 3): the code fills the address, date, title and reference. The company paragraph and the growth sentence are written from the ad only (public data, cloud first, `LETTER_PUBLIC_CHAIN`). The contribution paragraph is not written freely: the local model (`LETTER_LOCAL_CHAIN`, gemma4:12b by default) ranks the `lettre` sentences of the catalog for the offer, the code inserts 2 to 3 of them exactly, and the model writes one bridge sentence (30 words at most) that links them to the job. The code checks every written text (sources, no named tool outside its sources, no number or administrative fact in the bridge, word budget, forbidden phrases) and asks again with the reasons, at a higher temperature; a text still refused is left as a red mark "[À RÉDIGER : ...]" to write by hand, with the reasons in `notes.md`. One page; the language is `LETTER_LANGUAGE` (French only so far).
+Each script describes its options at the top of its file.
 
-`python -m evals.check_page_judge` runs the judge on pages verified by hand; `python -u -m evals.check_list_agent [--quick]` runs the list agent on 12 job lists checked by hand; `python -u -m evals.check_requirements` measures the extraction of the requirements against frozen outputs (run it when its instructions change).
+## Project structure
 
-Target companies (`COMPANIES`: tier, aliases, domains, context), your profile and your criteria (`PROFILE`, `CRITERIA`, `CODE_CRITERIA`) are set in `user_config.py`; see `user_config.example.py`. They are checked at startup: a problem stops the program with a message naming the criterion.
-`python -m scripts.rescore [--db PATH] [--dry-run]` applies changed settings to the stored answers, without any LLM call; `--ask` asks again the offers whose questions changed (with `--reask-unrecorded`, also those whose answering model was not recorded), `--open-details` opens the pages of listed offers kept again later (`--dry-run` counts pages and calls first).
-
-### Catalog (`data/personal/catalog.md`)
-
-`scripts/apply.py` builds the CV from the template `data/personal/templates/CV.typ` and this catalog,
-and the contribution paragraph of the letter from its `lettre` sentences: the local model chooses
-entries by id, the code inserts their exact text. Example (fictitious, see
-`tests/fixtures/catalog_example.md`; formerly `cv_catalog.md`, now refused with a message to rename it):
-
-```markdown
-## Projets
-
-### job-watch
-- ligne: - *job-watch* (projet personnel) : surveillance d'offres IT avec un agent LLM
-- mots-clés: Python, LangGraph, LLM, agents
-- lettre: J'ai construit en Python un agent LLM qui surveille des offres d'emploi, avec des garde-fous écrits en code.
-
-## Lettre
-
-### soc-job
-- lettre: Depuis 2025, je trie les alertes d'un SIEM dans une banque et je rédige des règles de détection.
-- mots-clés: SOC, SIEM, détection
-
-## Compétences
-
-### python
-- catégorie: Programmation et scripting
-- élément: Python
-- mots-clés: Python, scripts
-
-### git
-- catégorie: Outils
-- élément: Git
-- mots-clés: Git
-- toujours: oui
+```
+job_watch/              application code
+  offers/               sources, triage, criteria, score, storage (SQLite)
+  list_agent/           the list agent (LangGraph), offer extraction, detail pages
+  registry/             registry of the companies' job lists
+  judges/               LLM judge of career pages
+  matching/             requirements of an ad, match against the profile (local models only)
+  application/          CV and cover letter (local models only)
+  tui/                  the terminal app (Textual)
+  web/                  web access: robots.txt, guarded browser session, link checks, web search
+  config.py, llm.py     technical settings, LLM chains with fallbacks
+scripts/                command-line entry points
+evals/                  evaluations with a real LLM
+tests/                  unit and end-to-end tests, a local trap site
+docs/design-notes.md    how things work and why
+main.py                 the terminal app
+user_config.example.py  template of the personal settings
 ```
 
-- `### id`: lowercase letters, digits, `-` or `_`, unique.
-- `ligne:` the exact Typst line of the project (a list item starting with `- `); `élément:` the exact text of the skill.
-- `mots-clés:` matched against the offer (title, requirements) to rank projects and complete thin categories.
-- `toujours: oui` (optional, skills only): on every CV, never taken out to fit one page.
-- A category shown with fewer than `CV_MIN_SKILLS_PER_CATEGORY` skills is completed by the code with the skills of that category that match the offer best, or left out.
-- `lettre:` (optional under a project) one sentence of the cover letter, plain text, inserted exactly as written. The section `## Lettre` holds what is not a project (a job, a degree): `### id`, `lettre:`, `mots-clés:`. The letter needs at least `LETTER_MIN_SENTENCES` (2) of them; it uses 2 to 3, ranked by the local model for the offer.
-- English keys are accepted too: `line`, `keywords`, `category`, `item`, `always: yes`, `letter` (section `## Letter`).
+How each part works, and why: [docs/design-notes.md](docs/design-notes.md).
 
-## Ideas
+## Tech stack
 
-### Collection
-- Read the job lists of the target companies' career sites (main source)
-- Read job offers from the swissdevjobs.ch RSS feed
-- Read job alert e-mails from LinkedIn, jobs.ch, jobup.ch, emploi-it.ch and Indeed
-- Keep only offers related to IT
-- Remove offers already seen
+Python, LangGraph, LangChain, Pydantic, Playwright, Textual, SQLite, Gemini (public data) and Ollama
+(personal data), Typst.
 
-### Scoring
-- The LLM answers the user's questions with a quote of the ad, checked in code; it never scores
-- The code applies the rejects and points of each question, with the reasons and quotes shown
-- Matching of the ad requirements against a Markdown profile, with a local LLM only
-- Score with the reasons behind it: proofs are lines of the profile, read by the code
+## Known limitations
 
-### Storage
-- Local SQLite database, one row per job offer
-- Fields: title, company, location, description, source, link, publication date, fetch date, score, status
-- Status follows the application: new, interesting, applied, interview, rejected, offer, ignored
-
-### Applications
-- Draft adapted CV and cover letter for the best offers, from the user's own catalog and templates (nothing invented)
-- Human validation before anything is sent: the program writes files, it never sends nor applies
-
-### Security
-- Personal documents never sent to a cloud model: every task reading them uses a local-only chain (`MATCH_CHAIN`, `LETTER_LOCAL_CHAIN`), and a cloud model in such a chain stops the program before any call; a task that also needs public data is split, and only its public part (the ad) may go to the cloud (checked by tests)
-- Job offers treated as untrusted input (prompt injection)
-- Each agent gets only the tools it needs
-- E-mail access limited to a dedicated address
+- Some career sites block automated access in their robots.txt; their offers are not read.
+- The job list of some companies is not found automatically (empty lists, lists behind a search form,
+  unusual domains).
+- The list agent can still miss or repeat a page on some sites.
+- The requirements extraction misses some requirements of an ad, mostly soft skills and conditions
+  stated outside the requirements part.
+- The score criteria are answered by an LLM: a quote must exist in the ad, but it may not always
+  support the answer, so some offers are kept or rejected wrongly.
+- An ad published as an empty template gives too few requirements to score a match; the app says so
+  instead of showing a percent.
+- The cover letter is in French only.
+- Job alert e-mails are not read yet.
 
 ## Roadmap
 
-```
-Sources (career sites, RSS, e-mails) → triage → criteria → score → save → local matching → CV and letter drafts → human review
-```
+- **Done:** RSS source; registry of verified job lists; the list agent on career sites; criteria and
+  score with checked quotes; requirements and local matching; CV and cover letter; the terminal app.
+- **Next:** job alert e-mails as a source; checking offers from other sources against the career sites;
+  notification of the best offers; security hardening (containers, more prompt injection tests).
+- **Later:** an agent for companies whose job list is not found; dedicated readers for common recruiting
+  platforms.
 
-Step 1, collect and score:
-- **V1 (done):** swissdevjobs RSS, deduplication, SQLite storage
-- **V1.1 (done):** registry of the target companies' job lists (web search, rules, headless browser, LLM page judge, robots.txt check)
-- **V1.2 (done, end to end):** read the job lists of the registered career sites (LLM agent for navigation, extraction and checks in code, detail pages), as the main source of offers; triage by domain; the user's criteria answered by the LLM with quotes checked in code, score computed by the code; rescore without LLM. Still missing: the judge that checks the total announced by the list
-- **V1.3:** verify offers from other sources against the career sites (registry lookup, or on-demand search for unknown companies)
-- **V1.4:** job alert e-mails (LinkedIn, jobup.ch, jobs.ch, emploi-it.ch, Indeed)
+## License
 
-Step 2, matching:
-- **V2 (done):** requirements of the ad (cloud, stored, frozen eval), compared with the profile by a local model only (proofs by line id, levels and languages checked in code), match % and blocking gaps, rescore without LLM
-
-Step 3, application documents (local only):
-- **V3 (in progress):** one-page CV from the user's catalog and Typst template, cover letter written by the local model and checked by the code (done, real test pending); next: a web search on the company for the letter
-- **Then:** notification of the best offers; security hardening (Docker, prompt injection tests)
-- **Later:** an agent (search, open page, follow link) for companies whose job list was not found; dedicated readers for common recruiting platforms (Workday, SmartRecruiters, Greenhouse...), faster and more reliable than the headless browser
-
-### Known limitations
-
-- Some swissdevjobs RSS links lead to the job list instead of the offer (offer removed or not available). A search link is shown for each offer as a fallback.
-- The RSS feed gives no location.
-- Career sites: the agent can skip or repeat a page and its stop reason is not trusted yet (the judge that compares the total announced by the page is still to come). Offers that leave a list are not marked.
-- Some career sites block automated access in their robots.txt (e.g. all SuccessFactors sites seen so far); their offers are not read.
-- The job list of some companies is not found automatically (empty lists, pages that need a search action, unusual domains). See the design notes for details.
-- Requirements extraction: about 88 % of the must requirements of the frozen eval found by the first model (3.1-flash-lite); the reference is a model's output, not a human one.
-- An offer stored without its ad text (detail page not opened) cannot be matched, nor get a letter.
-- Cover letter: the facts of the contribution are the user's own sentences (no free writing on personal data); the written texts are checked for named tools only, so an invented generic claim in a public text or the bridge sentence passes. One quote not copied exactly refuses its whole text. The models may leave texts to write by hand.
+MIT, see [LICENSE](LICENSE).
