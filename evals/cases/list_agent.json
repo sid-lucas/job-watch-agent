@@ -24,15 +24,14 @@
       "url": "https://careers.icrc.org/go/All-Jobs/3807301/",
       "pagination": "more_results",
       "expected_pages": 3,
-      "expected_total": 66,
+      "expected_total": 70,
       "total_source": "stated_by_page",
-      "total_text": "Showing 1 to 25 of 66 Jobs",
-      "checked_on": "2026-11-24",
+      "total_text": "Showing 1 to 25 of 70 Jobs",
+      "checked_on": "2026-12-02",
       "sample_titles": [
-        {"title": "Clearance Assistant (800506)", "page": 1},
-        {"title": "Internal Controller", "page": 1},
-        {"title": "Field Communication Officer - Dnipro - 817298", "page": 1},
-        {"title": "Identity Specialist (Open-Source Technologies)", "page": 3}
+        {"title": "FAS Delegate (800730)", "page": 1},
+        {"title": "Protection Digital Risks Advisor", "page": 1},
+        {"title": "ERP Financials Functional Analyst", "page": 1}
       ],
       "notes": "25 offers per page, 'More Search Results' control."
     },
