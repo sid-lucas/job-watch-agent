@@ -418,8 +418,11 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
         if relative in ("scripts/show_offers.py", "job_watch/tui/data.py"):     # the match percent only
             imports -= {"job_watch.matching.store", "job_watch.matching.store.scores",
                         "job_watch.matching.store.statuses", "job_watch.matching.store.set_status",   # the statuses
+                        "job_watch.matching.store.link_states", "job_watch.matching.store.meta",   # link checks
                         "job_watch.application.document", "job_watch.application.document.Generated",
                         "job_watch.application.document.generated_for",   # whether a CV or letter exists
+                        "job_watch.application.files", "job_watch.application.files.EditableFile",
+                        "job_watch.application.files.editable_files",   # paths handed to $EDITOR, never read
                         "job_watch.application.run", "job_watch.application.run.Generation",
                         "job_watch.application.run.What", "job_watch.application.run.generate"}   # write them: the
                         # app gives an offer id, gets a folder and failures back, never the profile or catalog
@@ -444,7 +447,16 @@ def test_the_statuses_of_the_offers_are_kept_next_to_the_matches(monkeypatch, tm
     store.set_status("Bank", "b", "dismissed")
     store.set_status("Bank", "a", "dismissed")
     assert store.statuses() == {("Bank", "a"): "dismissed", ("Bank", "b"): "dismissed"}
-    store.set_status("Bank", "b", "new")                                          # new: no record
-    assert store.statuses() == {("Bank", "a"): "dismissed"}
+    store.set_status("Bank", "b", "new")                                          # new again (its link checks kept)
+    assert store.statuses() == {("Bank", "a"): "dismissed", ("Bank", "b"): "new"}
+    store.record_link("Bank", "c", note="HTTP 404", checked=True, status="closed")
+    store.record_link("Bank", "d", absences=1)
+    states = store.link_states()
+    assert states[("Bank", "c")]["status"] == "closed" and states[("Bank", "c")]["note"] == "HTTP 404"
+    assert states[("Bank", "c")]["checked"] and states[("Bank", "d")] == {"status": "new", "checked": "", "note": "",
+                                                                           "absences": 1}
+    assert store.meta("links_fully_checked") == ""
+    store.set_meta("links_fully_checked", "2026-12-01")
+    assert store.meta("links_fully_checked") == "2026-12-01"
     with pytest.raises(ValueError):
         store.set_status("Bank", "a", "applied")

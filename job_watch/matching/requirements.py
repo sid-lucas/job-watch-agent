@@ -196,18 +196,23 @@ MAX_HEADING_WORDS = 6
 MIN_FOCUS_CHARS = 600           # a shorter part: the whole ad
 MIN_FOCUS_REQUIREMENTS = 5      # fewer requirements from the part: extracted again on the whole ad
 # Conditions often stated outside the requirements part: these lines of the ad are kept too
+# A short line that starts with a first-person possessive ("My profile", "Mon profil", "Mein Profil")
+# names the account of the visitor (a navigation control), never a section of the ad
+_FIRST_PERSON = re.compile(r"(my|mon|ma|mes|mein|meine|mio|mia|il mio|la mia)\b")
 _CONDITION_WORDS = re.compile(r"\b(permis|permit|work authori[sz]ation|arbeitsbewilligung|nationalité|nationality|"
                               r"driving licen[cs]e|führerschein)\b", re.IGNORECASE)
 
 
 def is_heading(line: str, words: tuple[str, ...]) -> bool:
     """A section title: a short line of a few words, not a sentence (no final period) nor a form
-    field (no "*", no "please"), that holds one of the words."""
+    field (no "*", no "please"), nor a navigation control ("My profile"), that holds one of the words."""
     raw = line.strip()
     text = " ".join(raw.strip("#•-: ").casefold().split())
     if not text or len(text) > MAX_HEADING_CHARS or len(text.split()) > MAX_HEADING_WORDS:
         return False
     if raw.endswith((".", "*")) or "please" in text or "bitte" in text or "veuillez" in text:
+        return False
+    if _FIRST_PERSON.match(text):
         return False
     return any(text.startswith(w) or f" {w}" in f" {text}" for w in words)
 
@@ -448,7 +453,20 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
         reply, model = _ask_local(offer_prompt, log, chain)
     except LocalCallFailed as failure:
         return Extraction(requirements=[], dropped=[], failure=failure.reason)
-    return _checked(_raw_items(reply), model, text)
+    items = _raw_items(reply)
+    whole_prompt = _offer_prompt(offer, whole=True)
+    if items is not None and whole_prompt != offer_prompt:          # the same fallback as the cloud path
+        found = len(check_requirements(items, text)[0])
+        if found < MIN_FOCUS_REQUIREMENTS:
+            log(f"focus gave {found} requirements: whole ad")
+            try:
+                again, model = _ask_local(whole_prompt, log, chain)
+            except LocalCallFailed as failure:
+                log(f"whole ad failed ({failure.reason}): the requirements of the part kept")
+            else:
+                more = _raw_items(again)
+                items = merge(more, items) if more is not None else items
+    return _checked(items, model, text)
 
 
 def stored_requirements(offer: dict) -> list[Requirement] | None:

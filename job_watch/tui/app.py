@@ -7,9 +7,14 @@ rich text of the screens, drawn again when the theme changes). The theme is chos
 palette (Ctrl+P, "Settings" in the footer) and kept in config.UI_SETTINGS_PATH.
 """
 import json
+import os
+import shlex
+import subprocess
+from functools import partial
+from pathlib import Path
 
 from rich.text import Text
-from textual.app import App, ComposeResult, SystemCommand
+from textual.app import App, ComposeResult, SuspendNotSupported, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import DataTable, Static
@@ -17,7 +22,8 @@ from textual.widgets import DataTable, Static
 from job_watch import config, quota
 from job_watch.tui.data import (VIEWS, HomeNumbers, OfferRow, Preview, home_numbers, in_view, offer_row, offer_rows,
                                 preview,
-                                docs_words, no_ad_words, showing_line, toggle_dismissed)
+                                docs_words, few_requirements, few_words, files_to_edit, no_ad_words, showing_line,
+                                toggle_dismissed)
 from job_watch.tui.format import when
 from job_watch.tui.detail import DetailScreen
 from job_watch.tui.table import (SPINNER, SPINNER_CELL_SECONDS, SPINNER_SECONDS, Column, OfferTable, link_text, match_cell,  # noqa: F401
@@ -127,10 +133,12 @@ def preview_text(app: App, found: Preview | None, selected: bool = False, workin
     else:
         text.append(f"{found.score if found.score is not None else '-'}", style="bold")
     text.append("   Match ")
-    text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking))
+    text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking, found.musts))
     text.append("\n")
     for gap in found.blocking:
         text.append(f"! {gap}\n", style=tone(app, "error"))
+    if found.match is not None and few_requirements(found.musts):
+        text.append(few_words(found.musts) + " (detail, a: read the page again)\n", style=tone(app, "warning"))
     if found.counts:
         for kind in ("must", "nice"):
             counts = found.counts[kind]
@@ -304,7 +312,8 @@ class OffersScreen(TabScreen):
         """The cells of one row; a dismissed or closed offer greyed (shown by the filter)."""
         muted = tone(self.app, "foreground-muted", "dim")
         grey = muted if row.status in ("dismissed", "closed") else ""
-        match = Text("-", style=muted, justify="right") if grey else match_cell(self.app, row.match, row.blocking)
+        match = (Text("-", style=muted, justify="right") if grey
+                 else match_cell(self.app, row.match, row.blocking, row.musts))
         return (self.mark(row), match, Text(str(row.score), style=grey, justify="right"), Text(row.company, style=grey),
                 Text(row.title, style=grey), Text(row.docs, style=grey or tone(self.app, "success")),
                 Text(row.source, style=grey), Text(when(row.fetched, relative_only=relative_only), style=grey))
@@ -448,10 +457,48 @@ class JobWatchApp(App):
             self.screen.task_changed()
 
     def get_system_commands(self, screen):
-        """The command palette (Settings): Textual's commands (theme...), and the Gemini quotas."""
+        """The command palette (Settings): Textual's commands (theme...), the Gemini quotas, and the files
+        edited by hand, opened in the user's editor."""
         yield from super().get_system_commands(screen)
         yield SystemCommand("Gemini quotas", "Requests of today per Gemini model, and when the quotas reset",
                             self.show_quotas)
+        for file in files_to_edit():
+            yield SystemCommand(f"{file.name} ({file.path.name})", f"{file.help}; opens in your editor ($EDITOR)",
+                                partial(self.edit_file, file.path, file.help))
+
+    def edit_file(self, path: Path, help_text: str) -> None:
+        """Open a file in $VISUAL or $EDITOR, the app suspended meanwhile (the terminal is the editor's).
+        The app never reads the file: it only hands its path over. Not during a long task (it may read
+        the file)."""
+        shown = path.relative_to(config.BASE_DIR) if path.is_relative_to(config.BASE_DIR) else path
+        if self.task:
+            self.notify("Wait for the task running to end before editing a file.", severity="warning", timeout=5)
+            return
+        if not path.exists():
+            self.notify(f"Missing file: {shown}. {help_text}.", severity="warning", timeout=8)
+            return
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+        if not editor:
+            self.notify(f"No editor set: export EDITOR=nano (or vim, code --wait...), then restart the app. "
+                        f"File: {shown}", severity="warning", timeout=10)
+            return
+        try:
+            with self.suspend():
+                done = subprocess.run([*shlex.split(editor), str(path)], check=False)
+        except SuspendNotSupported:
+            self.notify(f"This terminal cannot hand over to an editor: open {shown} yourself.", severity="warning",
+                        timeout=8)
+            return
+        except OSError as error:
+            self.notify(f"The editor {editor!r} could not start ({error.strerror or error}).", severity="error",
+                        timeout=8)
+            return
+        if done.returncode:
+            self.notify(f"The editor ended with code {done.returncode}: {shown}", severity="warning", timeout=6)
+        elif path.name == "user_config.py":
+            self.notify("Settings saved? Restart the app to use them.", timeout=6)
+        else:
+            self.notify(f"Done: {shown}. Used from the next run.", timeout=4)
 
     def show_quotas(self) -> None:
         self.push_screen(QuotasScreen())

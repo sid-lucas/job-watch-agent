@@ -32,11 +32,15 @@ STATUS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS offer_status (
     company TEXT NOT NULL,
     key     TEXT NOT NULL,
-    status  TEXT NOT NULL,           -- "seen" (its detail opened), "dismissed", "closed" (reserved)
+    status  TEXT NOT NULL,           -- "new", "seen" (its detail opened), "dismissed", "closed" (no longer online)
     changed TEXT,                    -- date and time of the change
     PRIMARY KEY (company, key)
 )
 """
+# The link of an offer checked (web/link_check.py), and the complete readings of its list it was missing
+# from (two in a row close it): kept with its status
+STATUS_COLUMNS = {"checked": "TEXT", "check_note": "TEXT", "absences": "INTEGER"}
+META_SCHEMA = "CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT)"
 STATUSES = ("new", "seen", "dismissed", "closed")
 
 
@@ -47,6 +51,11 @@ def connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute(SCHEMA)
     conn.execute(STATUS_SCHEMA)
+    conn.execute(META_SCHEMA)
+    status_columns = {row[1] for row in conn.execute("PRAGMA table_info(offer_status)")}
+    for name, kind in STATUS_COLUMNS.items():
+        if name not in status_columns:
+            conn.execute(f"ALTER TABLE offer_status ADD COLUMN {name} {kind}")
     columns = {row[1] for row in conn.execute("PRAGMA table_info(matches)")}
     for name, kind in ADDED_COLUMNS.items():        # table created before these columns
         if name not in columns:
@@ -124,17 +133,66 @@ def scores() -> dict[tuple[str, str], tuple[float, list[str]]]:
 
 
 def statuses() -> dict[tuple[str, str], str]:
-    """(company, key) -> status of every offer the user opened or dismissed (the others are "new");
-    empty without a matching database (nothing is created)."""
+    """(company, key) -> status of every offer with a record (the others are "new"); empty without a
+    matching database (nothing is created)."""
+    return {key: state["status"] for key, state in link_states().items()}
+
+
+def link_states() -> dict[tuple[str, str], dict]:
+    """(company, key) -> {"status", "checked", "note", "absences"} of every offer with a record."""
     if not config.MATCH_DB_PATH.exists():
         local_models(config.MATCH_CHAIN)
         return {}
     conn = connect()
     try:
-        rows = conn.execute("SELECT company, key, status FROM offer_status").fetchall()
+        rows = conn.execute("SELECT * FROM offer_status").fetchall()
     finally:
         conn.close()
-    return {(r["company"], r["key"]): r["status"] for r in rows}
+    return {(r["company"], r["key"]): {"status": r["status"], "checked": r["checked"] or "",
+                                       "note": r["check_note"] or "", "absences": r["absences"] or 0} for r in rows}
+
+
+def record_link(company: str, key: str, status: str | None = None, note: str | None = None,
+                absences: int | None = None, checked: bool = False) -> None:
+    """Change what is given for one offer: its status, the note of its link check (checked: dated now),
+    its count of complete readings it was missing from. An offer without a record starts as "new"."""
+    conn = connect()
+    try:
+        now = datetime.now().isoformat(timespec="seconds")
+        conn.execute("INSERT OR IGNORE INTO offer_status (company, key, status, changed, absences) "
+                     "VALUES (?, ?, 'new', ?, 0)", (company, key, now))
+        if status is not None:
+            conn.execute("UPDATE offer_status SET status = ?, changed = ? WHERE company = ? AND key = ?",
+                         (status, now, company, key))
+        if note is not None or checked:
+            conn.execute("UPDATE offer_status SET check_note = ?, checked = ? WHERE company = ? AND key = ?",
+                         (note or "", now if checked else None, company, key))
+        if absences is not None:
+            conn.execute("UPDATE offer_status SET absences = ? WHERE company = ? AND key = ?", (absences, company, key))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def meta(name: str) -> str:
+    """A value kept in matching.db ("links_fully_checked": the date of the last check of every link)."""
+    if not config.MATCH_DB_PATH.exists():
+        return ""
+    conn = connect()
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE name = ?", (name,)).fetchone()
+    finally:
+        conn.close()
+    return row["value"] if row else ""
+
+
+def set_meta(name: str, value: str) -> None:
+    conn = connect()
+    try:
+        conn.execute("INSERT OR REPLACE INTO meta (name, value) VALUES (?, ?)", (name, value))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def set_status(company: str, key: str, status: str) -> None:
@@ -143,8 +201,8 @@ def set_status(company: str, key: str, status: str) -> None:
         raise ValueError(f"unknown status {status!r}")
     conn = connect()
     try:
-        if status == "new":
-            conn.execute("DELETE FROM offer_status WHERE company = ? AND key = ?", (company, key))
+        if status == "new":                     # back to new: its link checks are kept
+            conn.execute("UPDATE offer_status SET status = 'new' WHERE company = ? AND key = ?", (company, key))
         else:
             conn.execute("INSERT INTO offer_status (company, key, status, changed) VALUES (?, ?, ?, ?) "
                          "ON CONFLICT (company, key) DO UPDATE SET status = excluded.status, changed = excluded.changed",

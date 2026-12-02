@@ -55,16 +55,52 @@ def render_page(url: str, max_chars: int = config.MAX_PAGE_CHARS) -> dict | None
 def render_page_with_reason(url: str, max_chars: int = config.MAX_PAGE_CHARS) -> tuple[dict | None, str]:
     """render_page, and why it failed ("" when it worked): forbidden by robots.txt (or its cause when it
     could not be read), an HTTP error status, or the browser error in plain words."""
-    status = web.robots_status(url)
-    if status == web.DISALLOWED:
-        return None, "forbidden by robots.txt or blocked domain"
-    if status == web.ERROR:
-        return None, f"robots.txt unreadable ({web.robots_problem(url) or 'unknown cause'}): not opened, by caution"
+    with PageRenderer() as renderer:
+        return renderer.render(url, max_chars)
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+
+class PageRenderer:
+    """One headless browser kept open for a batch of pages, used as a context manager: launched at the
+    first page that needs it (never when none does), closed at the end of the block, also when it stops
+    early or fails. Each page gets its own new context (no state shared between pages), closed after it.
+    Used from one thread only (Playwright's sync API)."""
+
+    def __init__(self) -> None:
+        self._playwright = None
+        self._browser = None
+        self.launches = 0                       # browsers launched (1 at most per block)
+
+    def __enter__(self) -> "PageRenderer":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._browser is not None:
+            try:
+                self._browser.close()
+            except PlaywrightError:
+                pass
+        if self._playwright is not None:
+            self._playwright.stop()
+        self._browser = self._playwright = None
+
+    def render(self, url: str, max_chars: int = config.MAX_PAGE_CHARS) -> tuple[dict | None, str]:
+        """One page rendered: ({url, text, links}, "") or (None, why): forbidden by robots.txt (checked
+        before the browser is launched), an HTTP error status, or the browser error in plain words."""
+        status = web.robots_status(url)
+        if status == web.DISALLOWED:
+            return None, "forbidden by robots.txt or blocked domain"
+        if status == web.ERROR:
+            return None, f"robots.txt unreadable ({web.robots_problem(url) or 'unknown cause'}): not opened, by caution"
+        page = None
         try:
-            page = browser.new_page(user_agent=config.USER_AGENT)
+            if self._browser is None:
+                self._playwright = sync_playwright().start()
+                self._browser = self._playwright.chromium.launch(headless=True)
+                self.launches += 1
+            page = self._browser.new_page(user_agent=config.USER_AGENT)
             # "load" waits for every resource and can time out on heavy pages that are already usable
             response = page.goto(url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)
             if response is not None and response.status >= 400:
@@ -81,16 +117,19 @@ def render_page_with_reason(url: str, max_chars: int = config.MAX_PAGE_CHARS) ->
         except PlaywrightError as error:
             return None, browser_problem(error)
         finally:
-            browser.close()
+            if page is not None:
+                try:
+                    page.close()
+                except PlaywrightError:
+                    pass
 
-    # Keep web links only, without duplicates, in page order
-    seen, unique_links = set(), []
-    for link in links + frames:
-        if link["url"].startswith(("http://", "https://")) and link["url"] not in seen:
-            seen.add(link["url"])
-            unique_links.append({"text": link["text"][:100], "url": link["url"]})
-
-    return {"url": final_url, "text": text[:max_chars], "links": unique_links}, ""
+        # Keep web links only, without duplicates, in page order
+        seen, unique_links = set(), []
+        for link in links + frames:
+            if link["url"].startswith(("http://", "https://")) and link["url"] not in seen:
+                seen.add(link["url"])
+                unique_links.append({"text": link["text"][:100], "url": link["url"]})
+        return {"url": final_url, "text": text[:max_chars], "links": unique_links}, ""
 
 
 def page_links(url: str) -> list[str]:

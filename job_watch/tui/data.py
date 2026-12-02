@@ -7,8 +7,10 @@ matching/store.py, which checks MATCH_CHAIN first: the app shows personal data l
 from pydantic import BaseModel
 
 from job_watch import config
+from job_watch.application.files import EditableFile, editable_files
 from job_watch.application.document import Generated, generated_for
 from job_watch.application.run import Generation, What, generate
+from job_watch.matching.requirements import stored_requirements
 from job_watch.matching.run import match_with_profile, stored_matching
 from job_watch.offers.ad_text import AdFetch, fetch_ad
 from job_watch.offers.rescore import score_one
@@ -28,6 +30,7 @@ class OfferRow(BaseModel):
     fetched: str
     match: float | None = None      # match percent, None when not matched yet
     blocking: list[str] = []        # blocking gaps of the matching
+    musts: int | None = None        # must requirements kept, when matched (few: the percent is no score)
     status: str = "new"             # new (never opened), seen, dismissed, closed
     docs: str = ""                  # documents already generated: "CV · L", "CV", "L", ""
 
@@ -38,28 +41,45 @@ class HomeNumbers(BaseModel):
     shown: int                      # kept with a score of at least MIN_SCORE (the offers table)
     rejected: int
     matched: int                    # shown offers with a match percent
-    best: OfferRow | None = None    # best match among them
+    best: OfferRow | None = None    # best match among them (not one with too few requirements)
     last_fetched: str | None = None
     statuses: dict[str, int] = {}   # shown offers by status: new, seen, dismissed, closed
     links_checked: str = ""         # the date every link was last checked ("" never)
 
 
 def offer_rows(min_score: int | None = None) -> list[OfferRow]:
-    """Kept offers with a score of at least min_score (MIN_SCORE by default), best match first, the
-    offers not matched last; equal matches by score, then the most recently first seen."""
+    """Kept offers with a score of at least min_score (MIN_SCORE by default), best match first, then
+    the offers matched on too few must requirements, the offers not matched last; equal matches by
+    score, then the most recently first seen."""
     min_score = config.MIN_SCORE if min_score is None else min_score
     matched, done, kept = scores(), statuses(), storage.kept_offers(min_score=min_score)
     rows = [_row(o, matched, done, generated) for o, generated in zip(kept, generated_for(kept))]
-    rows.sort(key=lambda r: r.match is None)                  # stable: the score order of kept_offers is kept
-    rows.sort(key=lambda r: -(r.match or 0))
+    rows.sort(key=lambda r: (r.match is None, few_requirements(r.musts), -(r.match or 0)))   # stable
     return rows
+
+
+def few_requirements(musts: int | None) -> bool:
+    """Too few must requirements for the match percent to be a score (MATCH_MIN_REQUIREMENTS)."""
+    return musts is not None and musts < config.MATCH_MIN_REQUIREMENTS
+
+
+def few_words(musts: int) -> str:
+    """Why the match percent of an offer is not a score, the same words in the preview and the detail."""
+    return f"Only {musts} must requirement{'' if musts == 1 else 's'} in the ad: the percent is not a score"
+
+
+def must_count(offer: dict) -> int | None:
+    """The must requirements of its stored requirements, checked again (no LLM call); None without any."""
+    found = stored_requirements(offer)
+    return None if found is None else sum(r.kind == "must" for r in found)
 
 
 def _row(offer: dict, matched: dict, done: dict, generated: Generated) -> OfferRow:
     match, blocking = matched.get((offer["company"], offer["key"]), (None, []))
+    musts = must_count(offer) if match is not None else None
     return OfferRow(id=offer["id"], title=offer["title"], company=offer["company"], source=offer.get("source") or "",
                     score=offer["score"], fetched=(offer.get("fetched") or "")[:10], match=match, blocking=blocking,
-                    status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated))
+                    musts=musts, status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated))
 
 
 def offer_row(offer_id: int) -> OfferRow | None:
@@ -88,7 +108,7 @@ def docs_words(generated: Generated) -> str:
 def home_numbers() -> HomeNumbers:
     counts, rows = storage.summary(), offer_rows()
     matched = [r for r in rows if r.match is not None]
-    active = [r for r in matched if r.status in ACTIVE]
+    active = [r for r in matched if r.status in ACTIVE and not few_requirements(r.musts)]
     return HomeNumbers(total=counts["total"], kept=counts["kept"], shown=len(rows), rejected=counts["rejected"],
                        matched=len(matched), best=active[0] if active else None,
                        last_fetched=(counts["last_fetched"] or "")[:16] or None,
@@ -158,6 +178,7 @@ class Preview(BaseModel):
     fetched: str
     match: float | None = None
     blocking: list[str] = []
+    musts: int | None = None                    # must requirements kept, when matched
     status: str = "new"
     check_note: str = ""                        # the last check of its link ("closed: HTTP 404")
     generated: Generated = Generated()          # its CV and letter already written, and their folder
@@ -185,6 +206,19 @@ def fetch_ad_text(offer_id: int, log=None) -> AdFetch | None:
     return fetch_ad(offer, log=log) if offer else None
 
 
+def read_ad_again(offer_id: int, log=None) -> tuple[AdFetch | None, str]:
+    """An offer matched on too few must requirements: its page read again; another text, kept by the
+    criteria asked on it, is matched again (its requirements extracted on that text). (fetch, "" or
+    why not matched)."""
+    offer = storage.offer_by_id(offer_id)
+    if offer is None:
+        return None, ""
+    done = fetch_ad(offer, log=log, again=True)
+    if done.result != "fetched" or done.status != "new":
+        return done, ""
+    return done, match_offer(offer_id, log=log)
+
+
 def preview(offer_id: int) -> Preview | None:
     """The offer of this id, for the preview panel (None when it is not stored any more)."""
     offer = storage.offer_by_id(offer_id)
@@ -194,6 +228,7 @@ def preview(offer_id: int) -> Preview | None:
     found = Preview(title=offer["title"], company=offer["company"], location=offer.get("location") or "",
                     source=offer.get("source") or "", link=offer.get("link") or offer.get("list_url") or "",
                     score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking,
+                    musts=must_count(offer) if match is not None else None,
                     status=statuses().get((offer["company"], offer["key"]), "new"),
                     check_note=link_states().get((offer["company"], offer["key"]), {}).get("note", ""),
                     generated=generated_for([offer])[0], has_ad=bool(offer.get("description")),
@@ -313,6 +348,11 @@ def to_make(what: What, generated: Generated) -> What | None:
     missing = [doc for doc in (("cv", "letter") if what == "both" else (what,))
                if not (generated.cv if doc == "cv" else generated.letter)]
     return None if not missing else "both" if len(missing) == 2 else missing[0]
+
+
+def files_to_edit() -> list[EditableFile]:
+    """The files edited by hand, for the command palette: paths only, never read here."""
+    return editable_files()
 
 
 def check_offer_link(offer_id: int) -> LinkCheck | None:

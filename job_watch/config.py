@@ -127,6 +127,9 @@ MATCH_SECTIONS = {
 # Match score (brick 3): sum(weight x value) / sum(weight), in percent
 MATCH_WEIGHTS = {"must": 2, "nice": 1, "soft_skill": 0.25}     # soft_skill: whatever its kind
 MATCH_VALUES = {"covered": 1, "partial": 0.5, "missing": 0, "unknown": 0.25}
+# Fewer must requirements kept (quotes checked) than this: the percent is not shown as a score ("1 req.
+# only"), the offer is left out of the best match of Home and sorted after the offers matched well
+MATCH_MIN_REQUIREMENTS = 3
 # Factor of a covered requirement by the level of the line that proves it (no level: 1.0). A must
 # proved by [Cours], [En cours], "(ancien)" or "(léger)" is capped at partial; a nice one counts as Labo.
 MATCH_LEVEL_VALUES = {"Pro": 1.0, "Projet": 0.8, "Labo": 0.6}

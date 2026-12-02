@@ -16,7 +16,7 @@ from job_watch.list_agent import run as agent_run
 from job_watch.list_agent.detail import DetailPage, Skipped, open_details, plan_details
 from job_watch.list_agent.extraction import CheckedOffer, extract_observations
 from job_watch.llm import calls_since, model_calls
-from job_watch.offers.listed import known_keys, now_iso, save_listed_offers
+from job_watch.offers.listed import save_reading, known_keys, now_iso, save_listed_offers
 from job_watch.offers.ask_criteria import OfferInput
 from job_watch.offers.scoring import Asked, ask, domain_kept, screen_listed
 from job_watch.offers.triage import TriageInput, triage_offers
@@ -32,6 +32,7 @@ class CompanyCollection(BaseModel):
     seen: str                       # time of the run, written as first_seen / last_seen
     new_kept: list[CheckedOffer]    # new offers kept by the filter: candidates for the detail phase
     deferred: list[str] = []        # new offers whose criteria wait for the next run: never saved, still new
+    stated_total: int | None = None # the total of offers the page states, when it states one
     failed_chunks: int
     model_calls: dict[str, int]
     seconds: float
@@ -75,6 +76,7 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
         offers=extraction.offers, new_keys=new_keys, seen=now_iso(), deferred=deferred,
         new_kept=[o for o in extraction.offers if o.key in new_keys and keep(o)],
         failed_chunks=extraction.failed_chunks, model_calls=calls_since(before), seconds=run.seconds,
+        stated_total=extraction.stated,
     )
 
 
@@ -82,6 +84,8 @@ def save_collection(conn: sqlite3.Connection, collection: CompanyCollection, com
     """Write the offers of a collection in listed_offers (new ones inserted, known ones: last_seen).
     Deferred offers are left out: they stay new for the next run."""
     offers = [o for o in collection.offers if o.key not in collection.deferred]
+    save_reading(conn, collection.company, collection.seen, collection.stop, collection.stated_total,
+                 len(collection.offers), collection.failed_chunks)
     return save_listed_offers(conn, collection.company, offers, collection.seen, keep=keep, commit=commit)
 
 

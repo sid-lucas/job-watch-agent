@@ -129,3 +129,17 @@ def test_the_collection_records_why_an_offer_has_no_text():
     assert (offers["a"]["detail_note"], offers["a"]["detail_tries"]) == ("title not found in the page", 1)
     assert (offers["b"]["detail_note"], offers["b"]["detail_tries"]) == ("page budget of the run reached", 0)
     assert "detail_note" not in offers["c"]
+
+
+def test_read_again_the_same_page_changes_nothing_another_text_clears_the_requirements(stored, page):
+    storage.save_offers([_offer("a", description="Others: Swiss Residence.")])
+    storage.save_requirements("Bank", "a", [{"label": "Swiss residence", "kind": "must"}], "gemini:test", "p")
+    assert ad_text.fetch_ad(stored("a")).result == "skipped"                     # its text stored: not again
+    page.pages["a"] = "Others: Swiss Residence."
+    assert ad_text.fetch_ad(stored("a"), again=True).result == "unchanged"
+    assert page.asked == [] and stored("a")["ad_requirements"] is not None
+    page.pages["a"] = "Security engineer a. You hold a CISSP. You speak French."
+    done = ad_text.fetch_ad(stored("a"), again=True)
+    assert done.result == "fetched" and done.score == 70
+    offer = stored("a")
+    assert offer["description"].startswith("Security engineer a") and offer["ad_requirements"] is None

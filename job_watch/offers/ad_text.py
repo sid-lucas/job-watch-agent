@@ -11,6 +11,10 @@ accepted: its text is stored and the criteria are asked again on it (one LLM cal
 its score and verdict are those of an offer read in full. A page refused: one more try, and the
 reason. Never retried by a collection: no link, a link to another site, MISSING_DETAILS_TRIES pages
 refused (the detail of the app still can).
+
+again=True (the detail of the app, an offer matched on too few must requirements): the page of an
+offer with its text is read again the same way. The same text: nothing changes. Another text: stored
+as above, and its stored requirements are cleared, so that the next match extracts them again.
 """
 import json
 import time
@@ -38,7 +42,7 @@ NEVER_RETRIED = ("no link on the list", "link to another site than the job list"
 
 
 class AdFetch(BaseModel):
-    result: Literal["fetched", "refused", "skipped", "deferred"]
+    result: Literal["fetched", "unchanged", "refused", "skipped", "deferred"]
     note: str = ""                          # why not, or what the criteria gave
     score: int | None = None                # after the criteria on the text
     status: str = ""
@@ -70,10 +74,11 @@ def _save_note(offer: dict, note: str, tried: bool) -> None:
         conn.close()
 
 
-def fetch_ad(offer: dict, log: Callable[[str], None] | None = None, **session_options) -> AdFetch:
+def fetch_ad(offer: dict, log: Callable[[str], None] | None = None, again: bool = False,
+             **session_options) -> AdFetch:
     """Open the page of one stored offer and store its text and the criteria asked on it (see the
-    module docstring)."""
-    if offer.get("description"):
+    module docstring). again: also when its text is stored (read again)."""
+    if offer.get("description") and not again:
         return AdFetch(result="skipped", note="ad text already stored")
     if offer.get("source") != "career_site":
         return AdFetch(result="skipped", note="not a career-site offer")
@@ -92,6 +97,8 @@ def fetch_ad(offer: dict, log: Callable[[str], None] | None = None, **session_op
         note = page_note(page)
         _save_note(offer, note, tried=True)
         return AdFetch(result="refused", note=note)
+    if page.text == offer.get("description"):
+        return AdFetch(result="unchanged", note="the page has not changed since it was read")
     query = OfferInput(company=offer["company"], title=offer["title"], location=offer.get("location") or "",
                        ad=page.text)
     asked = ask(query, full_ad=not page.truncated, log=log)
@@ -106,7 +113,8 @@ def fetch_ad(offer: dict, log: Callable[[str], None] | None = None, **session_op
     try:
         conn.execute("UPDATE offers SET description = ?, detail_note = '', detail_tried = ?, "
                      "detail_tries = coalesce(detail_tries, 0) + 1, published = CASE WHEN ? != '' THEN ? "
-                     "ELSE published END WHERE company = ? AND key = ?",
+                     "ELSE published END, ad_requirements = NULL, ad_requirements_model = NULL, "
+                     "ad_requirements_prompt = NULL WHERE company = ? AND key = ?",
                      (page.text, datetime.now(timezone.utc).isoformat(), posted.isoformat() if posted else "",
                       posted.isoformat() if posted else "", offer["company"], offer["key"]))
         if asked.criteria_answers is not None:

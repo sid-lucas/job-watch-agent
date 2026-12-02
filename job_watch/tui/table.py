@@ -13,6 +13,7 @@ from textual.color import Color, ColorParseError
 from textual.widgets import DataTable
 
 from job_watch import config
+from job_watch.tui.data import few_requirements
 
 # Loading indicator of a run (braille), one frame per tick, in the accent color
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -39,9 +40,13 @@ def match_tone(match: float, blocking: list[str]) -> str | None:
     return "error" if blocking else "success" if match >= 70 else "warning" if match >= 50 else None
 
 
-def match_cell(app: App, match: float | None, blocking: list[str]) -> Text:
+def match_cell(app: App, match: float | None, blocking: list[str], musts: int | None = None) -> Text:
+    """The match percent in the colors of the theme; "N req. only" (warning) instead when fewer than
+    MATCH_MIN_REQUIREMENTS must requirements were kept (musts: None when unknown)."""
     if match is None:
         return Text("-", style=tone(app, "foreground-muted", "dim"), justify="right")
+    if few_requirements(musts):
+        return Text(f"{musts} req. only" + (" !" if blocking else ""), style=tone(app, "warning"), justify="right")
     name = match_tone(match, blocking)
     return Text(f"{match:.0f}%" + (" !" if blocking else ""), style=tone(app, name) if name else "",
                 justify="right")

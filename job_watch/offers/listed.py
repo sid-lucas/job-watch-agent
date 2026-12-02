@@ -41,10 +41,50 @@ ADDED_COLUMNS = {"domain": "TEXT", "triage_reason": "TEXT", "reject_reason": "TE
                  "criteria_model": "TEXT"}
 
 
+# Each reading of a company job list: how it stopped and what it found, to know whether it was read
+# completely (complete_reading) before an offer missing from it is taken for closed
+READINGS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS list_readings (
+    company       TEXT NOT NULL,
+    read_at       TEXT NOT NULL,        -- the time of the run, as last_seen
+    stop          TEXT,                 -- stop reason of the list agent ("finish: last_page_reached"...)
+    stated_total  INTEGER,              -- the total of offers the page states, if any
+    found         INTEGER,              -- offers found (checked, deduplicated)
+    failed_chunks INTEGER,              -- text chunks every model failed on
+    complete      INTEGER NOT NULL,     -- 1: read completely
+    why_not       TEXT,                 -- why the reading is not complete
+    PRIMARY KEY (company, read_at)
+)
+"""
+COMPLETE_STOPS = ("finish: last_page_reached", "finish: no_pagination")
+
+
+def complete_reading(stop: str, stated_total: int | None, found: int, failed_chunks: int) -> str:
+    """Why a reading of a list is not complete ("" when it is): the list agent stopped at the last page
+    or on a list without pagination, no chunk failed, and at least the total the page states."""
+    if stop not in COMPLETE_STOPS:
+        return f"the list agent stopped before the end ({stop})"
+    if failed_chunks:
+        return f"{failed_chunks} chunks failed at the extraction"
+    if stated_total is not None and found < stated_total:
+        return f"{found} offers found for {stated_total} stated on the page"
+    return ""
+
+
+def save_reading(conn: sqlite3.Connection, company: str, read_at: str, stop: str, stated_total: int | None,
+                 found: int, failed_chunks: int) -> None:
+    """Record one reading of a company list (written with the listed offers, in the same transaction)."""
+    conn.execute(READINGS_SCHEMA)
+    why = complete_reading(stop, stated_total, found, failed_chunks)
+    conn.execute("INSERT OR REPLACE INTO list_readings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (company, read_at, stop, stated_total, found, failed_chunks, int(not why), why))
+
+
 def connect(path: Path | None = None) -> sqlite3.Connection:
-    """Open the database (config.DB_PATH by default, read at call time) and create the table if needed."""
+    """Open the database (config.DB_PATH by default, read at call time) and create the tables if needed."""
     conn = sqlite3.connect(path or config.DB_PATH)
     conn.execute(SCHEMA)
+    conn.execute(READINGS_SCHEMA)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(listed_offers)")}
     if "category_reason" in columns:                # former triage with kinds of IT job: its reason is kept
         conn.execute("ALTER TABLE listed_offers RENAME COLUMN category_reason TO triage_reason")

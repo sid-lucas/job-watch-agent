@@ -60,6 +60,13 @@ def test_home_numbers(databases):
     assert numbers.last_fetched == "2026-11-28T09:30"
 
 
+def test_too_few_requirements_after_the_offers_matched_well_and_never_the_best_match(databases, monkeypatch):
+    monkeypatch.setattr(data, "must_count", lambda offer: 1 if offer["key"] == "b" else 5)
+    rows = data.offer_rows()
+    assert [(r.title, r.musts) for r in rows] == [("Job [c]", 5), ("Job [b]", 1), ("Job [a]", None)]
+    assert data.home_numbers().best.title == "Job [c]"
+
+
 def test_empty_databases_are_not_created(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
     monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
@@ -541,6 +548,7 @@ def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
     monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(llm, "_client", Clients())
+    monkeypatch.setattr(config, "MATCH_MIN_REQUIREMENTS", 1)        # 1 must requirement: a percent shown
     storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {"description": "Strong Python skills."}])
 
     async def run():
@@ -1592,6 +1600,7 @@ def test_offers_preview_follows_the_selection_with_the_offer_in_full(monkeypatch
     monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(llm, "_client", Clients())
+    monkeypatch.setattr(config, "MATCH_MIN_REQUIREMENTS", 1)        # 1 must requirement: a percent shown
     long_title = "Senior Python Engineer for the Security Platform of the Private Bank [Geneva] (80-100%)"
     storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {"title": long_title, "description": "Strong Python skills.",
                                                                     "link": "https://bank.example/jobs/a"},
@@ -1632,6 +1641,7 @@ def _matched(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(llm, "_client", Clients())
+    monkeypatch.setattr(config, "MATCH_MIN_REQUIREMENTS", 1)        # 1 must requirement: a percent shown
     storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {"domain": "Technology/IT",   # kept: not scored yet
         "description": "About you. Strong Python skills. German is a plus.", "link": LONG_LINK,
         "reasons": ["SOC (+25): 'security platform'", "Is the main workplace in Geneva? (+15): 'Geneva'"]},
@@ -2571,6 +2581,48 @@ def test_no_ad_text_said_with_its_reason_and_fetched_from_the_detail(databases, 
     asyncio.run(run())
 
 
+def test_too_few_requirements_said_everywhere_and_the_page_read_again_from_the_detail(databases, monkeypatch):
+    """b matched on 1 must requirement (faked): "1 req. only" in the table, the preview and the detail;
+    a reads its page again (faked)."""
+    from job_watch.offers.ad_text import AdFetch
+    from job_watch.tui import detail
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    monkeypatch.setattr(data, "must_count", lambda offer: 1 if offer["key"] == "b" else 5)
+    conn = storage.connect()
+    conn.execute("UPDATE offers SET description = 'Others: Swiss Residence.' WHERE key = 'b'")
+    conn.commit()
+    conn.close()
+    again = []
+    monkeypatch.setattr(detail, "read_ad_again", lambda offer_id, log=None: (
+        again.append(offer_id) or AdFetch(result="fetched", score=70, status="new"), ""))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            assert [(str(table.get_row_at(i)[1]), str(table.get_row_at(i)[4])) for i in range(2)] == \
+                [("60% !", "Job [c]"), ("1 req. only", "Job [b]")]       # after the offers matched well
+            await pilot.press("down")
+            await pilot.pause()
+            assert ("Only 1 must requirement in the ad: the percent is not a score (detail, a: read the page again)"
+                    in str(app.screen.query_one("#preview-text").render()))
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            scores = str(screen.query_one("#detail-scores").render())
+            assert "Match 1 req. only" in scores and "Only 1 must requirement in the ad" in scores
+            assert "[a] Read ad again" in _actions(screen)
+            await pilot.press("a")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(again) == 1
+            assert str(screen.query_one("#detail-progress").render()) == \
+                "✓ Ad text read again, criteria asked on it (score 70), matched again."
+    asyncio.run(run())
+
+
 def test_an_offer_rejected_by_the_criteria_is_never_matched_or_written(databases, monkeypatch):
     """The detail greys Match, CV and letter with the reason; Generate skips it with the same words."""
     from job_watch.tui import detail, runs
@@ -2607,3 +2659,66 @@ def test_an_offer_rejected_by_the_criteria_is_never_matched_or_written(databases
             assert ("Job [r]", "Rejected by the criteria") in rows
             assert str(screen.query_one("#run-now").render()).endswith(", 1 rejected.")
     asyncio.run(run())
+
+
+def test_palette_opens_the_files_edited_by_hand_in_the_editor(databases, monkeypatch, tmp_path):
+    """Five commands; a missing file, no editor, a task running and a terminal that cannot hand over are
+    said clearly; else the editor gets the path (the app suspended), the file is never read."""
+    import contextlib
+    from job_watch.tui import app as app_module
+    from textual.app import SuspendNotSupported
+    from job_watch.application.files import editable_files
+    names = [f.name for f in editable_files()]
+    assert names == ["Edit settings", "Edit profile", "Edit catalog", "Edit CV template", "Edit letter template"]
+    profile = tmp_path / "profile.md"
+    profile.write_text("never read by the app", encoding="utf-8")
+    runs_ = []
+    monkeypatch.setattr(app_module.subprocess, "run",
+                        lambda args, check: runs_.append(args) or __import__("types").SimpleNamespace(returncode=0))
+    monkeypatch.delenv("VISUAL", raising=False)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            titles = [c.title for c in app.get_system_commands(app.screen)]
+            assert {"Edit settings (user_config.py)", "Edit profile (profile_example.md)",
+                    "Edit CV template (CV.typ)"} <= set(titles)
+
+            async def said():
+                await pilot.pause()
+                message = list(app._notifications)[-1].message
+                app.clear_notifications()
+                return message
+            app.edit_file(tmp_path / "missing.md", "Your profile")
+            assert (await said()).startswith("Missing file: ") and runs_ == []
+            monkeypatch.delenv("EDITOR", raising=False)
+            app.edit_file(profile, "Your profile")
+            assert (await said()).startswith("No editor set: export EDITOR=nano") and runs_ == []
+            monkeypatch.setenv("EDITOR", "nano -w")
+            app.edit_file(profile, "Your profile")                              # Pilot: no real terminal
+            assert (await said()).startswith("This terminal cannot hand over to an editor") and runs_ == []
+            monkeypatch.setattr(app, "suspend", contextlib.nullcontext)
+            app.set_task("match", 3)
+            app.edit_file(profile, "Your profile")
+            assert (await said()).startswith("Wait for the task running to end") and runs_ == []
+            app.set_task(None)
+            app.edit_file(profile, "Your profile")
+            assert runs_ == [["nano", "-w", str(profile)]] and (await said()).startswith("Done: ")
+    asyncio.run(run())
+
+
+def test_the_match_tab_says_too_few_requirements_as_the_offers_tab():
+    from job_watch.matching.compare import Matching, Score
+    from job_watch.matching.requirements import Extraction, Requirement
+    from job_watch.matching.run import OfferRun
+    from job_watch.tui.runs import result_cells
+
+    def run(musts):
+        requirements = [Requirement(quote="q", kind="must", category="skill", label=f"r{i}", options=[],
+                                    min_years=None, level="") for i in range(musts)]
+        return OfferRun(offer={"company": "Bank", "title": "Job"}, status="matched",
+                        extraction=Extraction(requirements=requirements, dropped=[]),
+                        matching=Matching(results=[], score=Score(percent=100.0, blocking=[])))
+    app = JobWatchApp()
+    assert str(result_cells(app, run(1))[0]) == "1 req. only"
+    assert str(result_cells(app, run(3))[0]) == "100%"

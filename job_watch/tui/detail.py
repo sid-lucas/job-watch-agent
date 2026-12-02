@@ -19,9 +19,8 @@ from job_watch import report
 
 from job_watch.tui.ad_text import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
-                                mark_seen, no_ad_words,
-                                match_offer, offer_detail,
-                                offer_steps, score_offer, toggle_dismissed)
+                                few_requirements, few_words, mark_seen, no_ad_words, match_offer, offer_detail,
+                                offer_steps, read_ad_again, score_offer, toggle_dismissed)
 from job_watch.tui.format import when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
@@ -89,7 +88,7 @@ class DetailScreen(TabScreen):
         if action == "link":
             return "" if self.detail and self.detail.preview.link else "No link"
         if action == "ad":
-            if self.detail is None or self.detail.preview.has_ad:
+            if self.detail is None or (self.detail.preview.has_ad and not self.thin()):
                 return "Already stored"
             return "" if self.detail.preview.link else "No link"
         if action == "score":
@@ -99,6 +98,11 @@ class DetailScreen(TabScreen):
         if action == "match":
             return "Score first" if not steps.scored else "Already matched" if steps.matched else ""
         return "" if steps.matched else "Match first"
+
+    def thin(self) -> bool:
+        """Matched on too few must requirements: a can read its page again."""
+        offer = self.detail.preview if self.detail else None
+        return bool(offer and offer.match is not None and few_requirements(offer.musts))
 
     def task_changed(self) -> None:
         super().task_changed()
@@ -140,6 +144,8 @@ class DetailScreen(TabScreen):
                 elif action == "match":
                     problem = match_offer(self.offer_id, log=log)
                     result = ("✓ Matched." if not problem else f"Not matched: {problem}.", not problem)
+                elif action == "ad" and self.detail.preview.has_ad:
+                    result = self.again_message(*read_ad_again(self.offer_id, log=log))
                 elif action == "ad":
                     result = self.fetch_message(fetch_ad_text(self.offer_id, log=log))
                 elif action == "link":
@@ -163,6 +169,20 @@ class DetailScreen(TabScreen):
             note = f" ({done.note})" if done.note else ""
             return f"✓ Ad text fetched, criteria asked on it: {verdict}{note}.", True
         return f"Not fetched: {done.note}.", False
+
+    @staticmethod
+    def again_message(done, problem: str) -> tuple[str, bool]:
+        if done is None:
+            return "This offer is no longer stored.", False
+        if done.result == "unchanged":
+            return f"Page read again: {done.note}.", False
+        if done.result != "fetched":
+            return f"Not read: {done.note}.", False
+        if done.status != "new":
+            return "✓ Ad text read again: now rejected by the criteria.", True
+        if problem:
+            return f"Ad text read again (score {done.score}), not matched: {problem}.", False
+        return f"✓ Ad text read again, criteria asked on it (score {done.score}), matched again.", True
 
     @staticmethod
     def generation_message(action: str, done) -> tuple[str, bool]:
@@ -199,6 +219,7 @@ class DetailScreen(TabScreen):
             why = self.reason(action)
             text.append("  ")
             text.append(f"[{key}]", style=muted if why else accent)
+            label = "Read ad again" if action == "ad" and self.thin() else label
             text.append(f" {label}", style=muted if why else "")
             if why and not self.app.task:
                 text.append(f" ({why})", style=muted)
@@ -267,9 +288,11 @@ class DetailScreen(TabScreen):
         for reason in detail.reasons:
             text.append(f"  {reason}\n", style=tone(self.app, "error") if reason.startswith("rejected:") else "")
         text.append("Match ", style="bold")
-        text.append_text(match_cell(self.app, offer.match, offer.blocking))
+        text.append_text(match_cell(self.app, offer.match, offer.blocking, offer.musts))
         for gap in offer.blocking:
             text.append(f"\n  ! {gap}", style=tone(self.app, "error"))
+        if self.thin():
+            text.append(f"\n  {few_words(offer.musts)} · a: read the page again", style=tone(self.app, "warning"))
         return text
 
     def requirements_text(self) -> Text:

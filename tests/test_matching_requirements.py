@@ -376,6 +376,35 @@ def test_fewer_than_five_requirements_from_the_focus_are_extracted_again_on_the_
     assert [r.label for r in extraction.requirements] == ["Python", "3 years in a SOC"]
 
 
+def test_the_local_path_also_extracts_again_on_the_whole_ad(monkeypatch):
+    monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", True)
+    monkeypatch.setattr(req, "llm_chain", lambda chain=None: [("ollama", "qwen3:8b")])
+    asked = []
+    def ask_local(offer_prompt, log, chain):
+        asked.append(offer_prompt)
+        items = [item("Strong Python skills", "Python")]
+        if len(asked) == 2:
+            items.append(item("At least 3 years in a SOC", "3 years in a SOC", category="experience", min_years=3))
+        return json.dumps({"requirements": items}), "ollama:qwen3:8b"
+    monkeypatch.setattr(req, "_ask_local", ask_local)
+    lines = []
+    extraction = req.extract_requirements(OfferInput(company="Bank", title="SOC Analyst", ad=FULL_AD), log=lines.append)
+    assert "Only the requirements part" in asked[0] and "since 1850" in asked[1]
+    assert "focus gave 1 requirements: whole ad" in lines
+    assert [r.label for r in extraction.requirements] == ["Python", "3 years in a SOC"]
+
+
+def test_a_navigation_control_is_not_a_heading():
+    # UBP 281: "MY PROFIL" (the account of the visitor) started the focus
+    for line in ("MY PROFIL", "My profile", "Mon profil", "Mein Profil"):
+        assert not req.is_heading(line, req._START_HEADINGS), line
+    for line in ("Your profile", "Votre profil", "Dein Profil", "Profile"):
+        assert req.is_heading(line, req._START_HEADINGS), line
+    part, note = req.focus("\n".join(["MY PROFIL", "Job alerts", "About us", "A bank.", "Your profile",
+                                       *PROFILE_LINES, "What we offer", "Coffee."]))
+    assert "from 'Your profile'" in note
+
+
 def test_focus_sends_the_part_but_quotes_are_checked_on_the_whole_ad(monkeypatch):
     monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", True)
     seen = fake_cloud(monkeypatch, req.Requirements(requirements=[req.Requirement(**item("Strong Python skills", "Python"))]))

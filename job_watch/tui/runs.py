@@ -86,9 +86,11 @@ def note(run: OfferRun) -> str:
 
 
 def result_cells(app, run: OfferRun) -> tuple:
-    """One finished offer: the match percent in the colors of the theme (as the Offers tab)."""
+    """One finished offer: the match percent in the colors of the theme, "N req. only" with too few
+    must requirements (as the Offers tab)."""
     score = run.matching.score if run.status == "matched" else None
-    return (match_cell(app, score.percent if score else None, score.blocking if score else []),
+    musts = sum(r.kind == "must" for r in run.extraction.requirements) if score and run.extraction else None
+    return (match_cell(app, score.percent if score else None, score.blocking if score else [], musts),
             run.offer["company"], run.offer["title"], duration(run.requirements_seconds + run.match_seconds),
             note(run))
 
