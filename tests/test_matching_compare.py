@@ -432,9 +432,9 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
 
 def test_the_modules_that_read_personal_data_have_no_cloud_access():
     cloud = {"job_watch.llm.structured_llm", "job_watch.llm.tool_llm", "job_watch.llm.call_with_retry",
-             "job_watch.llm._client", "job_watch.llm.llm_chain"}
+             "job_watch.llm._client", "job_watch.llm.llm_chain", "job_watch.llm.cloud_models"}
     for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "application/catalog.py",
-                 "application/cv.py", "tui/data.py", "tui/app.py", "tui/tabs.py", "tui/runs.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_text.py", "quota.py"):
+                 "application/cv.py", "tui/data.py", "tui/app.py", "tui/tabs.py", "tui/runs.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_clean.py", "quota.py"):
         imports = _imports(ROOT / "job_watch" / path)
         assert not imports & cloud, path
 

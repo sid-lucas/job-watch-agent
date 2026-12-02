@@ -17,7 +17,7 @@ from textual.widgets import Static
 
 from job_watch import report
 
-from job_watch.tui.ad_text import clean_ad, plain_line
+from job_watch.tui.ad_clean import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
                                 few_requirements, few_words, mark_seen, no_ad_words, match_offer, offer_detail,
                                 offer_steps, read_ad_again, score_offer, toggle_dismissed)
@@ -266,7 +266,7 @@ class DetailScreen(TabScreen):
         self.refresh_bindings()
 
     def ad_text(self) -> Text:
-        """The ad cleaned for display (ad_text.clean_ad: the stored text is unchanged), plain text, its
+        """The ad cleaned for display (ad_clean.clean_ad: the stored text is unchanged), plain text, its
         headings in bold."""
         text = Text("The ad\n", style="bold")
         lines = clean_ad(self.detail.description)

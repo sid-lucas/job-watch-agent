@@ -1,6 +1,6 @@
-"""The text of an ad cleaned for display only (tui/ad_text.py); fictitious extracts equivalent to two
+"""The text of an ad cleaned for display only (tui/ad_clean.py); fictitious extracts equivalent to two
 real ads: a career site page (cookies, menus, footer) and an RSS ad (Markdown)."""
-from job_watch.tui.ad_text import clean_ad
+from job_watch.tui.ad_clean import clean_ad
 
 PARAGRAPH = ("You join our global security department and help the whole company protect its data, with a "
              "service-minded way of working and many contacts across the business.")
@@ -94,7 +94,7 @@ def test_a_short_ad_without_any_long_line_is_never_taken_for_a_footer():
 
 
 def test_one_line_of_the_profile_without_its_markdown():
-    from job_watch.tui.ad_text import plain_line
+    from job_watch.tui.ad_clean import plain_line
     assert plain_line("L24 **Apprenti informaticien** — CFC, __Lausanne__ &amp; Genève") == \
         "L24 Apprenti informaticien — CFC, Lausanne & Genève"
     assert plain_line("## L3 Python  \\*expert\\* <b>[Pro]</b>") == "L3 Python *expert* [Pro]"
@@ -126,7 +126,7 @@ def test_a_page_header_of_labels_and_navigation_words_with_punctuation_are_remov
 
 
 def test_navigation_words_without_case_or_end_punctuation():
-    from job_watch.tui.ad_text import is_navigation
+    from job_watch.tui.ad_clean import is_navigation
     assert all(is_navigation(line) for line in ("Skip to main content.", "MY PROFIL", "My profile", "View More Jobs!",
                                                 "Sign in", "Job Alerts", "Search jobs", "Back to search results"))
     assert not is_navigation("Your profile:") and not is_navigation("Security Engineer")
