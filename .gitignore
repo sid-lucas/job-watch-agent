@@ -29,3 +29,6 @@ logs/
 
 # Evaluation reports (kept locally to compare runs)
 evals/reports/
+
+# Whole ads of real companies for the requirements check (example: evals/cases/requirements.example.json)
+evals/cases/requirements.json

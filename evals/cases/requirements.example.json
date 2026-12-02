@@ -1,0 +1,43 @@
+[
+ {
+  "id": "fictive-bank-soc-analyst",
+  "company": "Banque Fictive SA",
+  "title": "Analyste SOC junior (80-100%)",
+  "location": "Geneva",
+  "ad": "Banque Fictive SA est une banque privée fictive basée à Genève.\n\nVotre mission\nVous surveillez les alertes de notre SIEM et traitez les incidents de sécurité de premier niveau.\nVous améliorez les règles de détection avec l'équipe.\n\nVotre profil\nBachelor en informatique, sécurité de l'information ou domaine similaire.\nAu moins 2 ans d'expérience dans un SOC ou en réponse aux incidents.\nConnaissance d'un SIEM, idéalement Splunk ou QRadar.\nMaîtrise du français et de l'anglais.\nL'allemand est un atout.\nRigoureux et curieux, vous aimez travailler en équipe.\n\nNous offrons\nUn environnement stimulant et des formations continues.",
+  "expected": {
+   "model": "hand-written",
+   "prompt_id": "example",
+   "requirements": [
+    {"quote": "Bachelor en informatique, sécurité de l'information ou domaine similaire.", "kind": "must", "category": "education", "label": "Bachelor in IT or information security", "options": ["informatique", "sécurité de l'information", "domaine similaire"], "min_years": null, "level": ""},
+    {"quote": "Au moins 2 ans d'expérience dans un SOC ou en réponse aux incidents.", "kind": "must", "category": "experience", "label": "2 years in a SOC or incident response", "options": ["SOC", "réponse aux incidents"], "min_years": 2, "level": ""},
+    {"quote": "Connaissance d'un SIEM, idéalement Splunk ou QRadar.", "kind": "must", "category": "tool", "label": "SIEM", "options": [], "min_years": null, "level": ""},
+    {"quote": "Maîtrise du français et de l'anglais.", "kind": "must", "category": "language", "label": "French", "options": [], "min_years": null, "level": "fluent"},
+    {"quote": "Maîtrise du français et de l'anglais.", "kind": "must", "category": "language", "label": "English", "options": [], "min_years": null, "level": "fluent"},
+    {"quote": "L'allemand est un atout.", "kind": "nice", "category": "language", "label": "German", "options": [], "min_years": null, "level": ""},
+    {"quote": "Rigoureux et curieux, vous aimez travailler en équipe.", "kind": "must", "category": "soft_skill", "label": "Rigor, curiosity and team spirit", "options": [], "min_years": null, "level": ""}
+   ]
+  }
+ },
+ {
+  "id": "example-watch-python-developer",
+  "company": "Example Watches",
+  "title": "Python Developer, Manufacturing Systems",
+  "location": "Biel/Bienne",
+  "ad": "Example Watches is a fictitious watch manufacturer.\n\nYour role\nYou build and maintain the Python services that track our production lines.\n\nWhat you bring\nA degree in computer science or equivalent experience.\n3+ years of professional Python development.\nExperience with SQL databases (PostgreSQL preferred).\nKnowledge of Docker and CI/CD pipelines.\nExperience with industrial protocols (OPC UA) is a plus.\nFluent English; French or German is a plus.\n\nWhat we offer\nA modern workplace close to the lake.",
+  "expected": {
+   "model": "hand-written",
+   "prompt_id": "example",
+   "requirements": [
+    {"quote": "A degree in computer science or equivalent experience.", "kind": "must", "category": "education", "label": "Degree in computer science", "options": ["degree in computer science", "equivalent experience"], "min_years": null, "level": ""},
+    {"quote": "3+ years of professional Python development.", "kind": "must", "category": "experience", "label": "3 years of professional Python", "options": [], "min_years": 3, "level": ""},
+    {"quote": "Experience with SQL databases (PostgreSQL preferred).", "kind": "must", "category": "tool", "label": "SQL databases", "options": [], "min_years": null, "level": ""},
+    {"quote": "Knowledge of Docker and CI/CD pipelines.", "kind": "must", "category": "tool", "label": "Docker", "options": [], "min_years": null, "level": ""},
+    {"quote": "Knowledge of Docker and CI/CD pipelines.", "kind": "must", "category": "tool", "label": "CI/CD pipelines", "options": [], "min_years": null, "level": ""},
+    {"quote": "Experience with industrial protocols (OPC UA) is a plus.", "kind": "nice", "category": "skill", "label": "Industrial protocols (OPC UA)", "options": [], "min_years": null, "level": ""},
+    {"quote": "Fluent English", "kind": "must", "category": "language", "label": "English", "options": [], "min_years": null, "level": "fluent"},
+    {"quote": "French or German is a plus.", "kind": "nice", "category": "language", "label": "French or German", "options": ["French", "German"], "min_years": null, "level": ""}
+   ]
+  }
+ }
+]

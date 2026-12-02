@@ -43,3 +43,27 @@ def test_score_counts_recall_kind_alternatives_years_and_extras():
                             "extra 1")
     soft = Score().add([req("Rigor", "You are rigorous", category="soft_skill")], [])
     assert (soft.must, soft.hard) == (1, 0) and "without soft skills -" in soft.line()
+
+
+def test_the_real_cases_when_they_exist_else_the_fictitious_example(tmp_path, monkeypatch, capsys):
+    import pytest
+    from evals import check_requirements as check
+    monkeypatch.setattr(check, "CASES_PATH", tmp_path / "requirements.json")
+    assert check.cases_path() == check.EXAMPLE_PATH
+    with pytest.raises(SystemExit):                                     # --freeze never writes the example
+        check.main(["--freeze"])
+    assert "create evals/cases/requirements.json first" in capsys.readouterr().err
+    (tmp_path / "requirements.json").write_text("[]", encoding="utf-8")
+    assert check.cases_path() == tmp_path / "requirements.json"
+
+
+def test_the_example_cases_pass_the_checks_of_the_code():
+    import json
+    from evals.check_requirements import EXAMPLE_PATH
+    from job_watch.matching.requirements import check_requirements
+    cases = json.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
+    assert len(cases) == 2
+    for case in cases:
+        expected = case["expected"]["requirements"]
+        kept, dropped, _notes = check_requirements(expected, case["ad"])
+        assert len(kept) == len(expected) and dropped == [], case["id"]

@@ -1,6 +1,12 @@
 """Check the extraction of the requirements of an ad (matching, brick 1) on public ads copied from
 the database into evals/cases/requirements.json (ad text only), against an expected output.
 
+That file holds whole ads of real companies: it stays on the local machine (.gitignore). Without it,
+the check runs on evals/cases/requirements.example.json (2 fictitious ads, expected outputs written by
+hand), which shows the format. To create the real file: copy the example, replace its cases with ads
+of the database (id, company, title, location, ad: the stored description), remove their "expected",
+then run --freeze.
+
 The expected output of each case is produced once by the best model available (--freeze: the first
 model of REQUIREMENTS_CHAIN that answers) and frozen in the file; it can be corrected by hand. Run the
 check when the instructions change: it measures the new output against the frozen one.
@@ -26,7 +32,13 @@ from job_watch.matching.requirements import prompt_id, Requirement, extract_requ
 from job_watch.offers.ask_criteria import OfferInput
 from job_watch.offers.criteria import _normal
 
-CASES_PATH = Path(__file__).parent / "cases" / "requirements.json"
+CASES_PATH = Path(__file__).parent / "cases" / "requirements.json"                    # local only (.gitignore)
+EXAMPLE_PATH = Path(__file__).parent / "cases" / "requirements.example.json"         # fictitious, in the repository
+
+
+def cases_path() -> Path:
+    """The real cases when the file exists, else the fictitious example."""
+    return CASES_PATH if CASES_PATH.exists() else EXAMPLE_PATH
 
 
 def _words(text: str) -> set[str]:
@@ -164,7 +176,11 @@ def main(argv: list[str] | None = None) -> None:
     config.REQUIREMENTS_FOCUS = config.REQUIREMENTS_FOCUS or args.focus
     config.REQUIREMENTS_UNION = config.REQUIREMENTS_UNION or args.union
     config.REQUIREMENTS_MISSED_PASS = config.REQUIREMENTS_MISSED_PASS or args.missed
-    cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+    path = cases_path()
+    if args.freeze and path != CASES_PATH:
+        parser.error("--freeze writes the cases file: create evals/cases/requirements.json first (see the docstring)")
+    print(f"Cases: {path.name}" + (" (fictitious example: the real file is missing)" if path != CASES_PATH else ""))
+    cases = json.loads(path.read_text(encoding="utf-8"))
     unknown = set(args.case or []) - {c["id"] for c in cases}
     if unknown:
         parser.error(f"unknown case(s): {', '.join(sorted(unknown))}")
