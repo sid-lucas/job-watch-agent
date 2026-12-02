@@ -54,10 +54,6 @@ REASONS = {"no_text": "no ad text stored", "no_requirement": "no requirement fou
            "requirements_only": "requirements only"}
 
 
-def offer_label(offer: dict) -> str:
-    return f"#{offer['id']} {offer['title']} @ {offer['company']}"
-
-
 def duration(seconds: float) -> Text:
     """"13s", "2m54", "12m05", "1h02": at most TIME_WIDTH characters, right aligned (the column Time is
     at least that wide, so it never cuts a time while it counts)."""

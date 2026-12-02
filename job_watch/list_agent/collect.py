@@ -1,7 +1,7 @@
 """Collect the offers of one company job list: agent navigation, extraction by the code,
 listed_offers table and filter, then the detail phase on the new offers kept.
 
-Nothing is written here: save_collection() writes listed_offers, and the V1 node save_results
+Nothing is written here: save_collection() writes listed_offers, and the node save_results
 calls it in the same transaction as the offers table, so that an offer is never marked as
 seen without being stored (a crash in between would otherwise lose it: not new next time).
 Offers found are kept even when some chunks failed (the report says so). Offers no longer
@@ -102,7 +102,7 @@ class DetailAnswers(BaseModel):
 class DetailCollection(BaseModel):
     company: str
     details: list[DetailAnswers]        # accepted pages, criteria answered
-    texts: dict[str, str]               # offer key -> raw page text (cut), for V2
+    texts: dict[str, str]               # offer key -> raw page text (cut), kept as the offer description
     refused_pages: list[DetailPage]     # not allowed, redirected, title not found
     failed_extractions: list[str]       # keys of accepted pages for which every model failed (listing answers kept)
     deferred: list[str] = []            # accepted pages whose criteria wait for the next run (only local models left)

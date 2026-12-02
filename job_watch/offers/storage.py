@@ -1,4 +1,4 @@
-"""offers table: offers from every source (RSS, career sites), filtered and scored by V1.
+"""offers table: offers from every source (RSS, career sites), filtered and scored by the collection graph.
 
 Primary key (company, key): the offer key of the career-site extraction (unique within one
 company), "url:<link>" for RSS offers. A database created before career sites (primary key

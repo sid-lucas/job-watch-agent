@@ -1,4 +1,4 @@
-"""Tables of offers, shared by the tabs (Offers, Watch): colors of the active theme, text columns cut
+"""Tables of offers, shared by the tabs (Offers, Collect, Match, Generate): colors of the active theme, text columns cut
 with "…" at their widest width, and narrower in a narrow terminal so that the other columns always stay
 visible in full. Plus the loading indicator of the runs.
 

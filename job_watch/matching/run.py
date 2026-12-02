@@ -1,6 +1,6 @@
 """The matching run of several stored offers: requirements of each ad (public data, REQUIREMENTS_CHAIN),
 then the comparison with the profile (personal data, MATCH_CHAIN, local only), one offer after the
-other. Used by scripts/match_offers.py and the Watch tab of the terminal app.
+other. Used by scripts/match_offers.py and the Match tab of the terminal app.
 
 The lines of log and the results hold personal data (profile lines, gaps): they are shown locally
 only, never written to the run journal (job_watch/report.py).

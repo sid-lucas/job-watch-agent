@@ -118,10 +118,6 @@ def quote_problems(quotes: list[str], source: str, where: str) -> list[str]:
     return [f"quote not found in {where}: {quote!r}" for quote in quotes if not quote_in(quote, source)]
 
 
-def id_problems(ids: list[str], known: set[str], what: str) -> list[str]:
-    return [f"{item!r} is not {what}" for item in ids if item not in known]
-
-
 # ---------- length, style, restraint ----------
 
 def length_problems(text: str, budget: tuple[int, int], one_sentence: bool = False) -> list[str]:

@@ -1,7 +1,7 @@
-"""V1 node fetch_career_sites: the list agent and the detail phase for each company of the registry.
+"""Node fetch_career_sites: the list agent and the detail phase for each company of the registry.
 
 Each company with status "ok" and a jobs_url is collected (list agent, extraction, listed_offers,
-filter), then the new offers kept by the filter go through the detail phase. They become V1
+filter), then the new offers kept by the filter go through the detail phase. They become
 offers (source "career_site") and follow the same funnel as RSS offers: keywords, duplicates,
 flags and score, storage, display. An offer without detail is still stored and scored on its
 title, company and location.
@@ -59,7 +59,7 @@ def why_not_collected(registry: dict, requested: list[str]) -> list[str]:
 
 
 def to_offers(collection: CompanyCollection, details: DetailCollection, fetched: str) -> list[Offer]:
-    """New offers kept by the filter, as V1 offers: the criteria answered on the page when it was
+    """New offers kept by the filter, as offers of the graph: the criteria answered on the page when it was
     read, else those answered on the listing data. The page text is kept as the description."""
     by_key = {d.key: d for d in details.details}
     why_no_text = {s.key: SKIPPED_WORDS[s.reason] for s in details.skipped if s.reason in SKIPPED_WORDS}

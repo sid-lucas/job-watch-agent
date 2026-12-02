@@ -417,7 +417,7 @@ def test_a_cloud_model_in_the_letter_local_chain_stops_before_any_call(monkeypat
 
 
 def test_the_longest_ad_fits_in_the_context_of_the_public_fallback():
-    estimate = lambda text: -(-len(text) // config.LETTER_TOKEN_CHARS)          # noqa: E731
+    estimate = lambda text: -(-len(text) // 3)          # noqa: E731  (3 characters per token: safe for French)
     system = letter_public.system_prompt(FR, config.LETTER_WORDS)
     user = letter_public.public_prompt("x" * config.LETTER_AD_MAX_CHARS, [])
     assert estimate(system) + estimate(user) + config.LETTER_LOCAL_MAX_TOKENS_NO_THINK <= config.LETTER_LOCAL_NUM_CTX

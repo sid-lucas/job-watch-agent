@@ -2,7 +2,7 @@
 command line (the same as main.py before the terminal app).
 
     python -u -m scripts.collect                                          # RSS and every career site of the registry
-    python -u -m scripts.collect --sources rss                            # RSS only (V1)
+    python -u -m scripts.collect --sources rss                            # RSS only
     python -u -m scripts.collect --sources career_sites --companies "Lombard Odier,ICRC"
     python -u -m scripts.collect --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
 """
@@ -69,7 +69,7 @@ def show_rejected_after_detail(result: dict) -> None:
 
 
 def show(result: dict) -> None:
-    """Print the new offers of the run, best scores first, as in V1."""
+    """Print the new offers of the run, best scores first."""
     new_pairs = set(map(tuple, result.get("new_offers", [])))
     new_offers = [o for o in result["offers"] if (o["company"], o["key"]) in new_pairs]
     if not new_offers:

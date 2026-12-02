@@ -29,7 +29,7 @@ UI_THEME_DEFAULT = "tokyo-night"
 # terminal is too narrow for every column
 TUI_COMPANY_WIDTH = 20
 TUI_TITLE_WIDTH = 45
-# Note column of the Watch results (stored, blocking gaps, why an offer was not matched), cut with "…"
+# Note column of the Match results (stored, blocking gaps, why an offer was not matched), cut with "…"
 TUI_NOTE_WIDTH = 40
 # Note column of the Collect table: where the offers of each source went (a long sentence)
 TUI_SOURCE_NOTE_WIDTH = 100
@@ -194,7 +194,6 @@ LETTER_TIMEOUT = 300        # local calls
 LETTER_LOCAL_NUM_CTX = 8192
 LETTER_LOCAL_MAX_TOKENS = 3000          # generated at most by a call with reasoning
 LETTER_LOCAL_MAX_TOKENS_NO_THINK = 800  # by a call without reasoning
-LETTER_TOKEN_CHARS = 3      # estimate of the size of a prompt, on the safe side for French
 LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the models
 # No invention: a named tool or technology in a text must be in the sources of that text. Named:
 # the names of this list, and every word shaped like a tool name (a capital inside the word, 2+
@@ -223,7 +222,7 @@ LINK_CHECK_PER_RUN = 15
 MISSING_DETAILS_PER_RUN = 10   # offers without ad text whose page is opened again at each collection
 MISSING_DETAILS_TRIES = 3      # tries of a page refused before the collection stops trying (the app still can)
 DETAIL_PAUSE_SECONDS = 2     # pause between two offer pages, out of politeness to the site
-DETAIL_MAX_CHARS = 20000     # raw text kept per offer page (for the detail extraction and V2)
+DETAIL_MAX_CHARS = 20000     # raw text kept per offer page (detail extraction, then the ad text of the offer)
 ROBOTS_TIMEOUT = 10     # seconds
 
 # Domains never fetched, whatever their robots.txt says (terms of use forbid automated access)
