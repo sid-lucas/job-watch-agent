@@ -250,7 +250,7 @@ class DetailScreen(TabScreen):
         head = Text(offer.title + "\n", style="bold")
         head.append(" · ".join(p for p in (offer.company, offer.location, offer.source) if p), style=muted)
         head.append(f"\nFirst seen {when(offer.fetched)}", style=muted)
-        words, color = {"dismissed": ("Dismissed (x to restore)", "warning")}.get(offer.status, ("", None))
+        words, color = {"dismissed": ("Dismissed ([x] Dismiss/restore)", "warning")}.get(offer.status, ("", None))
         if words:
             head.append(f"\n{words}", style=tone(self.app, color))
         generated = offer.generated

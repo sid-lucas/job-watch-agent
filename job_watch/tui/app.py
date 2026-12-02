@@ -102,7 +102,7 @@ class HomeScreen(TabScreen):
 
 # How a status is said in the preview and the detail: (words, theme color or None)
 STATUS_WORDS = {"new": ("New: not opened yet", "accent"), "seen": ("Seen", None),
-                "dismissed": ("Dismissed (x to restore)", "warning"), "closed": ("Closed: no longer online", "warning")}
+                "dismissed": ("Dismissed ([x] Dismiss/restore)", "warning"), "closed": ("Closed: no longer online", "warning")}
 
 
 def preview_text(app: App, found: Preview | None, selected: bool = False, working: str = "") -> Text:

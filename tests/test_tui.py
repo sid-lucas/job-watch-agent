@@ -1763,7 +1763,7 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
             await pilot.pause()
             assert marks(table) == [("", "Job [c]")]                             # dismissed: no longer new
             assert str(table.get_row_at(0)[1]) == "-"                            # greyed, no match colors
-            assert "Dismissed (x to restore)" in str(offers.query_one("#preview-text").render())
+            assert "Dismissed ([x] Dismiss/restore)" in str(offers.query_one("#preview-text").render())
             assert str(offers.query_one("#count").render()).startswith("Showing 1 dismissed offer")
             await pilot.press("f")                                               # the closed ones: none
             await pilot.pause()
@@ -1793,7 +1793,7 @@ def test_dismiss_from_the_detail_and_an_opened_dismissed_offer_stays_dismissed(d
             await pilot.pause()
             await pilot.press("x")
             await pilot.pause()
-            assert "Dismissed (x to restore)" in str(app.screen.query_one("#detail-head").render())
+            assert "Dismissed ([x] Dismiss/restore)" in str(app.screen.query_one("#detail-head").render())
             await pilot.press("escape")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 2                 # gone from the active view
