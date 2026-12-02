@@ -1,4 +1,4 @@
-"""Matching brick 1: requirements of an offer (MODEL_CHAIN, local fallback), checked in code and
+"""Matching brick 1: requirements of an offer (PUBLIC_CHAIN, local fallback), checked in code and
 stored; local calls with a deadline and a token limit; the local-only guard (no LLM: fake models
 and a fake clock)."""
 import json
@@ -35,7 +35,7 @@ def use_chain(monkeypatch, models):
 
 
 def fake_calls(monkeypatch, items, draft="must ; skill ; Python ; \"Strong Python skills\"", fail=None):
-    """Only the local model in MODEL_CHAIN; req.local_call replaced: the draft, then the JSON list.
+    """Only the local model in PUBLIC_CHAIN; req.local_call replaced: the draft, then the JSON list.
     fail: {call number: reason} of failed calls."""
     use_chain(monkeypatch, LOCAL_ONLY)
     seen = []
@@ -50,7 +50,7 @@ def fake_calls(monkeypatch, items, draft="must ; skill ; Python ; \"Strong Pytho
 
 
 def fake_cloud(monkeypatch, reply):
-    """A cloud model first in MODEL_CHAIN, answering `reply` (None: every cloud model failed)."""
+    """A cloud model first in PUBLIC_CHAIN, answering `reply` (None: every cloud model failed)."""
     use_chain(monkeypatch, [("gemini", "g"), *LOCAL_ONLY])
     monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
     seen = []

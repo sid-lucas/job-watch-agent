@@ -15,7 +15,7 @@ OFFER = {"id": 7, "company": "Banque Fictive", "title": "SOC Analyst (80-100%)",
 
 @pytest.fixture
 def companies(monkeypatch):
-    """A fictitious COMPANIES with an address and an employer phrase."""
+    """A fictitious companies setting with an address and an employer phrase."""
     settings = load_settings("Fictitious profile.", [{"ask": "Is it in IT?", "points": 1}], [], ["Technology/IT"],
                              companies={"Banque Fictive": {"aliases": ["BF SA"], "address": ["Rue Exemple 1", "1204 Genève"],
                                                            "employer_phrase": {"fr": "votre banque"}}})
@@ -95,8 +95,8 @@ def test_every_letter_tag_is_needed():
 # ---------- settings ----------
 
 @pytest.mark.parametrize("companies, message", [
-    ({"X": {"address": "Rue 1"}}, "COMPANIES\\['X'\\] address"),
-    ({"X": {"employer_phrase": "votre banque"}}, "COMPANIES\\['X'\\] employer_phrase")])
+    ({"X": {"address": "Rue 1"}}, "companies\\['X'\\] address"),
+    ({"X": {"employer_phrase": "votre banque"}}, "companies\\['X'\\] employer_phrase")])
 def test_letter_settings_are_checked_at_startup(companies, message):
     with pytest.raises(SystemExit, match=message):
         load_settings("Fictitious profile.", [{"ask": "Is it in IT?", "points": 1}], [], ["Technology/IT"],

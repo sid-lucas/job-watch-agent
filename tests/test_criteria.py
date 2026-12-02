@@ -1,5 +1,4 @@
 """Criteria (offers/criteria.py): validation of the settings, checks of the answers, score. No LLM."""
-import runpy
 from datetime import date
 
 import pytest
@@ -25,24 +24,23 @@ def test_valid_settings_are_loaded():
                              [{"type": "company_tier", "tier": "top", "points": 20, "group": "company"},
                               {"type": "posted_older_than_days", "days": 30, "points": -5}],
                              ["Technology/IT", "Other", "Other"],
-                             companies={"Pictet": {"tier": "top"}, "État de Genève": {"domains": ["ge.ch"]}})
+                             companies={"Pictet": {"tier": "top"}, "État de Genève": {"aliases": ["Etat de Geneve"]}})
     assert [c.points for c in settings.criteria] == [15, None, 10]
     assert settings.criteria[1].reject and settings.criteria[2].absence
     assert [c.type for c in settings.code_criteria] == ["company_tier", "posted_older_than_days"]
-    assert settings.company("État de Genève").domains == ["ge.ch"] and settings.company("Unknown").aliases == []
+    assert settings.company("État de Genève").aliases == ["Etat de Geneve"] and settings.company("Unknown").aliases == []
     assert settings.kept_domains == ["Technology/IT", "Other"]
 
 
 def test_the_example_config_is_valid():
-    example = runpy.run_path(str(config.BASE_DIR / "user_config.example.py"))
-    settings = load_settings(example["PROFILE"], example["CRITERIA"], example["CODE_CRITERIA"],
-                             example["KEPT_DOMAINS"], example["RSS_FEEDS"], example["COMPANIES"])
+    from job_watch.user_settings import parse
+    _user, settings = parse((config.BASE_DIR / "user_config.example.toml").read_text(encoding="utf-8"))
     assert settings.rss_feeds and settings.tier_names("top")
 
 
 @pytest.mark.parametrize("criterion, expected", [
-    ({"points": 5}, "CRITERIA[0] ask: missing key"),
-    ({"ask": "  ", "points": 5}, "CRITERIA[0]"),
+    ({"points": 5}, "criteria[0] ask: missing key"),
+    ({"ask": "  ", "points": 5}, "criteria[0]"),
     ({"ask": "Q?"}, 'exactly one of them'),
     ({"ask": "Q?", "reject": True, "points": 5}, 'exactly one of them'),
     ({"ask": "Q?", "points": 0}, '"points" must not be 0'),
@@ -53,7 +51,7 @@ def test_the_example_config_is_valid():
 ])
 def test_a_bad_criterion_is_named_in_the_error(criterion, expected):
     message = error(criteria=[criterion])
-    assert message.startswith("Invalid user_config.py:") and expected in message
+    assert message.startswith("Invalid user_config.toml:") and expected in message
 
 
 def test_the_same_question_twice_is_refused():
@@ -62,19 +60,19 @@ def test_the_same_question_twice_is_refused():
 
 @pytest.mark.parametrize("profile", ["", "x" * 1001, None])
 def test_the_profile_is_a_short_text(profile):
-    assert "PROFILE" in error(profile=profile)
+    assert "profile" in error(profile=profile)
 
 
 def test_criteria_must_not_be_empty():
-    assert "CRITERIA" in error(criteria=[])
+    assert "criteria" in error(criteria=[])
 
 
 @pytest.mark.parametrize("code_criterion, expected", [
-    ({"type": "salary_above", "points": 5}, 'CODE_CRITERIA[0]'),
+    ({"type": "salary_above", "points": 5}, 'code_criteria[0]'),
     ({"names": ["Pictet"], "points": 5}, 'missing or unknown "type"'),
     ({"type": "company_tier", "tier": "", "points": 5}, "tier"),
     ({"type": "company_tier", "tier": "top"}, "exactly one of them"),
-    ({"type": "company_tier", "tier": "gold", "points": 5}, "no company of COMPANIES has the tier 'gold'"),
+    ({"type": "company_tier", "tier": "gold", "points": 5}, "no company of companies has the tier 'gold'"),
     ({"type": "posted_older_than_days", "days": 0, "points": -5}, "days"),
     ({"type": "posted_older_than_days", "days": 30, "points": -5, "names": ["x"]}, "unknown key"),
 ])
@@ -83,8 +81,8 @@ def test_a_bad_code_criterion_is_named_in_the_error(code_criterion, expected):
 
 
 @pytest.mark.parametrize("kept_domains, expected", [
-    ([], "KEPT_DOMAINS"),
-    (["Technology/IT", "IT"], "KEPT_DOMAINS: unknown domains ['IT']"),
+    ([], "kept_domains"),
+    (["Technology/IT", "IT"], "kept_domains: unknown domains ['IT']"),
     (["technology/it"], "unknown domains"),
 ])
 def test_kept_domains_are_known_triage_domains(kept_domains, expected):
@@ -250,10 +248,10 @@ def test_a_label_is_short():
 
 
 @pytest.mark.parametrize("companies, expected", [
-    ({"Pictet": {"tier": "top", "alias": ["P"]}}, "COMPANIES['Pictet'] alias: unknown key"),
+    ({"Pictet": {"tier": "top", "alias": ["P"]}}, "companies['Pictet'] alias: unknown key"),
     ({"Pictet": {"tier": "top"}, "Bank": {"aliases": ["pictet"]}}, "'pictet' names two companies"),
-    ({"Pictet": {"tier": "top"}, "Etat": {"domains": ["https://ge.ch"]}}, "COMPANIES['Etat'] domains"),
-    ({"Pictet": {"tier": "top"}, "": {}}, "COMPANIES"),
+    ({"Pictet": {"tier": "top"}, "Etat": {"domains": ["ge.ch"]}}, "companies['Etat'] domains: unknown key"),
+    ({"Pictet": {"tier": "top"}, "": {}}, "companies"),
 ])
 def test_a_bad_company_is_named_in_the_error(companies, expected):
     assert expected in error(companies=companies)

@@ -1,4 +1,4 @@
-"""Criteria of the user (user_config.py): plain questions answered by the LLM, and generic checks done by code.
+"""Criteria of the user (user_config.toml): plain questions answered by the LLM, and generic checks done by code.
 
     {"ask": "Is the job located outside Switzerland?", "reject": True}
     {"ask": "Is the job in Geneva?", "points": 15, "group": "location"}
@@ -28,7 +28,7 @@ MAX_LABEL_CHARS = 50        # name of a criterion in the reasons shown
 MAX_EVIDENCE_CHARS = 150    # quote shown in a reason
 
 # Domains of the triage (offers/triage.py), a closed list with what the LLM is told about each one.
-# General, never the user's preferences: KEPT_DOMAINS in user_config.py chooses among them.
+# General, never the user's preferences: kept_domains in user_config.toml chooses among them.
 
 # Domains (closed list) with what the LLM is told about each one
 DOMAINS = {
@@ -106,7 +106,7 @@ class Criterion(_Effect):
 
 
 class CompanyTier(_Effect):
-    """The company of the offer is one of the COMPANIES of this tier (name or alias, whole names)."""
+    """The company of the offer is one of the companies of this tier (name or alias, whole names)."""
     type: Literal["company_tier"]
     tier: str = Field(min_length=1)
 
@@ -120,15 +120,11 @@ class PostedOlderThan(_Effect):
 CodeCriterion = Annotated[CompanyTier | PostedOlderThan, Field(discriminator="type")]
 CODE_TYPES = ("company_tier", "posted_older_than_days")
 
-_DOMAIN = r"^[a-z0-9-]+(\.[a-z0-9-]+)+$"
-
-
 class Company(BaseModel):
-    """One company of COMPANIES: a target whose career site is searched and read (registry)."""
+    """One company of companies (user_config.toml): a target whose career site is read (registry)."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     tier: str | None = Field(default=None, min_length=1)    # used by "company_tier" code criteria
     aliases: list[Annotated[str, Field(min_length=1)]] = []  # other names of the same company, searched once
-    domains: list[Annotated[str, Field(pattern=_DOMAIN)]] = []  # its domains that do not carry its name
     context: str = ""                                       # a few words for the page judge (shared names)
     address: list[Annotated[str, Field(min_length=1)]] = []  # postal address, one line each (cover letter)
     # Words for the company in the cover letter, by letter language ({"fr": "votre banque"})
@@ -145,7 +141,7 @@ class RssFeed(BaseModel):
 
 
 class Settings(BaseModel):
-    """PROFILE, CRITERIA, CODE_CRITERIA and KEPT_DOMAINS of user_config.py, validated together."""
+    """profile, criteria, code_criteria, kept_domains, rss_feeds and companies of user_config.toml, validated together."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     profile: str = Field(min_length=1, max_length=MAX_PROFILE_CHARS)
     criteria: list[Criterion] = Field(min_length=1)
@@ -155,7 +151,7 @@ class Settings(BaseModel):
     companies: dict[Annotated[str, Field(min_length=1)], Company] = {}
 
     def company(self, name: str) -> Company:
-        """Settings of a company by its name (empty when it is not in COMPANIES)."""
+        """Settings of a company by its name (empty when it is not in companies)."""
         return self.companies.get(name) or Company()
 
     def tier_names(self, tier: str) -> list[str]:
@@ -179,7 +175,7 @@ class Settings(BaseModel):
         tiers = {c.tier for c in self.companies.values() if c.tier}
         for criterion in self.code_criteria:
             if isinstance(criterion, CompanyTier) and criterion.tier not in tiers:
-                raise ValueError(f'CODE_CRITERIA: no company of COMPANIES has the tier {criterion.tier!r} '
+                raise ValueError(f'code_criteria: no company of companies has the tier {criterion.tier!r} '
                                  f'(tiers: {", ".join(sorted(tiers)) or "none"})')
         return self
 
@@ -216,15 +212,11 @@ class Settings(BaseModel):
         return criteria
 
 
-_NAMES = {"profile": "PROFILE", "criteria": "CRITERIA", "code_criteria": "CODE_CRITERIA", "kept_domains": "KEPT_DOMAINS",
-          "rss_feeds": "RSS_FEEDS", "companies": "COMPANIES"}
-
-
-def _where(location: tuple, raw: dict) -> str:
-    """'CRITERIA[3] ("Is it an internship?")' for an error location such as ('criteria', 3, 'points')."""
+def _where(location: tuple, raw: dict, file_name: str) -> str:
+    """'criteria[3] ("Is it an internship?")' for an error location such as ('criteria', 3, 'points')."""
     if not location:
-        return "user_config.py"
-    name = _NAMES.get(location[0], str(location[0]))
+        return file_name
+    name = str(location[0])
     if location[0] == "companies" and len(location) >= 2:
         return f"{name}[{location[1]!r}]"
     if len(location) < 2 or not isinstance(location[1], int):
@@ -238,7 +230,8 @@ def _where(location: tuple, raw: dict) -> str:
     return f"{name}[{index}]" + (f" ({str(label)[:60]!r})" if label else "")
 
 
-def load_settings(profile, criteria, code_criteria, kept_domains, rss_feeds=(), companies=None) -> Settings:
+def load_settings(profile, criteria, code_criteria, kept_domains, rss_feeds=(), companies=None,
+                  file_name: str = "user_config.toml") -> Settings:
     """Validate the settings; raise SystemExit with one clear line per problem."""
     raw = {"profile": profile, "criteria": criteria, "code_criteria": code_criteria, "kept_domains": kept_domains,
            "rss_feeds": list(rss_feeds) if isinstance(rss_feeds, (list, tuple)) else rss_feeds,
@@ -259,8 +252,8 @@ def load_settings(profile, criteria, code_criteria, kept_domains, rss_feeds=(), 
                 message = "missing key"
             elif kind in ("union_tag_invalid", "union_tag_not_found"):
                 message = f'missing or unknown "type" (known: {", ".join(CODE_TYPES)})'
-            lines.append(f"- {_where(location, raw)}{' ' + '.'.join(field) if field else ''}: {message}")
-        raise SystemExit("Invalid user_config.py:\n" + "\n".join(lines)) from None
+            lines.append(f"- {_where(location, raw, file_name)}{' ' + '.'.join(field) if field else ''}: {message}")
+        raise SystemExit(f"Invalid {file_name}:\n" + "\n".join(lines)) from None
 
 
 # ---------- score of one offer, from the answers of the LLM (checked here) and the code criteria ----------
@@ -272,7 +265,7 @@ MAX_QUOTE_CHARS = 300       # a quote is a short piece of evidence, not a copy o
 
 class Answer(BaseModel):
     """One answer of the LLM, as received (untrusted): checked by check_answers()."""
-    id: str                 # "c1", "c2"... in the order of CRITERIA
+    id: str                 # "c1", "c2"... in the order of criteria
     answer: AnswerValue
     quote: str = ""
 
@@ -365,7 +358,7 @@ def years_asked(question: str) -> int | None:
 
 
 def check_answers(settings: Settings, answers: list[Answer], text: str, detail_read: bool) -> list[CheckedAnswer]:
-    """One checked answer per criterion, in the order of CRITERIA.
+    """One checked answer per criterion, in the order of criteria.
 
     Unknown ids are ignored, the first answer per id wins, a criterion without answer is unknown.
     A "yes" needs a quote found in the text, else it becomes unknown. An "absence" criterion is a

@@ -19,8 +19,8 @@ def editable_files() -> list[EditableFile]:
     template = (letter_template_path(LANGUAGES[config.LETTER_LANGUAGE]) if config.LETTER_LANGUAGE in LANGUAGES
                 else config.TEMPLATES_DIR / "LETTER.typ")
     return [
-        EditableFile(name="Edit settings", path=config.BASE_DIR / "user_config.py",
-                     help="Personal settings: RSS feeds, criteria, keywords. Start: copy user_config.example.py"),
+        EditableFile(name="Edit settings", path=config.USER_CONFIG_PATH,
+                     help="Personal settings: RSS feeds, criteria, companies, letter. Start: copy user_config.example.toml"),
         EditableFile(name="Edit profile", path=config.PROFILE_PATH,
                      help="Your profile, compared with the ads (local models only)"),
         EditableFile(name="Edit catalog", path=config.CATALOG_PATH,

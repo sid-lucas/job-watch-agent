@@ -4,7 +4,8 @@
 # Python cache
 __pycache__/
 
-# Personal settings (template: user_config.example.py)
+# Personal settings (template: user_config.example.toml); user_config.py: the former format
+user_config.toml
 user_config.py
 
 # Local data (database, personal documents)

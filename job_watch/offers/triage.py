@@ -18,7 +18,7 @@ from job_watch.offers.criteria import DOMAINS
 from job_watch.list_agent.tools import _untrusted
 from job_watch.llm import call_with_retry, llm_chain, structured_llm
 
-# Domains: closed list of offers/criteria.py (KEPT_DOMAINS in user_config.py chooses among them)
+# Domains: closed list of offers/criteria.py (kept_domains in user_config.toml chooses among them)
 Domain = Literal[*DOMAINS]
 MAX_REASON_CHARS = 200
 
@@ -110,7 +110,7 @@ def _triage_with(models: list[tuple[str, str]], items: list[tuple[int, TriageInp
 
 def triage_offers(offers: list[TriageInput], log: Callable[[str], None] | None = None,
                   models: tuple[tuple[str, str], ...] | None = None, size: int | None = None) -> list[Triage]:
-    """One Triage per offer, in the same order. models: a fixed chain instead of config.MODEL_CHAIN;
+    """One Triage per offer, in the same order. models: a fixed chain instead of config.PUBLIC_CHAIN;
     size: offers per call for every model instead of TRIAGE_BATCH_SIZE."""
     valid = _triage_with(list(models or llm_chain()), list(enumerate(offers)), size, log)
     return [valid.get(index, Triage(reason="no valid answer")) for index in range(len(offers))]

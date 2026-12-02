@@ -145,7 +145,7 @@ def test_other_errors_do_not_skip_the_model(policy):
 
 def test_one_chain_in_order_without_disabled_models(monkeypatch):
     monkeypatch.delenv("LLM_ONLY", raising=False)
-    monkeypatch.setattr(llm.config, "MODEL_CHAIN", [("gemini", "a", True), ("gemini", "gemma", False),
+    monkeypatch.setattr(llm.config, "PUBLIC_CHAIN", [("gemini", "a", True), ("gemini", "gemma", False),
                                                     ("gemini", "b", True), ("ollama", "q", True)])
     assert llm.llm_chain() == [("gemini", "a"), ("gemini", "b"), ("ollama", "q")]
     monkeypatch.setenv("LLM_ONLY", "ollama")
@@ -154,15 +154,15 @@ def test_one_chain_in_order_without_disabled_models(monkeypatch):
 
 def test_the_default_chain_holds_no_paid_or_unchecked_model():
     from job_watch import config
-    enabled = {f"{p}:{m}" for p, m, on in config.MODEL_CHAIN if on}
+    enabled = {f"{p}:{m}" for p, m, on in config.PUBLIC_CHAIN if on}
     assert "gemini:gemma-4-31b-it" not in enabled
     assert not any("2.5" in name for name in enabled)                       # end of life
-    assert config.MODEL_CHAIN[-1][0] in config.LOCAL_PROVIDERS               # local model last
+    assert config.PUBLIC_CHAIN[-1][0] in config.LOCAL_PROVIDERS               # local model last
 
 
 def test_only_local_left_once_every_cloud_model_is_skipped(monkeypatch):
     monkeypatch.delenv("LLM_ONLY", raising=False)
-    monkeypatch.setattr(llm.config, "MODEL_CHAIN", [("gemini", "a", True), ("gemini", "off", False),
+    monkeypatch.setattr(llm.config, "PUBLIC_CHAIN", [("gemini", "a", True), ("gemini", "off", False),
                                                     ("ollama", "q", True)])
     monkeypatch.setattr(llm, "_unavailable", {})
     assert not llm.only_local_left()

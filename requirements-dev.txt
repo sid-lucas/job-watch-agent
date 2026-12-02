@@ -1,6 +1,7 @@
 # Tests: the app's dependencies, pytest, and the packages the tests import directly
-# (fake provider errors). Exact versions: requirements.lock.
+# (fake provider errors); pytest-xdist runs them in parallel (pytest -n auto). Exact versions: requirements.lock.
 -r requirements.txt
 google-genai>=3.6.1
 httpx>=0.28.1
 pytest>=9.2.0
+pytest-xdist>=3.8.0

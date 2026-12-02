@@ -4,11 +4,11 @@ Local only, as the CV: every model call goes through llm.local_call on MATCH_CHA
 is read by catalog.read_letter_template, which checks that chain first.
 
 Tags filled by the code, without any model (this module, so far):
-- {{RECIPIENT_LINES}}: the company, then its "address" lines in COMPANIES when given;
+- {{RECIPIENT_LINES}}: the company, then its "address" lines in companies when given;
 - {{DATE}}: today, in the format of the language;
 - {{JOB_TITLE}}: the title of the offer;
 - {{JOB_REFERENCE}}: the reference of the ad in the pattern of the language, empty when none;
-- {{EMPLOYER_PHRASE}}: "employer_phrase" of the company in COMPANIES, else the default of the language.
+- {{EMPLOYER_PHRASE}}: "employer_phrase" of the company in companies, else the default of the language.
 The salutation is written in the template, always neutral; no contact of the ad is used.
 Every value is plain text made safe for Typst (document.typst_text): text from the web cannot run
 Typst code nor change the layout.
@@ -50,7 +50,7 @@ LETTER_TAGS = CODE_TAGS + MODEL_TAGS
 
 
 def company_settings(name: str) -> Company:
-    """The COMPANIES entry of the company of the offer, by name or alias (case and accents ignored)."""
+    """The companies entry of the company of the offer, by name or alias (case and accents ignored)."""
     wanted = fold(name, spaces=True)
     for key, company in config.SETTINGS.companies.items():
         if wanted in {fold(n, spaces=True) for n in (key, *company.aliases)}:
@@ -59,7 +59,7 @@ def company_settings(name: str) -> Company:
 
 
 def recipient_lines(offer: dict) -> list[str]:
-    """The company, then its address lines (COMPANIES) when given."""
+    """The company, then its address lines (companies) when given."""
     return [offer["company"], *company_settings(offer["company"]).address]
 
 

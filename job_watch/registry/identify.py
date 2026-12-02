@@ -1,6 +1,6 @@
 """Step 2 of adding a company (registry/add_company.py): which company the user means, and its official
 website, from the typed name and context. Public data only goes to the cloud (the typed name and
-context, the search results); the public LLM chain (MODEL_CHAIN, the local model last) is used.
+context, the search results); the public LLM chain (PUBLIC_CHAIN, the local model last) is used.
 
 1. Guess (1 LLM call, before any search, from the name and context only): the likely official name,
    official domain and parent group, and a precise search query. Only a hypothesis: never shown as a

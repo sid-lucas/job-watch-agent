@@ -69,7 +69,7 @@ class GeminiBadge(Static):
         self.set_interval(1, self.draw)
 
     def draw(self) -> None:
-        chain = getattr(config, getattr(self.screen, "GEMINI_CHAIN", "MODEL_CHAIN"))
+        chain = getattr(config, getattr(self.screen, "GEMINI_CHAIN", "PUBLIC_CHAIN"))
         found = quota.active_model(chain)
         self.display = found is not None
         if found is None:
@@ -114,7 +114,7 @@ class TaskBar(Static):
 class TabScreen(Screen):
     """A screen at the root of a tab: header, tab bar, its body, task bar, footer."""
     TAB = ""
-    GEMINI_CHAIN = "MODEL_CHAIN"                # the config chain whose Gemini quota the badge shows
+    GEMINI_CHAIN = "PUBLIC_CHAIN"                # the config chain whose Gemini quota the badge shows
 
     def compose(self) -> ComposeResult:
         yield Header()

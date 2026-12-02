@@ -1,4 +1,4 @@
-"""Shared LLM access. Public web data: the models of config.MODEL_CHAIN in order, cloud models first,
+"""Shared LLM access. Public web data: the models of config.PUBLIC_CHAIN in order, cloud models first,
 a local model as last resort. Personal data (the profile, the matching): only through local_call
 on config.MATCH_CHAIN, checked to hold local models only."""
 from contextlib import contextmanager
@@ -263,7 +263,7 @@ def calls_since(before: dict[str, int]) -> dict[str, int]:
 def _client(provider: str, model: str, think: bool | None = None, max_tokens: int | None = None,
             timeout: float | None = None, temperature: float | None = None, seed: int | None = None,
             num_ctx: int | None = None):
-    """think: reasoning of a local model (None: config.OLLAMA_THINK). max_tokens: limit of the
+    """think: reasoning of a local model (None: config.PUBLIC_THINK). max_tokens: limit of the
     generated tokens of a local model, reasoning included (None: no limit). timeout: seconds per
     request of a cloud model (None: the provider's default). temperature, seed: sampling of the
     answer (None: the defaults, 0 and config.OLLAMA_SEED for a local model); a new attempt after a
@@ -275,8 +275,8 @@ def _client(provider: str, model: str, think: bool | None = None, max_tokens: in
         return ChatGoogleGenerativeAI(model=model, google_api_key=os.environ["GEMINI_API_KEY"],
                                       timeout=timeout or GEMINI_TIMEOUT, max_retries=1, callbacks=counter, **extra)
     if provider == "ollama":
-        # Reasoning off by default (config.OLLAMA_THINK): slower, and not always compatible with structured output
-        think = config.OLLAMA_THINK if think is None else think
+        # Reasoning off by default (config.PUBLIC_THINK): slower, and not always compatible with structured output
+        think = config.PUBLIC_THINK if think is None else think
         # Temperature 0 and a fixed seed: the same prompt gives the same answer as far as the GPU allows
         return ChatOllama(model=model, num_ctx=num_ctx or config.OLLAMA_NUM_CTX, temperature=temperature or 0,
                           seed=config.OLLAMA_SEED if seed is None else seed,
@@ -286,10 +286,10 @@ def _client(provider: str, model: str, think: bool | None = None, max_tokens: in
 
 
 def llm_chain(chain: list[tuple[str, str, bool]] | None = None) -> list[tuple[str, str]]:
-    """Enabled models of a chain (config.MODEL_CHAIN by default), or only one provider when LLM_ONLY
+    """Enabled models of a chain (config.PUBLIC_CHAIN by default), or only one provider when LLM_ONLY
     is set (e.g. LLM_ONLY=ollama)."""
     only = os.environ.get("LLM_ONLY")
-    found = [(p, m) for p, m, enabled in (config.MODEL_CHAIN if chain is None else chain)
+    found = [(p, m) for p, m, enabled in (config.PUBLIC_CHAIN if chain is None else chain)
              if enabled and (not only or p == only)]
     if not found:
         raise ValueError(f"No model left in the chain for LLM_ONLY={only}")
@@ -297,13 +297,13 @@ def llm_chain(chain: list[tuple[str, str, bool]] | None = None) -> list[tuple[st
 
 
 def cloud_models(chain: list[tuple[str, str, bool]] | None = None) -> tuple[tuple[str, str], ...]:
-    """The cloud models of a chain (config.MODEL_CHAIN by default), as llm_chain gives them (enabled,
+    """The cloud models of a chain (config.PUBLIC_CHAIN by default), as llm_chain gives them (enabled,
     LLM_ONLY applied), in their order: the part of a chain tried before its local fallback."""
     return tuple((p, m) for p, m in llm_chain(chain) if p not in config.LOCAL_PROVIDERS)
 
 
 def only_local_left(chain: list[tuple[str, str, bool]] | None = None) -> bool:
-    """True when every cloud model of the chain (config.MODEL_CHAIN by default) is skipped for the
+    """True when every cloud model of the chain (config.PUBLIC_CHAIN by default) is skipped for the
     rest of the run (daily quota spent, key refused): only local models can still answer."""
     with _calls_lock:
         return all(f"{p}:{m}" in _unavailable for p, m in cloud_models(chain))
@@ -404,7 +404,7 @@ def local_call(messages: list, max_tokens: int, timeout: float, think: bool = Fa
     """Text of the answer of the first local model of the chain that answers, and its name.
 
     chain: config.MATCH_CHAIN by default (personal data); a task on public data passes the local
-    models of MODEL_CHAIN. Either one goes through local_models(): a cloud model stops the program.
+    models of PUBLIC_CHAIN. Either one goes through local_models(): a cloud model stops the program.
 
     The answer is read as a stream, against a deadline checked at every piece: the timeout of the
     HTTP client only counts the time between two pieces, so a model that keeps reasoning never hit

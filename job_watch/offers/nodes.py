@@ -69,7 +69,7 @@ def wants(state: JobState, source: str) -> bool:
 
 
 def fetch_rss(state: JobState) -> dict:
-    """Node: read the RSS feeds of user_config.py and convert each entry to an Offer (source: the feed name)."""
+    """Node: read the RSS feeds of user_config.toml and convert each entry to an Offer (source: the feed name)."""
     if not wants(state, "rss"):
         say("fetch_rss: skipped")
         return {"offers": state.get("offers", [])}

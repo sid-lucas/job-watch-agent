@@ -1,9 +1,9 @@
-"""Check that one model works for every task of the pipeline, before enabling it in config.MODEL_CHAIN.
+"""Check that one model works for every task of the pipeline, before enabling it in config.PUBLIC_CHAIN.
 
 Three real calls to that model only (no fallback; the triage keeps its one short retry), on
 hand-written public data:
 1. one triage batch (structured output, a list of items),
-2. one criteria call with the criteria of user_config.py (structured output, one field per criterion),
+2. one criteria call with the criteria of user_config.toml (structured output, one field per criterion),
 3. one list agent turn (tool calling).
 Each step says OK or FAILED, with the time and what was wrong.
 

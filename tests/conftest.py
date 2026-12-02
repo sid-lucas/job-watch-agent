@@ -1,16 +1,21 @@
 """Test session setup: the real data/ directory is out of reach of every test.
 
 config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH and config.LOG_DIR point to a temporary directory from
-the start of the session, config.PROFILE_PATH to the fictitious profile, before any monkeypatch: restoring a patched value (monkeypatch.undo()) can only lead
+the start of the session, config.PROFILE_PATH to the fictitious profile, the personal settings to
+user_config.example.toml, before any monkeypatch: restoring a patched value (monkeypatch.undo()) can only lead
 back to these temporary paths, never to data/.
 """
 import json
+import os
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from job_watch import config, quota, report
+# The settings of the tests: the example, never the user's own user_config.toml (set before config is read)
+os.environ["JOB_WATCH_USER_CONFIG"] = str(Path(__file__).parent.parent / "user_config.example.toml")
+
+from job_watch import config, quota, report  # noqa: E402
 
 _SESSION_DIR = Path(tempfile.mkdtemp(prefix="job-watch-tests-"))
 _REAL_DATA = config.DATA_DIR

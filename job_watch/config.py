@@ -1,18 +1,13 @@
-"""Technical settings. Personal settings are in user_config.py (see user_config.example.py)."""
+"""Technical settings. Personal settings are in user_config.toml (see user_config.example.toml), read
+here once and given under the same names as the technical ones (config.MIN_SCORE, config.SETTINGS...)."""
 from pathlib import Path
-try:
-    import user_config
-except ModuleNotFoundError:
-    raise SystemExit("Missing user_config.py: copy user_config.example.py to user_config.py and edit it.")
 
-from user_config import (
-    MIN_SCORE, MAX_DISPLAY,
-    COMPANIES, PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEEDS,
-)
-from job_watch.offers.criteria import load_settings
+from job_watch.user_settings import config_path, load_user_config
 
-# Criteria of the user, validated at startup (a problem stops the program with a clear message)
-SETTINGS = load_settings(PROFILE, CRITERIA, CODE_CRITERIA, KEPT_DOMAINS, RSS_FEEDS, COMPANIES)
+# Personal settings, validated at startup (a problem stops the program with a clear message)
+USER_CONFIG_PATH = config_path()
+USER, SETTINGS = load_user_config()
+MIN_SCORE, MAX_DISPLAY = USER.min_score, USER.max_display
 
 # Paths: every data file under DATA_DIR (out of Git); personal data under PERSONAL_DIR, read and
 # written by matching/ and application/ only
@@ -46,7 +41,7 @@ TUI_TEXT_MIN_WIDTH = 30
 # criteria, page judge): tried in order, the first one is the preferred one. (provider, model, enabled).
 # Free tiers only; quotas per model on the Gemini API (AI Studio, Rate limits). A daily quota spent
 # skips that model for the rest of the run; a per-minute limit (requests or tokens) is waited for.
-MODEL_CHAIN = [
+PUBLIC_CHAIN = [
     ("gemini", "gemini-3.5-flash-lite", True),      # 500 requests per day
     ("gemini", "gemini-3.1-flash-lite", True),      # 500 per day
     ("gemini", "gemini-3.8-flash", True),           # 20 per day
@@ -63,7 +58,7 @@ GEMINI_DAILY_LIMITS = {
     "gemini-3-flash-preview": 20, "gemini-4-hydrogen": 20,
 }
 # Requirements of an ad (matching, brick 1): extracted once per matched offer and stored, the base of
-# the matching. Public data only (the ad). Every other task keeps MODEL_CHAIN. First 3.1-flash-lite
+# the matching. Public data only (the ad). Every other task keeps PUBLIC_CHAIN. First 3.1-flash-lite
 # with the focus (measured: 88 % of the must requirements without soft skills against the larger
 # model, 1 call, 500 requests a day, rarely overloaded), then the larger models as fallback (about
 # 20 requests a day each), then 3.5-flash-lite (overloaded often), then the local model.
@@ -92,7 +87,9 @@ LOCAL_ONLY_MAX_CRITERIA = 5
 # Offers per triage call, by model ("provider:model"), else by provider, of the model that answers
 # (a batch passed to the next model of the chain is split again with that model's size)
 TRIAGE_BATCH_SIZE = {"gemini": 25, "ollama": 10, "default": 10}
-OLLAMA_THINK = False     # qwen3 reasoning ("thinking"): slower; off by default
+# Reasoning ("thinking") of a local model, per local chain: PUBLIC_THINK for the local fallback of
+# PUBLIC_CHAIN (the default of llm._client), MATCH_THINK, LETTER_LOCAL_THINK. Slower; off by default here
+PUBLIC_THINK = False
 OLLAMA_NUM_CTX = 24576   # context size in tokens; fits a 30000-character page in 11 GB of VRAM
 OLLAMA_SEED = 42         # fixed sampling seed of the local model (temperature is 0 too)
 
@@ -104,7 +101,7 @@ MATCH_DB_PATH = PERSONAL_DIR / "matching.db"
 MATCH_CHAIN = [
     ("ollama", "qwen3:8b", True),
 ]
-# Reasoning of the local model for the matching tasks (the requirements of an ad go to MODEL_CHAIN
+# Reasoning of the local model for the matching tasks (the requirements of an ad go to PUBLIC_CHAIN
 # first: this applies to its local fallback). With structured output in the same call, qwen3 gave
 # unstable lists; so one call reasons in free text, a second one puts that draft in the schema.
 MATCH_THINK = True
@@ -116,15 +113,8 @@ MATCH_FORMAT_MAX_TOKENS = 3000      # call 2/2: the list in the schema
 # Comparison of the requirements with the profile (brick 2): one call per offer, reasoning on
 MATCH_COMPARE_TIMEOUT = 300
 MATCH_COMPARE_MAX_TOKENS = 10000
-# Sections of the profile that may prove a requirement, by category (names as in the profile titles,
-# without number, accents or case); a category not listed accepts every section. "experience_years":
-# an experience requirement with min_years. A line of another section: the verdict becomes unknown.
-MATCH_SECTIONS = {
-    "language": ("langues",),
-    "education": ("formation",),
-    "certification": ("resume",),
-    "experience_years": ("resume", "experience professionnelle"),
-}
+# Sections of the profile that may prove a requirement, by category (user_config.toml, [match_sections])
+MATCH_SECTIONS = {category: tuple(sections) for category, sections in USER.match_sections.items()}
 # Match score (brick 3): sum(weight x value) / sum(weight), in percent
 MATCH_WEIGHTS = {"must": 2, "nice": 1, "soft_skill": 0.25}     # soft_skill: whatever its kind
 MATCH_VALUES = {"covered": 1, "partial": 0.5, "missing": 0, "unknown": 0.25}
@@ -152,7 +142,7 @@ CV_CHOICE_MAX_TOKENS = 8000
 # Cover letter (brick 2). Its language: everything that depends on it (template name in TEMPLATES_DIR,
 # date, prompt, forbidden phrases, equivalent terms) is in application/letter_lang.py, one entry per
 # language. Supported: "fr".
-LETTER_LANGUAGE = "fr"
+LETTER_LANGUAGE = USER.letter.language     # user_config.toml, [letter]
 # Which data goes where: the company paragraph and the growth sentence read the ad only (public
 # data): cloud first, local fallback. The contribution reads the catalog (personal data): local models
 # only, checked by llm.local_models() as MATCH_CHAIN (a cloud model stops the program).
@@ -196,19 +186,11 @@ LETTER_LOCAL_NUM_CTX = 8192
 LETTER_LOCAL_MAX_TOKENS = 3000          # generated at most by a call with reasoning
 LETTER_LOCAL_MAX_TOKENS_NO_THINK = 800  # by a call without reasoning
 LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the models
-# No invention: a named tool or technology in a text must be in the sources of that text. Named:
-# the names of this list, and every word shaped like a tool name (a capital inside the word, 2+
-# capitals, a letter then a digit: PyTorch, AWS, S3), except LETTER_TERM_EXCEPTIONS. Generic words
-# (security, network, detection) are not checked. Plurals and the equivalences of the language
-# (IA = AI) count as the same term.
-LETTER_TECH_TERMS = ["Python", "Java", "JavaScript", "TypeScript", "Rust", "Kotlin", "Scala", "Bash", "PowerShell",
-                     "Linux", "Windows", "Docker", "Kubernetes", "Terraform", "Ansible", "Jenkins", "Git", "Kafka",
-                     "Spark", "React", "Angular", "Django", "Flask", "Splunk", "Wazuh", "Suricata", "Elasticsearch",
-                     "Grafana", "Prometheus", "Azure", "Oracle", "Salesforce", "Jira", "Wireshark", "Nmap", "Pandas",
-                     "TensorFlow", "PyTorch"]
-LETTER_TERM_EXCEPTIONS = ["IA", "AI", "IT", "CV", "RH", "HR", "SA", "AG", "CH", "PME"]
+# No invention: the named tools of the letter (user_config.toml, [letter])
+LETTER_TECH_TERMS = USER.letter.tech_terms
+LETTER_TERM_EXCEPTIONS = USER.letter.term_exceptions
 # Typst CLI (a snap install reads and writes only non-hidden folders of the home directory)
-TYPST_BIN = "typst"
+TYPST_BIN = USER.tools.typst     # user_config.toml, [tools]
 TYPST_TIMEOUT = 120
 
 # Web access

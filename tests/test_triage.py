@@ -144,7 +144,7 @@ def test_page_text_cannot_close_the_offers_tags(fake):
 @pytest.mark.allow_llm_client
 def test_qwen_reasoning_follows_the_setting(monkeypatch):
     from job_watch import llm
-    monkeypatch.setattr(config, "OLLAMA_THINK", True)
+    monkeypatch.setattr(config, "PUBLIC_THINK", True)
     assert llm._client("ollama", "qwen3:8b").reasoning is True          # built, never called
-    monkeypatch.setattr(config, "OLLAMA_THINK", False)
+    monkeypatch.setattr(config, "PUBLIC_THINK", False)
     assert llm._client("ollama", "qwen3:8b").reasoning is False

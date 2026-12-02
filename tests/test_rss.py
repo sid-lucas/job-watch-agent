@@ -1,4 +1,4 @@
-"""RSS feeds of user_config.py: validation, one source per feed, domain triage only where asked (no LLM)."""
+"""RSS feeds of user_config.toml: validation, one source per feed, domain triage only where asked (no LLM)."""
 from types import SimpleNamespace
 
 import pytest
@@ -30,7 +30,7 @@ def temporary_db(tmp_path, monkeypatch):
 def test_a_bad_feed_is_named_in_the_error(feeds, expected):
     with pytest.raises(SystemExit) as raised:
         criteria_settings(CRITERIA, rss_feeds=feeds)
-    assert "RSS_FEEDS" in str(raised.value) and expected in str(raised.value)
+    assert "rss_feeds" in str(raised.value) and expected in str(raised.value)
 
 
 def test_each_feed_is_read_and_its_name_is_the_source(monkeypatch):

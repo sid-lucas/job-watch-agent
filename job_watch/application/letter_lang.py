@@ -37,7 +37,7 @@ class LetterLanguage(BaseModel):
     months: tuple[str, ...] = Field(min_length=12, max_length=12)
     date_pattern: str                       # {day} {month} {year}
     first_day: str                          # how the first day of a month is written ("1er")
-    default_employer_phrase: str            # when COMPANIES gives none for the company
+    default_employer_phrase: str            # when companies gives none for the company
     reference_pattern: str                  # around the reference of the ad, with its leading space: {reference}
     # A text still refused after the new calls: this mark, bold and red, in its place ({name})
     missing_text: str

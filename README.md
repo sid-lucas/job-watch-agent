@@ -61,7 +61,7 @@ page, which offers the page lists, how the user's criteria apply to an ad.
   local models (Ollama). A cloud model in a chain that reads personal data stops the program before any
   call, and tests check which modules may read personal files. Only public data (ads, job lists) goes to
   cloud models.
-- **No secrets in the repository.** API keys live in `.env`, personal settings in `user_config.py`, and
+- **No secrets in the repository.** API keys live in `.env`, personal settings in `user_config.toml`, and
   personal files and databases in `data/`, all ignored by git.
 
 ## Evaluation
@@ -82,7 +82,8 @@ from the unit tests:
   the repository holds a fictitious example of the format (`evals/cases/requirements.example.json`).
 
 Results vary from one run to another; each run can write a report to `evals/reports/` (kept locally).
-The unit and end-to-end tests run without network or LLM: `python -m pytest`.
+The unit and end-to-end tests run without network or LLM: `python -m pytest` (`-n auto` runs them in
+parallel).
 
 ## Requirements
 
@@ -106,10 +107,11 @@ ollama pull qwen3:8b
 ollama pull gemma4:12b
 ```
 
-Personal settings (target companies, criteria, RSS feeds), not committed:
+Personal settings (target companies, criteria, RSS feeds, letter), not committed; the example explains
+each setting:
 
 ```bash
-cp user_config.example.py user_config.py
+cp user_config.example.toml user_config.toml
 ```
 
 API keys, in a `.env` file at the project root (not committed):
@@ -170,7 +172,7 @@ python -m scripts.add_registry_entry "NAME" URL  # add a known job list (page ju
 python -m scripts.show_registry                  # registry overview (read only)
 
 python -u -m evals.check_list_agent --quick      # evaluations (real LLM calls)
-python -m pytest                                 # tests (no network, no LLM)
+python -m pytest -n auto                         # tests (no network, no LLM)
 ```
 
 Each script describes its options at the top of its file.
@@ -178,22 +180,22 @@ Each script describes its options at the top of its file.
 ## Project structure
 
 ```
-job_watch/              application code
-  offers/               sources, triage, criteria, score, storage (SQLite)
-  list_agent/           the list agent (LangGraph), offer extraction, detail pages
-  registry/             registry of the companies' job lists
-  judges/               LLM judge of career pages
-  matching/             requirements of an ad, match against the profile (local models only)
-  application/          CV and cover letter (local models only)
-  tui/                  the terminal app (Textual)
-  web/                  web access: robots.txt, guarded browser session, link checks, web search
-  config.py, llm.py     technical settings, LLM chains with fallbacks
-scripts/                command-line entry points
-evals/                  evaluations with a real LLM
-tests/                  unit and end-to-end tests, a local trap site
-docs/design-notes.md    how things work and why
-main.py                 the terminal app
-user_config.example.py  template of the personal settings
+job_watch/                application code
+  offers/                 sources, triage, criteria, score, storage (SQLite)
+  list_agent/             the list agent (LangGraph), offer extraction, detail pages
+  registry/               registry of the companies' job lists
+  judges/                 LLM judge of career pages
+  matching/               requirements of an ad, match against the profile (local models only)
+  application/            CV and cover letter (local models only)
+  tui/                    the terminal app (Textual)
+  web/                    web access: robots.txt, guarded browser session, link checks, web search
+  config.py, llm.py       technical settings, LLM chains with fallbacks
+scripts/                  command-line entry points
+evals/                    evaluations with a real LLM
+tests/                    unit and end-to-end tests, a local trap site
+docs/design-notes.md      how things work and why
+main.py                   the terminal app
+user_config.example.toml  template of the personal settings
 ```
 
 How each part works, and why: [docs/design-notes.md](docs/design-notes.md).

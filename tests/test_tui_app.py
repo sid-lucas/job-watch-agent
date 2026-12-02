@@ -445,7 +445,7 @@ def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_show
 
 def test_the_gemini_badge_shows_the_first_model_with_quota_of_the_tab_chain(databases, three_waiting, monkeypatch):
     from job_watch import quota
-    monkeypatch.setattr(config, "MODEL_CHAIN", [("gemini", "gemini-a-flash-lite", True), ("gemini", "gemini-b", True),
+    monkeypatch.setattr(config, "PUBLIC_CHAIN", [("gemini", "gemini-a-flash-lite", True), ("gemini", "gemini-b", True),
                                                 ("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "gemini-b", True), ("ollama", "qwen3:8b", True)])
     monkeypatch.setattr(config, "GEMINI_DAILY_LIMITS", {"gemini-a-flash-lite": 500, "gemini-b": 20})
@@ -466,8 +466,8 @@ def test_the_gemini_badge_shows_the_first_model_with_quota_of_the_tab_chain(data
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
-            monkeypatch.setattr(config, "LETTER_PUBLIC_CHAIN", config.MODEL_CHAIN)   # Generate: the letter chain
-            for key in "1235":                                                   # MODEL_CHAIN...
+            monkeypatch.setattr(config, "LETTER_PUBLIC_CHAIN", config.PUBLIC_CHAIN)   # Generate: the letter chain
+            for key in "1235":                                                   # PUBLIC_CHAIN...
                 await pilot.press(key)
                 await pilot.pause()
                 assert str(badge(app).render()) == "Gemini a-lite 400/500"
@@ -487,7 +487,7 @@ def test_the_gemini_badge_shows_the_first_model_with_quota_of_the_tab_chain(data
 
 def test_the_badge_shows_the_model_used_now_during_a_task(databases, monkeypatch):
     from job_watch import quota
-    monkeypatch.setattr(config, "MODEL_CHAIN", [("gemini", "gemini-a", True), ("gemini", "gemini-c", True)])
+    monkeypatch.setattr(config, "PUBLIC_CHAIN", [("gemini", "gemini-a", True), ("gemini", "gemini-c", True)])
     monkeypatch.setattr(config, "GEMINI_DAILY_LIMITS", {"gemini-a": 500, "gemini-c": 20})
 
     async def run():
@@ -506,7 +506,7 @@ def test_the_badge_shows_the_model_used_now_during_a_task(databases, monkeypatch
 
 
 def test_no_gemini_badge_without_gemini_in_the_chain(databases, monkeypatch):
-    monkeypatch.setattr(config, "MODEL_CHAIN", [("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "PUBLIC_CHAIN", [("ollama", "qwen3:8b", True)])
 
     async def run():
         app = JobWatchApp()
@@ -610,7 +610,7 @@ def test_palette_opens_the_files_edited_by_hand_in_the_editor(databases, monkeyp
         app = JobWatchApp()
         async with app.run_test(size=(140, 40)) as pilot:
             titles = [c.title for c in app.get_system_commands(app.screen)]
-            assert {"Edit settings (user_config.py)", "Edit profile (profile_example.md)",
+            assert {"Edit settings (user_config.example.toml)", "Edit profile (profile_example.md)",
                     "Edit CV template (CV.typ)"} <= set(titles)
 
             async def said():
