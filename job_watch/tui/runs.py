@@ -682,7 +682,9 @@ class GenerateScreen(RunScreen):
     def nothing_to_do(self) -> str:
         if not self.items:
             return "Nothing selected: tick offers in Offers (Space)."
-        if not any(item.matched for item in self.items):
+        if not any(item.matched and not item.rejected for item in self.items):
+            if all(item.rejected for item in self.items):
+                return "Every offer selected is rejected by the criteria."
             return "No offer selected is matched: Match first."
         return ""
 
@@ -700,12 +702,15 @@ class GenerateScreen(RunScreen):
         if self.app.task or self.reason():
             return
         self.show_what()
-        plan = [(item, None if not item.matched else to_make(what, item.generated)) for item in self.items]
+        plan = [(item, None if item.rejected or not item.matched else to_make(what, item.generated))
+                for item in self.items]
         to_run = [(item, make) for item, make in plan if make]
         self.start(len(to_run), f"Writing {WHAT_WORDS[what]} for {len(to_run)} offers...",
                    lambda: self.worker(to_run))
         for item, make in plan:
-            if not item.matched:
+            if item.rejected:
+                self.results[item.id] = ("–", "Rejected by the criteria", 0.0)
+            elif not item.matched:
                 self.results[item.id] = ("–", "Match first", 0.0)
             elif make is None:
                 self.results[item.id] = ("–", f"Already generated ({docs_mark(item.generated)})", 0.0)
@@ -771,9 +776,10 @@ class GenerateScreen(RunScreen):
         written = sum(state == "✓" for state, _, _ in self.results.values())
         failed = sum(state == "✗" for state, _, _ in self.results.values())
         not_matched = sum(note == "Match first" for _, note, _ in self.results.values())
+        rejected = sum(note == "Rejected by the criteria" for _, note, _ in self.results.values())
         already = sum(note.startswith("Already generated") for _, note, _ in self.results.values())
         summary = (f"{written} written, {failed} failed, skipped: {not_matched} not matched, "
-                   f"{already} already generated")
+                   f"{already} already generated" + (f", {rejected} rejected" if rejected else ""))
         if self.stop_requested.is_set() and self.waiting:
             self.end(f"Stopped after the current offer: {summary}; {len(self.waiting)} not written.")
         else:
@@ -813,6 +819,8 @@ class GenerateScreen(RunScreen):
                     duration(time.monotonic() - self.started), self.stage)
         if self.running:
             note = "waiting"
+        elif item.rejected:
+            note = "Rejected by the criteria"
         elif not item.matched:
             note = "Match first"
         else:
@@ -823,10 +831,12 @@ class GenerateScreen(RunScreen):
         """The offers ticked in Offers, read again (each time the tab is shown)."""
         if not self.running:
             self.items = queue_items(self.app.selection)
-        matched = sum(item.matched for item in self.items)
+        rejected = sum(item.rejected for item in self.items)
+        matched = sum(item.matched and not item.rejected for item in self.items)
         count = len(self.items)
         self.query_one("#run-what", Static).update(Text(
             f"{count} {'offer' if count == 1 else 'offers'} selected (Space in Offers): {matched} matched, "
-            f"{count - matched} not matched (Match first)\n"
+            f"{count - matched - rejected} not matched (Match first)"
+            + (f", {rejected} rejected by the criteria" if rejected else "") + "\n"
             f"v  CV only   t  Letter only   b  CV and letter, for every matched offer (the documents already "
             f"written are skipped)"))

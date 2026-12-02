@@ -99,3 +99,39 @@ def test_one_line_of_the_profile_without_its_markdown():
         "L24 Apprenti informaticien — CFC, Lausanne & Genève"
     assert plain_line("## L3 Python  \\*expert\\* <b>[Pro]</b>") == "L3 Python *expert* [Pro]"
     assert plain_line("") == ""
+
+
+ORACLE_LIKE = f"""Skip to main content.
+MY PROFIL
+View More Jobs
+Security Engineer
+Job Info
+Job Identification
+1481
+Job Category
+Information Technology
+Posting Date
+11/28/2026
+Locations
+Geneva
+{PARAGRAPH}
+Your profile:
+- Five years in security operations
+Back to search results
+Job alerts"""
+
+
+def test_a_page_header_of_labels_and_navigation_words_with_punctuation_are_removed():
+    assert lines(ORACLE_LIKE) == [PARAGRAPH, "# Your profile:", "- Five years in security operations"]
+
+
+def test_navigation_words_without_case_or_end_punctuation():
+    from job_watch.tui.ad_text import is_navigation
+    assert all(is_navigation(line) for line in ("Skip to main content.", "MY PROFIL", "My profile", "View More Jobs!",
+                                                "Sign in", "Job Alerts", "Search jobs", "Back to search results"))
+    assert not is_navigation("Your profile:") and not is_navigation("Security Engineer")
+
+
+def test_few_short_lines_before_the_first_sentence_are_kept():
+    ad = f"Security Engineer\nGeneva\n{PARAGRAPH}"
+    assert lines(ad) == ["Security Engineer", "Geneva", PARAGRAPH]

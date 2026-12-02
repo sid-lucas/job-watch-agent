@@ -6,9 +6,13 @@ General rules, never a rule of one site:
   Markdown headings (#...) kept as headings, without their marks; "* " and "+ " bullets -> "• ";
 - spaces: runs of spaces collapsed, none at the end of a line, at most one empty line in a row;
 - lines that are not part of the ad: a line about cookies, a short line that is a navigation word
-  (menus, share, apply, login, social networks...); a page footer: after the last long line, a run
-  of short lines holding at least FOOTER_NAV_LINES navigation words is removed whole (a short list
-  at the end of an ad, such as benefits, holds none and is kept);
+  (menus, share, apply, login, my profile, job alerts, social networks...; compared without case,
+  accents or punctuation at the ends: "Skip to main content." too); a page footer: after the last
+  long line, a run of short lines holding at least FOOTER_NAV_LINES navigation words is removed
+  whole (a short list at the end of an ad, such as benefits, holds none and is kept); a page header
+  of labels and values ("Job Info", "Job Identification", "1481", "Job Category"...): before the
+  first sentence (at least SENTENCE_WORDS words), a run of at least LABEL_LINES very short lines
+  is removed (headings kept: Markdown, or ending with ":"; an ad without any sentence is kept whole);
 - headings: Markdown headings, and short lines ending with ":" ("Requirements:"), shown in bold.
 """
 import html
@@ -31,9 +35,16 @@ NAVIGATION = {
     "postuler", "postuler maintenant", "partager", "retour", "retour aux offres", "accueil", "connexion",
     "mentions legales", "jetzt bewerben", "bewerben", "teilen", "zuruck", "startseite", "datenschutz",
     "candidati", "condividi", "indietro",
+    "my profile", "my profil", "view more jobs", "view all jobs", "more jobs", "similar jobs",
+    "job alerts", "job alert", "create job alert", "create a job alert", "set up job alert", "search jobs",
+    "back to search results", "back to results", "return to search results", "sign out", "log out",
+    "mon profil", "alertes emploi", "rechercher", "mein profil", "jobabo", "job-abo",
 }
 LONG_LINE = 80              # a line at least this long is text of the ad, never a footer
 FOOTER_NAV_LINES = 3        # navigation words a run of short lines at the end needs to be cut
+SENTENCE_WORDS = 6          # a line of at least these words is a sentence of the ad
+LABEL_LINES = 4             # very short lines before the first sentence needed to be a header of labels
+LABEL_MAX_WORDS = 4         # a label or a value: at most these words
 HEADING_MAX_CHARS = 40      # "Requirements:" is a heading; a long line ending with ":" is not
 
 
@@ -44,7 +55,7 @@ class AdLine(BaseModel):
 
 def _key(line: str) -> str:
     folded = "".join(c for c in unicodedata.normalize("NFKD", line.casefold()) if not unicodedata.combining(c))
-    return " ".join(folded.split()).strip(" :·|•-–")
+    return " ".join(folded.split()).strip(" :·|•-–.!?…,;")
 
 
 def is_navigation(line: str) -> bool:
@@ -69,6 +80,21 @@ def plain_line(text: str) -> str:
     return line
 
 
+def _without_label_header(lines: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
+    """The very short lines before the first sentence removed when they are at least LABEL_LINES (labels
+    and values of a page header); headings and navigation lines left to the other rules."""
+    first = next((i for i, (line, _) in enumerate(lines) if len(line.split()) >= SENTENCE_WORDS), None)
+    if first is None:
+        return lines                                        # no sentence: a short ad, kept whole
+    labels = [i for i, (line, heading) in enumerate(lines[:first])
+              if line and not heading and not line.endswith(":") and not is_navigation(line)
+              and len(line.split()) <= LABEL_MAX_WORDS]
+    if len(labels) < LABEL_LINES:
+        return lines
+    dropped = set(labels)
+    return [pair for i, pair in enumerate(lines) if i not in dropped]
+
+
 def clean_ad(text: str) -> list[AdLine]:
     """The lines of the ad to show (see the module docstring)."""
     text = re.sub(r"</?[a-zA-Z][^>]*>", " ", html.unescape(text or ""))
@@ -76,6 +102,7 @@ def clean_ad(text: str) -> list[AdLine]:
     last_long = max((i for i, (line, _) in enumerate(lines) if len(line) >= LONG_LINE), default=-1)
     if last_long >= 0 and sum(is_navigation(line) for line, _ in lines[last_long + 1:] if line) >= FOOTER_NAV_LINES:
         lines = lines[:last_long + 1]                       # a page footer after the ad (never a short ad whole)
+    lines = _without_label_header(lines)
     shown: list[AdLine] = []
     for line, heading in lines:
         if line and is_navigation(line):

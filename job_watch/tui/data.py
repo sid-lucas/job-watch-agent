@@ -243,6 +243,7 @@ class Steps(BaseModel):
     """Where an offer stands: score (criteria) -> match -> CV / letter (each needs the step before)."""
     scored: bool
     matched: bool                               # its stored match is usable (requirements and profile as then)
+    rejected: bool = False                      # rejected by the criteria: no match, no CV or letter
     why_not_matched: str = ""
 
 
@@ -251,7 +252,8 @@ def offer_steps(offer_id: int) -> Steps | None:
     if offer is None:
         return None
     results, why = stored_matching(offer)
-    return Steps(scored=offer_verdict(offer) is not None, matched=results is not None, why_not_matched=why)
+    return Steps(scored=offer_verdict(offer) is not None, matched=results is not None, why_not_matched=why,
+                 rejected=offer.get("status") == "rejected")
 
 
 def score_offer(offer_id: int, log=None) -> str:
@@ -285,6 +287,7 @@ class QueueItem(BaseModel):
     company: str
     title: str
     matched: bool                               # its stored match usable: needed to write its CV and letter
+    rejected: bool = False                      # rejected by the criteria: skipped
     generated: Generated = Generated()
 
 
@@ -299,7 +302,8 @@ def queue_items(offer_ids: set[int]) -> list[QueueItem]:
         steps = offer_steps(offer_id)
         items.append((matched.get((offer["company"], offer["key"]), (-1.0, []))[0] or -1.0,
                       QueueItem(id=offer_id, company=offer["company"], title=offer["title"],
-                                matched=bool(steps and steps.matched), generated=generated_for([offer])[0])))
+                                matched=bool(steps and steps.matched), rejected=bool(steps and steps.rejected),
+                                generated=generated_for([offer])[0])))
     return [item for _, item in sorted(items, key=lambda pair: (-pair[0], pair[1].title))]
 
 

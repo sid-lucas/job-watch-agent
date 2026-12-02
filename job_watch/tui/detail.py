@@ -94,6 +94,8 @@ class DetailScreen(TabScreen):
             return "" if self.detail.preview.link else "No link"
         if action == "score":
             return "Already scored" if steps.scored else ""
+        if steps.rejected:                          # match, CV, letter: never for an offer rejected
+            return "Rejected by the criteria"
         if action == "match":
             return "Score first" if not steps.scored else "Already matched" if steps.matched else ""
         return "" if steps.matched else "Match first"

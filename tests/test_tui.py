@@ -2569,3 +2569,41 @@ def test_no_ad_text_said_with_its_reason_and_fetched_from_the_detail(databases, 
             assert "Security engineer. You will protect." in str(screen.query_one("#detail-ad").render())
             assert "[a] Fetch ad text (Already stored)" in _actions(screen)
     asyncio.run(run())
+
+
+def test_an_offer_rejected_by_the_criteria_is_never_matched_or_written(databases, monkeypatch):
+    """The detail greys Match, CV and letter with the reason; Generate skips it with the same words."""
+    from job_watch.tui import detail, runs
+    monkeypatch.setattr(detail, "offer_steps", lambda offer_id: tui_data.Steps(scored=True, matched=True, rejected=True))
+    items = [tui_data.QueueItem(id=7, company="Bank", title="Job [r]", matched=True, rejected=True),
+             tui_data.QueueItem(id=8, company="Bank", title="Job [k]", matched=True)]
+    monkeypatch.setattr(runs, "queue_items", lambda selection: items)
+    written = []
+    monkeypatch.setattr(runs, "generate_documents",
+                        lambda offer_id, what, log=None, on_stage=None: written.append(offer_id) or
+                        __import__("job_watch.application.run", fromlist=["Generation"]).Generation(folder="f"))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            actions = _actions(app.screen)
+            for label in ("Match", "CV", "Letter", "CV and letter"):
+                assert f"] {label} (Rejected by the criteria)" in actions
+            await pilot.press("m")
+            await pilot.pause()
+            assert [n.message for n in app._notifications] == ["Rejected by the criteria"]
+            await pilot.press("escape", "5")
+            await pilot.pause()
+            screen = app.screen
+            assert "1 matched, 0 not matched (Match first), 1 rejected by the criteria" in str(screen.query_one("#run-what").render())
+            await pilot.press("v")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert written == [8]
+            rows = [(str(screen.query_one("#run-results").get_row_at(i)[2]), str(screen.query_one("#run-results").get_row_at(i)[4]))
+                    for i in range(2)]
+            assert ("Job [r]", "Rejected by the criteria") in rows
+            assert str(screen.query_one("#run-now").render()).endswith(", 1 rejected.")
+    asyncio.run(run())
