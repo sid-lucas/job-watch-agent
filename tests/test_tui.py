@@ -2692,8 +2692,9 @@ def test_palette_opens_the_files_edited_by_hand_in_the_editor(databases, monkeyp
             app.edit_file(tmp_path / "missing.md", "Your profile")
             assert (await said()).startswith("Missing file: ") and runs_ == []
             monkeypatch.delenv("EDITOR", raising=False)
+            monkeypatch.setattr(app_module.shutil, "which", lambda name: None)
             app.edit_file(profile, "Your profile")
-            assert (await said()).startswith("No editor set: export EDITOR=nano") and runs_ == []
+            assert (await said()).startswith("No editor found: install nano") and runs_ == []
             monkeypatch.setenv("EDITOR", "nano -w")
             app.edit_file(profile, "Your profile")                              # Pilot: no real terminal
             assert (await said()).startswith("This terminal cannot hand over to an editor") and runs_ == []
@@ -2704,6 +2705,13 @@ def test_palette_opens_the_files_edited_by_hand_in_the_editor(databases, monkeyp
             app.set_task(None)
             app.edit_file(profile, "Your profile")
             assert runs_ == [["nano", "-w", str(profile)]] and (await said()).startswith("Done: ")
+            monkeypatch.delenv("EDITOR")                                        # none set: nano, else vi
+            for found, expected in (({"nano", "vi"}, "nano"), ({"vi"}, "vi")):
+                monkeypatch.setattr(app_module.shutil, "which", lambda name, found=found: name if name in found else None)
+                runs_.clear()
+                app.edit_file(profile, "Your profile")
+                assert runs_ == [[expected, str(profile)]]
+                await said()
     asyncio.run(run())
 
 

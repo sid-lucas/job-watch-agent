@@ -9,6 +9,7 @@ palette (Ctrl+P, "Settings" in the footer) and kept in config.UI_SETTINGS_PATH.
 import json
 import os
 import shlex
+import shutil
 import subprocess
 from functools import partial
 from pathlib import Path
@@ -360,6 +361,10 @@ class OffersScreen(TabScreen):
             self.show_preview()
 
 
+# The editor of the palette when neither $VISUAL nor $EDITOR is set: the first found on the PATH
+DEFAULT_EDITORS = ("nano", "vi")
+
+
 class JobWatchApp(App):
     TITLE = "job-watch"
     # One mode per tab, each with its own stack of screens: a screen opened on top (offer detail,
@@ -463,11 +468,12 @@ class JobWatchApp(App):
         yield SystemCommand("Gemini quotas", "Requests of today per Gemini model, and when the quotas reset",
                             self.show_quotas)
         for file in files_to_edit():
-            yield SystemCommand(f"{file.name} ({file.path.name})", f"{file.help}; opens in your editor ($EDITOR)",
+            yield SystemCommand(f"{file.name} ({file.path.name})", f"{file.help}; opens in your editor ($EDITOR, else nano)",
                                 partial(self.edit_file, file.path, file.help))
 
     def edit_file(self, path: Path, help_text: str) -> None:
-        """Open a file in $VISUAL or $EDITOR, the app suspended meanwhile (the terminal is the editor's).
+        """Open a file in $VISUAL or $EDITOR (neither set: nano, else vi, found on the PATH), the app
+        suspended meanwhile (the terminal is the editor's).
         The app never reads the file: it only hands its path over. Not during a long task (it may read
         the file)."""
         shown = path.relative_to(config.BASE_DIR) if path.is_relative_to(config.BASE_DIR) else path
@@ -477,10 +483,11 @@ class JobWatchApp(App):
         if not path.exists():
             self.notify(f"Missing file: {shown}. {help_text}.", severity="warning", timeout=8)
             return
-        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+        editor = (os.environ.get("VISUAL") or os.environ.get("EDITOR")
+                  or next((name for name in DEFAULT_EDITORS if shutil.which(name)), ""))
         if not editor:
-            self.notify(f"No editor set: export EDITOR=nano (or vim, code --wait...), then restart the app. "
-                        f"File: {shown}", severity="warning", timeout=10)
+            self.notify(f"No editor found: install nano, or export EDITOR=vim (code --wait...), then restart the "
+                        f"app. File: {shown}", severity="warning", timeout=10)
             return
         try:
             with self.suspend():
