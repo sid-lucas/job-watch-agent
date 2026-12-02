@@ -14,7 +14,7 @@ from job_watch.application.document import output_folder
 from job_watch.application.run import Generation
 from job_watch.offers import nodes, storage
 from job_watch.offers.criteria import RssFeed, Verdict
-from job_watch.tui import runs
+from job_watch.tui import generate as tui_generate
 from job_watch.tui.app import JobWatchApp
 from tests.test_matching_compare import Clients
 
@@ -53,7 +53,7 @@ def _journey_setup(monkeypatch, tmp_path):
         (folder / "CV.pdf").write_text("x")
         (folder / "LETTER.pdf").write_text("x")
         return Generation(folder=str(folder))
-    monkeypatch.setattr(runs, "generate_documents", generate)
+    monkeypatch.setattr(tui_generate, "generate_documents", generate)
     return written
 
 

@@ -70,13 +70,12 @@ The behaviour that depends on an LLM is measured with evaluations that call a re
 from the unit tests:
 
 - **Page judge** (`evals/check_page_judge.py`): whether a page is accepted as a company's job list,
-  on pages verified by hand.
+  on pages verified by hand (`evals/cases/page_judge.json`).
 - **List agent** (`evals/check_list_agent.py`): collection on 12 job lists checked by hand, from two
   different company lists (banks and security, watchmakers): offers found against the total stated by
   the page, offers grounded in the page, sample titles found on the first and later pages, pages
-  reached, stop reason, LLM calls and time. `--quick` runs 3 cases after each small change.
-- **List navigation** (`evals/check_list_navigation.py`): the same cases, navigation only: pages
-  reached, furthest sample seen, stop reason, calls and tokens.
+  reached, stop reason, LLM calls and time. `--quick` runs 3 cases after each small change;
+  `--navigation` measures the navigation only (pages reached, furthest sample seen, calls and tokens).
 - **Requirements** (`evals/check_requirements.py`): extraction of the requirements of an ad against a
   frozen expected output: must requirements found (also without soft skills), kind correct,
   alternatives grouped, minimum years. The real cases are whole ads of real companies and stay local;
@@ -87,12 +86,12 @@ The unit and end-to-end tests run without network or LLM: `python -m pytest`.
 
 ## Requirements
 
-- Python 3.14 and the packages of `requirements.txt`
+- Python 3.14 and the packages of `requirements.txt` (exact versions tested together: `requirements.lock`)
 - Playwright with Chromium (headless browser)
 - [Ollama](https://ollama.com) with `qwen3:8b` (matching) and `gemma4:12b` (cover letter)
 - The [Typst](https://typst.app) CLI (CV and letter PDFs)
 - A Gemini API key (public data: job lists, criteria, requirements, public parts of the letter)
-- A Serper API key, only to search the career sites of new companies when building the registry
+- A Serper API key, only to add a company from the app (one web search to identify it and find its job list)
 
 ## Setup
 
@@ -101,7 +100,7 @@ git clone https://github.com/sid-lucas/job-watch-agent.git
 cd job-watch-agent
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock     # exact versions, pytest included
 playwright install chromium
 ollama pull qwen3:8b
 ollama pull gemma4:12b
@@ -163,15 +162,11 @@ The same steps from the command line (run from the project root):
 ```bash
 python -u -m scripts.collect                     # collect, score and store new offers
 python -u -m scripts.collect --sources rss       # one source only (rss, career_sites)
-python -m scripts.show_offers --top 20           # best kept offers (read only)
 python -u -m scripts.match_offers --top 3        # match the best offers against the profile (local)
 python -u -m scripts.apply --offer-id N          # CV and cover letter for one offer (local)
 python -m scripts.rescore --dry-run              # apply changed criteria to stored answers, no LLM call
 
-python -m scripts.build_registry                 # find the career sites of new companies (Serper)
-python -m scripts.resolve_registry               # propose a job list URL for each company
-python -m scripts.verify_registry                # confirm the job lists with the page judge
-python -m scripts.add_registry_entry "NAME" URL  # add a known job list
+python -m scripts.add_registry_entry "NAME" URL  # add a known job list (page judge, no web search)
 python -m scripts.show_registry                  # registry overview (read only)
 
 python -u -m evals.check_list_agent --quick      # evaluations (real LLM calls)

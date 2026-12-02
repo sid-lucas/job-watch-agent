@@ -65,7 +65,7 @@ def show_summary(offer: dict, matching: Matching) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--requirements-only", action="store_true", help="extract and show the requirements only")
-    parser.add_argument("--top", type=int, default=3, help="best kept offers, as show_offers (default: 3)")
+    parser.add_argument("--top", type=int, default=3, help="best kept offers (default: 3)")
     parser.add_argument("--offer-id", type=int, help="one stored offer by its id (shown in this output)")
     parser.add_argument("--refresh", action="store_true", help="ask again, even if stored")
     parser.add_argument("--details", action="store_true", help="every requirement with its verdict and proof")

@@ -1,4 +1,4 @@
-"""V1 pipeline with career sites: offers table, migration, node, conversion (no LLM, no browser).
+"""Collection pipeline with career sites: offers table, node, conversion (no LLM, no browser).
 
 Every database and registry is temporary: data/ is never touched.
 """
@@ -27,26 +27,6 @@ def rss_offer(link, title="Security Engineer", company="Bank"):
     return {"key": storage.rss_key(link), "title": title, "company": company, "location": "unknown",
             "description": "text", "source": "swissdevjobs", "link": link, "published": "", "fetched": "",
             "score": 30, "reasons": ["security title (+30)"], "status": "new"}
-
-
-def test_a_v1_table_is_migrated_without_losing_offers():
-    conn = sqlite3.connect(config.DB_PATH)
-    conn.execute("""CREATE TABLE offers (link TEXT PRIMARY KEY, title TEXT NOT NULL, company TEXT, location TEXT,
-                    description TEXT, source TEXT, published TEXT, fetched TEXT, score INTEGER, reasons TEXT,
-                    status TEXT)""")
-    conn.executemany("INSERT INTO offers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-        ("https://a.example/1", "SOC Analyst", "Bank", "unknown", "d1", "swissdevjobs", "", "", 30, "[]", "new"),
-        ("https://a.example/2", "Pentester", None, "unknown", "d2", "swissdevjobs", "", "", 0, "[]", "rejected")])
-    conn.commit()
-    conn.close()
-
-    migrated = storage.connect()
-    rows = migrated.execute("SELECT company, key, link, title, score, status FROM offers ORDER BY key").fetchall()
-    migrated.close()
-    assert rows == [("Bank", "url:https://a.example/1", "https://a.example/1", "SOC Analyst", 30, "new"),
-                    ("unknown", "url:https://a.example/2", "https://a.example/2", "Pentester", 0, "rejected")]
-    # An RSS offer seen again after the migration is not new
-    assert storage.save_offers([rss_offer("https://a.example/1", "SOC Analyst")]) == []
 
 
 def test_save_offers_uses_company_and_key():
@@ -400,23 +380,19 @@ def test_rescore_dry_run_writes_nothing(criteria, monkeypatch):
     conn.close()
 
 
-def test_new_columns_are_added_and_the_fact_sheet_columns_dropped():
+def test_new_columns_are_added_to_an_existing_table():
     conn = sqlite3.connect(config.DB_PATH)
     conn.execute("CREATE TABLE offers (company TEXT NOT NULL, key TEXT NOT NULL, link TEXT, title TEXT NOT NULL, "
                  "location TEXT, description TEXT, source TEXT, published TEXT, fetched TEXT, score INTEGER, "
-                 "reasons TEXT, status TEXT, seniority TEXT, contract TEXT, PRIMARY KEY (company, key))")
-    conn.execute("INSERT INTO offers (company, key, title, source, published, status, seniority) "
-                 "VALUES ('Bank', 'a', 'Analyst', 'career_site', '2026-02-27', 'new', 'junior')")
+                 "reasons TEXT, status TEXT, PRIMARY KEY (company, key))")
     conn.execute("INSERT INTO offers (company, key, title, source, published, status) "
                  "VALUES ('Bank', 'url:x', 'Dev', 'swissdevjobs', '2026-11-20', 'new')")
     conn.commit()
     conn.close()
     conn = storage.connect()
     columns = {row[1] for row in conn.execute("PRAGMA table_info(offers)")}
-    assert set(storage.FACT_COLUMNS) <= columns and not columns & {"seniority", "contract"}
-    # The career-site date came from the fact sheet (never checked in the page): emptied; the feed date stays
-    assert conn.execute("SELECT title, published FROM offers ORDER BY title").fetchall() == [
-        ("Analyst", ""), ("Dev", "2026-11-20")]
+    assert set(storage.FACT_COLUMNS) <= columns
+    assert conn.execute("SELECT title, published FROM offers").fetchall() == [("Dev", "2026-11-20")]
     conn.close()
 
 

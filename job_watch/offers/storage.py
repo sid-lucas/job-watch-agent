@@ -1,8 +1,7 @@
 """offers table: offers from every source (RSS, career sites), filtered and scored by the collection graph.
 
 Primary key (company, key): the offer key of the career-site extraction (unique within one
-company), "url:<link>" for RSS offers. A database created before career sites (primary key
-link) is migrated in place, without losing any offer.
+company), "url:<link>" for RSS offers. A column added to FACT_COLUMNS is added to an existing table.
 """
 import json
 import sqlite3
@@ -13,8 +12,7 @@ from job_watch import config
 # Triage and raw criteria answers stored with an offer, so that the score can be computed again
 # without any LLM call (scripts/rescore.py). Raw requirements of the ad (matching, brick 1), stored
 # so that they are never extracted twice. JSON columns hold lists (criteria_answers: null when every
-# model failed; ad_requirements: null when not extracted; the former fact-sheet column "requirements"
-# is another one, dropped).
+# model failed; ad_requirements: null when not extracted).
 FACT_COLUMNS = {
     "domain": "TEXT",                                                           # triage
     "criteria_questions": "TEXT", "criteria_answers": "TEXT", "criteria_model": "TEXT", "full_ad": "INTEGER",
@@ -23,13 +21,6 @@ FACT_COLUMNS = {
 }
 JSON_COLUMNS = {"reasons", "criteria_answers", "ad_requirements"}
 NULLABLE_JSON = {"criteria_answers", "ad_requirements"}
-# Columns of the detail fact sheet, replaced by the criteria: dropped from an existing table. The
-# career-site publication date came from that fact sheet too (not checked in the page): emptied.
-FACT_SHEET_COLUMNS = ("detail_summary", "requirements", "city", "country", "seniority", "experience_years",
-                      "experience_requirement", "languages", "contract", "workload", "salary", "education",
-                      "ad_language")
-# Kinds of IT job of the former triage, replaced by the criteria: dropped too
-DROPPED_COLUMNS = (*FACT_SHEET_COLUMNS, "category", "secondary_category")
 COLUMNS = ("company", "key", "link", "title", "location", "description", "source", "published", "fetched",
            "score", "reasons", "status", *FACT_COLUMNS)
 
@@ -52,43 +43,18 @@ CREATE TABLE IF NOT EXISTS offers (
 )
 """
 
-V1_COLUMNS = ("link", "title", "company", "location", "description", "source", "published", "fetched",
-              "score", "reasons", "status")
-
-
 def rss_key(link: str) -> str:
     return f"url:{link}"
 
 
-def _migrate_from_link_key(conn: sqlite3.Connection) -> None:
-    """Move a V1 table (primary key link) to the (company, key) schema, keeping every row."""
-    with conn:
-        conn.execute("ALTER TABLE offers RENAME TO offers_v1")
-        conn.execute(SCHEMA)
-        conn.execute(
-            f"""INSERT INTO offers (key, company, {', '.join(c for c in V1_COLUMNS if c != 'company')})
-                SELECT 'url:' || link, COALESCE(company, 'unknown'),
-                       {', '.join(c for c in V1_COLUMNS if c != 'company')}
-                FROM offers_v1""")
-        conn.execute("DROP TABLE offers_v1")
-
-
 def connect() -> sqlite3.Connection:
-    """Open the database (config.DB_PATH), create the table, or migrate a V1 table."""
+    """Open the database (config.DB_PATH) and create the table if needed."""
     conn = sqlite3.connect(config.DB_PATH)
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(offers)")}
-    if columns and "key" not in columns:
-        _migrate_from_link_key(conn)
     conn.execute(SCHEMA)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(offers)")}
     for name, kind in FACT_COLUMNS.items():         # table created before these columns: add them
         if name not in columns:
             conn.execute(f"ALTER TABLE offers ADD COLUMN {name} {kind}")
-    dropped = [name for name in DROPPED_COLUMNS if name in columns]
-    for name in dropped:
-        conn.execute(f"ALTER TABLE offers DROP COLUMN {name}")
-    if set(dropped) & set(FACT_SHEET_COLUMNS):
-        conn.execute("UPDATE offers SET published = '' WHERE source = 'career_site'")
     conn.commit()
     return conn
 

@@ -53,7 +53,6 @@ MODEL_CHAIN = [
     ("gemini", "gemini-3.6-flash", True),           # 20 per day
     ("gemini", "gemini-3-flash-preview", True),     # 20 per day
     ("gemini", "gemini-4-hydrogen", True),          # 20 per day
-    ("mistral", "mistral-small-latest", False),     # free tier not active
     ("ollama", "qwen3:8b", True),                   # local, last resort
 ]
 LOCAL_PROVIDERS = {"ollama"}
@@ -92,7 +91,7 @@ REQUIREMENTS_MISSED_PASS = False
 LOCAL_ONLY_MAX_CRITERIA = 5
 # Offers per triage call, by model ("provider:model"), else by provider, of the model that answers
 # (a batch passed to the next model of the chain is split again with that model's size)
-TRIAGE_BATCH_SIZE = {"gemini": 25, "mistral": 25, "ollama": 10, "default": 10}
+TRIAGE_BATCH_SIZE = {"gemini": 25, "ollama": 10, "default": 10}
 OLLAMA_THINK = False     # qwen3 reasoning ("thinking"): slower; off by default
 OLLAMA_NUM_CTX = 24576   # context size in tokens; fits a 30000-character page in 11 GB of VRAM
 OLLAMA_SEED = 42         # fixed sampling seed of the local model (temperature is 0 too)

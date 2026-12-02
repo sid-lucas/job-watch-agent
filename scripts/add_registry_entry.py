@@ -5,16 +5,19 @@ company; otherwise nothing is written and the reason is printed.
 
     python -m scripts.add_registry_entry "COMPANY" URL
 """
-import sys
+import argparse
 
 from job_watch.registry.add import check_known_list
 from job_watch.registry.store import load_registry, save_registry
 
 
-def main():
-    if len(sys.argv) != 3:
-        raise SystemExit(__doc__)
-    company, url = sys.argv[1], sys.argv[2]
+def main(argv: list[str] | None = None):
+    parser = argparse.ArgumentParser(description="Add a company to the registry from a known job list URL "
+                                                 "(robots.txt and the page judge must accept it).")
+    parser.add_argument("company", help="name of the company, as it will appear in the registry")
+    parser.add_argument("url", help="URL of its job list")
+    args = parser.parse_args(argv)
+    company, url = args.company, args.url
     registry = load_registry()
     result = check_known_list(company, url, registry)
     if not result.added:

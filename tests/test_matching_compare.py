@@ -415,7 +415,7 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
         imports = _imports(path)
         if relative in ("scripts/match_offers.py", "scripts/apply.py"):
             continue
-        if relative in ("scripts/show_offers.py", "job_watch/tui/data.py"):     # the match percent only
+        if relative == "job_watch/tui/data.py":     # the match percent only
             imports -= {"job_watch.matching.store", "job_watch.matching.store.scores",
                         "job_watch.matching.store.statuses", "job_watch.matching.store.set_status",   # the statuses
                         "job_watch.matching.store.link_states", "job_watch.matching.store.meta",   # link checks
@@ -434,7 +434,7 @@ def test_the_modules_that_read_personal_data_have_no_cloud_access():
     cloud = {"job_watch.llm.structured_llm", "job_watch.llm.tool_llm", "job_watch.llm.call_with_retry",
              "job_watch.llm._client", "job_watch.llm.llm_chain", "job_watch.llm.cloud_models"}
     for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "application/catalog.py",
-                 "application/cv.py", "tui/data.py", "tui/app.py", "tui/tabs.py", "tui/runs.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_clean.py", "quota.py"):
+                 "application/cv.py", "tui/data.py", "tui/app.py", "tui/home.py", "tui/offers.py", "tui/editor.py", "tui/tabs.py", "tui/run_base.py", "tui/collect.py", "tui/match.py", "tui/generate.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_clean.py", "quota.py"):
         imports = _imports(ROOT / "job_watch" / path)
         assert not imports & cloud, path
 

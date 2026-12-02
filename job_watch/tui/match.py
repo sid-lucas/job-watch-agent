@@ -1,0 +1,154 @@
+"""The Match tab: the offers waiting to be matched (score of at least MIN_SCORE, not matched yet), best
+score first, compared with the profile (local models only); stopped after the current offer on request.
+Its lines and results hold personal data: shown here only, never written to the run journal.
+"""
+import time
+
+from rich.text import Text
+from textual.binding import Binding
+from textual.widgets import Static
+
+from job_watch import config, report
+from job_watch.matching.run import OfferRun, match_with_profile, waiting_offers
+from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
+from job_watch.tui.table import Column, OfferTable, match_cell, spinner_cell
+
+
+MATCH_COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
+                 Column("Time", width=TIME_WIDTH), Column("Note", config.TUI_NOTE_WIDTH)]
+REASONS = {"no_text": "no ad text stored", "no_requirement": "no requirement found in the ad",
+           "requirements_only": "requirements only"}
+
+
+def note(run: OfferRun) -> str:
+    """Stored results, blocking gaps (with "!"), or why the offer was not matched."""
+    if run.status == "matched":
+        parts = ["stored"] if run.matching.reused else []
+        if run.matching.score.blocking:
+            parts.append("! " + "; ".join(run.matching.score.blocking))
+        return "; ".join(parts)
+    if run.status == "requirements_failed":
+        return f"requirements failed ({run.extraction.failure})"
+    if run.status == "comparison_failed":
+        return f"comparison failed ({run.matching.failure})"
+    return REASONS[run.status]
+
+
+def result_cells(app, run: OfferRun) -> tuple:
+    """One finished offer: the match percent in the colors of the theme, "N req. only" with too few
+    must requirements (as the Offers tab)."""
+    score = run.matching.score if run.status == "matched" else None
+    musts = sum(r.kind == "must" for r in run.extraction.requirements) if score and run.extraction else None
+    return (match_cell(app, score.percent if score else None, score.blocking if score else [], musts),
+            run.offer["company"], run.offer["title"], duration(run.requirements_seconds + run.match_seconds),
+            note(run))
+
+
+class MatchScreen(RunScreen):
+    TAB, KIND, COLUMNS, STOP_AFTER = "match", "match", MATCH_COLUMNS, "offer"
+    GEMINI_CHAIN = "REQUIREMENTS_CHAIN"         # the requirements of the ads (the comparison is local)
+    START_ACTIONS = ("match",)
+    BINDINGS = [Binding("m", "match", "Match"), Binding("s", "stop", "Stop after this offer")]
+
+    def __init__(self):
+        super().__init__()
+        self.waiting: list[dict] = []           # offers waiting to be matched, best score first
+        self.without_text = 0                   # kept offers not matched that have no ad text
+        self.runs: list[OfferRun] = []          # finished offers, in the order they finished
+        self.stage = ""
+        self.started = 0.0
+
+    def reset(self) -> None:
+        self.runs, self.current = [], None
+        self.query_one("#run-results", OfferTable).full_widths = True     # rows added one by one
+
+    def nothing_to_do(self) -> str:
+        return "" if self.waiting else f"All offers with score >= {config.MIN_SCORE} are matched."
+
+    def on_screen_resume(self) -> None:
+        self.show_what()                        # a collect may have added offers
+        super().on_screen_resume()
+
+    def action_match(self) -> None:
+        if self.app.task:
+            return
+        self.show_what()
+        if not self.waiting:
+            return
+        offers = list(self.waiting)
+        self.start(len(offers), f"Matching {len(offers)} offers...", lambda: self.worker(offers))
+
+    def worker(self, offers: list[dict]) -> None:
+        call = self.app.call_from_thread
+        try:
+            with report.echo_to(lambda line: call(self.add_line, line)):
+                runs = match_with_profile(
+                    offers, log=lambda line: call(self.add_line, line),
+                    on_start=lambda index, offer: call(self.offer_started, index, len(offers), offer),
+                    on_requirements=lambda index, run: call(self.requirements_done, run),
+                    on_done=lambda index, run: call(self.offer_done, run),
+                    stop=self.stop_requested.is_set)
+            call(self.finished, runs, len(offers), "")
+        except (Exception, SystemExit) as error:     # SystemExit: a cloud model in MATCH_CHAIN, no profile
+            call(self.finished, [], len(offers), f"{type(error).__name__}: {error}")
+
+    def offer_started(self, index: int, total: int, offer: dict) -> None:
+        self.current, self.stage, self.started = offer, "reading the requirements...", time.monotonic()
+        if not self.stop_requested.is_set():
+            self.query_one("#run-now", Static).update(Text(f"Matching offer {index + 1} of {total}"))
+        table = self.query_one("#run-results", OfferTable)
+        if "current" in table.keys:                 # the first row, fixed at the top: its cells in place
+            table.update_row("current", self.current_cells())
+        else:
+            self.draw_results()
+
+    def requirements_done(self, run: OfferRun) -> None:
+        if run.status == "requirements_only":                # requirements found: the comparison follows
+            self.stage = "comparing with the profile..."
+            self.query_one("#run-results", OfferTable).set_cell("current", "Note", self.stage)
+
+    def offer_done(self, run: OfferRun) -> None:
+        """One row added at the end, in the order the offers end; the others never move."""
+        self.advance()
+        self.runs.append(run)
+        self.current = None
+        self.query_one("#run-results", OfferTable).append_row(str(run.offer["id"]), result_cells(self.app, run))
+
+    def finished(self, runs: list[OfferRun], total: int, error: str) -> None:
+        matched = sum(run.status == "matched" for run in runs)
+        if error:
+            self.end(f"Stopped: {error}")
+        elif len(runs) < total:
+            self.end(f"Stopped after {len(runs)} of {total} offers: {matched} matched.")
+        else:
+            self.end(f"Done: {matched} of {total} offers matched.")
+        self.show_what()
+        self.task_changed()
+
+    def current_start(self) -> float:
+        return self.started
+
+    def draw_results(self) -> None:
+        """The offer being matched first (indicator, time so far, step), then the finished ones."""
+        rows = [result_cells(self.app, run) for run in self.runs]
+        keys = [str(run.offer["id"]) for run in self.runs]
+        if self.current is not None:
+            rows.insert(0, self.current_cells())
+            keys.insert(0, "current")
+        table = self.query_one("#run-results", OfferTable)
+        table.fixed_rows = 1 if self.current is not None else 0    # the offer in progress stays in sight
+        table.show(rows, keys)
+
+    def current_cells(self) -> tuple:
+        return (spinner_cell(self.app, self.tick), self.current["company"], self.current["title"],
+                duration(time.monotonic() - self.started), self.stage)
+
+    def show_what(self) -> None:
+        """The offers waiting to be matched, read again (after a run, and each time the tab is shown)."""
+        self.waiting, self.without_text = waiting_offers()
+        count = len(self.waiting)
+        line = f"{count} {'offer' if count == 1 else 'offers'} waiting to be matched (score >= {config.MIN_SCORE})"
+        if self.without_text:
+            line += f"; {self.without_text} without ad text cannot be matched"
+        self.query_one("#run-what", Static).update(Text(
+            f"{line}\n[m] Match them, best score first, against your profile (local models only)"))

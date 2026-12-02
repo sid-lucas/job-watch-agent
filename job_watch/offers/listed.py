@@ -86,12 +86,6 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.execute(SCHEMA)
     conn.execute(READINGS_SCHEMA)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(listed_offers)")}
-    if "category_reason" in columns:                # former triage with kinds of IT job: its reason is kept
-        conn.execute("ALTER TABLE listed_offers RENAME COLUMN category_reason TO triage_reason")
-    for name in ("category", "secondary_category"):
-        if name in columns:
-            conn.execute(f"ALTER TABLE listed_offers DROP COLUMN {name}")
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(listed_offers)")}
     for name, kind in ADDED_COLUMNS.items():        # table created before the triage: add the columns
         if name not in columns:
             conn.execute(f"ALTER TABLE listed_offers ADD COLUMN {name} {kind}")

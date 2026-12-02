@@ -85,7 +85,7 @@ def test_invalid_values_are_refused_by_the_schema():
 def test_batch_size_follows_the_model_then_its_provider(monkeypatch):
     monkeypatch.setattr(config, "TRIAGE_BATCH_SIZE", {"gemini:gemma": 8, "ollama": 10, "gemini": 25, "default": 10})
     assert triage.batch_size(("ollama", "q")) == 10 and triage.batch_size(("gemini", "g")) == 25
-    assert triage.batch_size(("gemini", "gemma")) == 8 and triage.batch_size(("mistral", "m")) == 10
+    assert triage.batch_size(("gemini", "gemma")) == 8 and triage.batch_size(("other", "m")) == 10
 
 
 def test_a_batch_passed_to_the_next_model_is_split_with_its_size(fake, monkeypatch):

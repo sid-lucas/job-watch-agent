@@ -1,6 +1,6 @@
 """Add one company to the registry from a job list URL already known (no web search, no Serper).
 
-The URL is written only after the same checks as verify_registry: robots.txt and blocked
+The URL is written only after the checks of registry/verify.py: robots.txt and blocked
 domains, then the page judge must answer job_list and owner_matches "yes" (an "unknown" owner is
 refused). Otherwise nothing is written and the reason is returned.
 """

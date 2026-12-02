@@ -18,7 +18,6 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelAuthenticationError, ModelPermissionDeniedError, ModelRateLimitError
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_mistralai import ChatMistralAI
 from langchain_ollama import ChatOllama
 
 from job_watch import config, quota
@@ -27,7 +26,6 @@ from job_watch.report import say
 load_dotenv()
 
 GEMINI_TIMEOUT = 30     # seconds per request; an overloaded cloud model is replaced by the next one in the chain
-MISTRAL_TIMEOUT = 60    # seconds per request
 OLLAMA_TIMEOUT = 180    # seconds per request; the local model is the last one, and slow on a long page
 
 
@@ -276,9 +274,6 @@ def _client(provider: str, model: str, think: bool | None = None, max_tokens: in
         extra = {} if temperature is None else {"temperature": temperature}
         return ChatGoogleGenerativeAI(model=model, google_api_key=os.environ["GEMINI_API_KEY"],
                                       timeout=timeout or GEMINI_TIMEOUT, max_retries=1, callbacks=counter, **extra)
-    if provider == "mistral":
-        return ChatMistralAI(model=model, mistral_api_key=os.environ["MISTRAL_API_KEY"], timeout=timeout or MISTRAL_TIMEOUT,
-                             max_retries=1, temperature=temperature or 0, callbacks=counter)
     if provider == "ollama":
         # Reasoning off by default (config.OLLAMA_THINK): slower, and not always compatible with structured output
         think = config.OLLAMA_THINK if think is None else think
@@ -290,19 +285,12 @@ def _client(provider: str, model: str, think: bool | None = None, max_tokens: in
     raise ValueError(f"Unknown LLM provider: {provider}")
 
 
-# Optional providers: left out of the chain when their API key is not set (only its presence is checked)
-OPTIONAL_KEYS = {"mistral": "MISTRAL_API_KEY"}
-
-
 def llm_chain(chain: list[tuple[str, str, bool]] | None = None) -> list[tuple[str, str]]:
     """Enabled models of a chain (config.MODEL_CHAIN by default), or only one provider when LLM_ONLY
-    is set (e.g. LLM_ONLY=ollama).
-
-    An optional provider without its API key in the environment is left out.
-    """
+    is set (e.g. LLM_ONLY=ollama)."""
     only = os.environ.get("LLM_ONLY")
     found = [(p, m) for p, m, enabled in (config.MODEL_CHAIN if chain is None else chain)
-             if enabled and (not only or p == only) and (p not in OPTIONAL_KEYS or os.environ.get(OPTIONAL_KEYS[p]))]
+             if enabled and (not only or p == only)]
     if not found:
         raise ValueError(f"No model left in the chain for LLM_ONLY={only}")
     return found

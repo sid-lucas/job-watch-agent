@@ -4,6 +4,7 @@ config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH and config.LOG_DIR po
 the start of the session, config.PROFILE_PATH to the fictitious profile, before any monkeypatch: restoring a patched value (monkeypatch.undo()) can only lead
 back to these temporary paths, never to data/.
 """
+import json
 import tempfile
 from pathlib import Path
 
@@ -55,3 +56,38 @@ def no_real_llm(request, monkeypatch):
     yield
     llm.structured_llm.cache_clear()
     llm.tool_llm.cache_clear()
+
+
+# ---------- Terminal app: temporary databases and the offers waiting for Match ----------
+
+@pytest.fixture
+def databases(tmp_path, monkeypatch):
+    from job_watch.matching import store
+    from job_watch.offers import storage
+    from tests.tui_helpers import _offer
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    monkeypatch.setattr(config, "MIN_SCORE", 20)
+    monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
+    monkeypatch.setattr(config, "REGISTRY_PATH", tmp_path / "career_sites.json")
+    monkeypatch.setattr(config, "GEMINI_USAGE_PATH", tmp_path / "gemini_usage.json")
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 10_000)                 # the table alone (see preview tests)
+    from job_watch import quota
+    quota.forget_current()
+    config.REGISTRY_PATH.write_text(json.dumps({                                   # 2 career sites to collect
+        "Bank": {"status": "ok", "jobs_url": "https://bank.example/jobs", "aliases": ["Banque de Genève"]},
+        "Gone": {"status": "blocked", "jobs_url": "https://gone.example/jobs"},
+        "Watch": {"status": "ok", "jobs_url": "https://watch.example/jobs"}}))
+    storage.save_offers([_offer("a", "Bank", 50, "2026-11-01T10:00:00"), _offer("b", "Bank", 40, "2026-11-02T10:00:00"),
+                         _offer("c", "Watch", 30, "2026-11-28T09:30:00", source="swissdevjobs"),
+                         _offer("d", "Bank", 10, "2026-11-03"), _offer("e", "Bank", 90, "2026-11-04", status="rejected")])
+    store.save("Bank", "b", {}, "m", "p", 80.0, [])
+    store.save("Watch", "c", {}, "m", "p", 60.0, ["German B2: missing"])
+
+
+@pytest.fixture
+def three_waiting(monkeypatch):
+    """Match sees the 3 shown offers as waiting (the fake match of the tests does not read their ad text)."""
+    from job_watch.offers import storage
+    from job_watch.tui import match as tui_match
+    monkeypatch.setattr(tui_match, "waiting_offers", lambda: (storage.kept_offers(min_score=config.MIN_SCORE)[:3], 0))

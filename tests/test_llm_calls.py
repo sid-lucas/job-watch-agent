@@ -21,7 +21,7 @@ def test_calls_are_counted_per_model_through_fallbacks():
 import httpx
 from google.genai.errors import ClientError
 from langchain_google_genai.chat_models import GoogleRateLimitError
-from langchain_mistralai.chat_models import MistralAIAuthenticationError, MistralAIRateLimitError
+from langchain_core.exceptions import ModelAuthenticationError, ModelRateLimitError
 
 
 def google_429(quota_id: str, retry_delay: str | None = "41s"):
@@ -37,8 +37,16 @@ def google_429(quota_id: str, retry_delay: str | None = "41s"):
     return error
 
 
-def mistral_error(error_type, status: int, body: str, headers: dict | None = None):
-    request = httpx.Request("POST", "https://api.mistral.ai/v1/chat/completions")
+class HttpRateLimitError(httpx.HTTPStatusError, ModelRateLimitError):
+    """A 429 as a provider client raises it: an HTTP error that is also LangChain's rate limit error."""
+
+
+class HttpAuthenticationError(httpx.HTTPStatusError, ModelAuthenticationError):
+    """A 401 as a provider client raises it."""
+
+
+def http_error(error_type, status: int, body: str, headers: dict | None = None):
+    request = httpx.Request("POST", "https://api.example/v1/chat/completions")
     response = httpx.Response(status, headers=headers or {}, text=body, request=request)
     return error_type(f"Error response {status} while fetching {request.url}: {body}", request=request,
                       response=response)
@@ -51,11 +59,11 @@ def mistral_error(error_type, status: int, body: str, headers: dict | None = Non
     (RuntimeError("429 RESOURCE_EXHAUSTED. {'error': {'details': [{'quotaId': 'GenerateRequestsPerDayPerProject'}]}}"),
      ("daily", None)),                                                       # text only, no structure
     (RuntimeError("429 RESOURCE_EXHAUSTED. {'quotaId': 'SomethingPerMinute', 'retryDelay': '7s'}"), ("per_minute", 7.0)),
-    (mistral_error(MistralAIRateLimitError, 429, '{"message":"Requests rate limit exceeded"}', {"retry-after": "2"}),
+    (http_error(HttpRateLimitError, 429, '{"message":"Requests rate limit exceeded"}', {"retry-after": "2"}),
      ("per_minute", 2.0)),
-    (mistral_error(MistralAIRateLimitError, 429, '{"message":"Too many requests"}'), ("unknown_quota", None)),
-    (mistral_error(MistralAIAuthenticationError, 401, '{"message":"Unauthorized"}'), ("auth", None)),
-    (mistral_error(httpx.HTTPStatusError, 402, '{"message":"Payment Required"}'), ("auth", None)),  # no free tier
+    (http_error(HttpRateLimitError, 429, '{"message":"Too many requests"}'), ("unknown_quota", None)),
+    (http_error(HttpAuthenticationError, 401, '{"message":"Unauthorized"}'), ("auth", None)),
+    (http_error(httpx.HTTPStatusError, 402, '{"message":"Payment Required"}'), ("auth", None)),  # no free tier
     (RuntimeError("Error response 402 while fetching https://api.example/v1/chat"), ("auth", None)),
     (TimeoutError("read timed out"), ("other", None)),
 ])
@@ -117,14 +125,14 @@ def test_a_daily_quota_skips_the_model_for_the_run(policy):
 
 
 def test_an_unreadable_429_is_retried_once_then_skipped(policy):
-    unreadable = mistral_error(MistralAIRateLimitError, 429, '{"message":"Too many requests"}')
+    unreadable = http_error(HttpRateLimitError, 429, '{"message":"Too many requests"}')
     chain = chain_of([unreadable, unreadable], "fake:unknown")
     assert chain.invoke("x").content == "local"
     assert policy == [llm.RATE_LIMIT_DEFAULT_WAIT] and llm._unavailable["fake:unknown"] == "unknown_quota"
 
 
 def test_a_refused_key_skips_the_model_without_waiting(policy):
-    chain = chain_of([mistral_error(MistralAIAuthenticationError, 401, "Unauthorized")], "fake:auth")
+    chain = chain_of([http_error(HttpAuthenticationError, 401, "Unauthorized")], "fake:auth")
     assert chain.invoke("x").content == "local" and chain.invoke("y").content == "local"
     assert policy == [] and llm._unavailable["fake:auth"] == "auth"
 
@@ -133,19 +141,6 @@ def test_other_errors_do_not_skip_the_model(policy):
     chain = chain_of([TimeoutError("read timed out")] * 2, "fake:slow")
     assert chain.invoke("x").content == "local" and chain.invoke("y").content == "local"
     assert chain.invoke("z").content == "cloud" and policy == []
-
-
-@pytest.mark.allow_llm_client
-def test_mistral_is_left_out_without_its_key(monkeypatch):
-    monkeypatch.setattr(llm.config, "MODEL_CHAIN", [("gemini", "g", True), ("mistral", "mistral-small-latest", True),
-                                                    ("ollama", "q", True)])
-    monkeypatch.delenv("LLM_ONLY", raising=False)
-    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
-    assert [p for p, _ in llm.llm_chain()] == ["gemini", "ollama"]
-    monkeypatch.setenv("MISTRAL_API_KEY", "test-key-not-real")
-    assert [p for p, _ in llm.llm_chain()] == ["gemini", "mistral", "ollama"]
-    client = llm._client("mistral", "mistral-small-latest")          # no network at construction
-    assert type(client).__name__ == "ChatMistralAI" and client.model == "mistral-small-latest"
 
 
 def test_one_chain_in_order_without_disabled_models(monkeypatch):
@@ -160,7 +155,7 @@ def test_one_chain_in_order_without_disabled_models(monkeypatch):
 def test_the_default_chain_holds_no_paid_or_unchecked_model():
     from job_watch import config
     enabled = {f"{p}:{m}" for p, m, on in config.MODEL_CHAIN if on}
-    assert "mistral:mistral-small-latest" not in enabled and "gemini:gemma-4-31b-it" not in enabled
+    assert "gemini:gemma-4-31b-it" not in enabled
     assert not any("2.5" in name for name in enabled)                       # end of life
     assert config.MODEL_CHAIN[-1][0] in config.LOCAL_PROVIDERS               # local model last
 

@@ -1,0 +1,55 @@
+{
+  "cases": [
+    {
+      "company": "Richemont",
+      "url": "https://richemont.swiss/jobs/",
+      "accepted": false,
+      "context": "Swiss luxury goods group (Cartier, Jaeger-LeCoultre, Vacheron Constantin, IWC)"
+    },
+    {
+      "company": "Lombard Odier",
+      "url": "https://lombardodier.wd3.myworkdayjobs.com/Lombard_Odier_Careers",
+      "accepted": true
+    },
+    {
+      "company": "BCN",
+      "url": "https://www.bcn.ch/la-bcn/carrieres/postes-ouverts",
+      "accepted": true
+    },
+    {
+      "company": "Edmond de Rothschild",
+      "url": "https://evht.fa.ocs.oraclecloud.eu/hcmUI/CandidateExperience/en/sites/CX_7001/jobs",
+      "accepted": true
+    },
+    {
+      "company": "Google",
+      "url": "https://www.google.com/about/careers/applications/jobs/results",
+      "accepted": true
+    },
+    {
+      "company": "Google",
+      "url": "https://careers.google.com/how-we-hire/",
+      "accepted": false
+    },
+    {
+      "company": "Pictet",
+      "url": "https://www.pictet.com/ch/en/careers",
+      "accepted": false
+    },
+    {
+      "company": "KPMG",
+      "url": "https://recruitingapp-2791.umantis.com/Vacancies/8835/DataProtection/2",
+      "accepted": false
+    },
+    {
+      "company": "IBM",
+      "url": "https://careers.ibm.com/en_US/globalform?source=WEB_Search_NA",
+      "accepted": false
+    },
+    {
+      "company": "Microsoft",
+      "url": "https://careers.microsoft.com/",
+      "accepted": false
+    }
+  ]
+}

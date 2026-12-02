@@ -1,0 +1,219 @@
+"""The Match tab: the offers waiting, a run with fake models and with the real path."""
+import asyncio
+
+from job_watch import config
+from job_watch.matching import store
+from job_watch.offers import storage
+from job_watch.tui import match as tui_match
+from job_watch.tui.app import JobWatchApp
+from job_watch.tui.table import tone
+from job_watch.tui.table import SPINNER
+from tests.tui_helpers import _offer, _fake_match, _match, _rows, _count_builds
+
+
+def test_match_counts_the_offers_waiting_and_greys_m_when_all_are_matched(databases, monkeypatch):
+    """Shown: a (50, no ad text), b and c (matched); f (60, with ad text) is added: 1 waiting."""
+    storage.save_offers([_offer("f", "Bank", 60, "2026-11-30") | {"description": "Strong Python skills."}])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _match(app, pilot)
+            what = str(screen.query_one("#run-what").render())
+            assert what.splitlines() == [
+                "1 offer waiting to be matched (score >= 20); 1 without ad text cannot be matched",
+                "[m] Match them, best score first, against your profile (local models only)"]
+            assert screen.check_action("match", ()) is True and not screen.query_one("#run-blocked").display
+            assert [o["key"] for o in screen.waiting] == ["f"]
+            store.save("Bank", "f", {}, "m", "p", 75.0, [])                      # matched meanwhile
+            await pilot.press("1", "4")                                          # read again when shown
+            await pilot.pause()
+            assert str(screen.query_one("#run-what").render()).startswith("0 offers waiting to be matched")
+            blocked = screen.query_one("#run-blocked")
+            assert screen.check_action("match", ()) is None and blocked.display
+            assert str(blocked.render()) == "All offers with score >= 20 are matched."
+            assert tone(app, "success").lower() in str(blocked.render().spans[0].style).lower()
+            await pilot.press("m")
+            await pilot.pause()
+            assert not screen.running and [n.message for n in app._notifications] == [
+                "All offers with score >= 20 are matched."]
+    asyncio.run(run())
+
+
+def test_match_match_runs_in_a_worker_with_progress_last_three_lines_and_results(databases, three_waiting, monkeypatch):
+    monkeypatch.setattr(tui_match, "match_with_profile", _fake_match())
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _match(app, pilot)
+            assert screen.check_action("stop", ()) is None and screen.check_action("match", ()) is True
+            await pilot.press("m")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            progress = screen.query_one("#run-progress")
+            assert (progress.total, progress.progress) == (3, 3)
+            lines = str(screen.query_one("#run-lines").render()).splitlines()
+            assert lines == ["line 2.3", "line 2.4", "LLM error (all models), attempt 1/2: overloaded"]
+            table = screen.query_one("#run-results")
+            assert [str(c.label) for c in table.columns.values()] == ["Match", "Company", "Title", "Time", "Note"]
+            assert [str(c) for c in table.get_row_at(0)] == ["72% !", "Bank", "Job [a]", "   3s", "! German B2: missing"]
+            assert [str(c) for c in table.get_row_at(1)] == ["-", "Bank", "Job [b]", "   0s", "no ad text stored"]
+            assert table.row_count == 3                                          # best score first, in order
+            assert table.get_row_at(0)[0].style == tone(app, "error")            # blocking gap: theme error color
+            assert screen.spinner is None and "current" not in table.keys
+            assert str(screen.query_one("#run-now").render()) == "Done: 1 of 3 offers matched."
+            assert screen.check_action("match", ()) is True and not screen.running
+    asyncio.run(run())
+
+
+def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(databases, three_waiting, monkeypatch):
+    import threading
+    import time
+    holding = threading.Event()
+
+    def gate(index):
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not app.screen.stop_requested.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    monkeypatch.setattr(tui_match, "match_with_profile", _fake_match(gate))
+    app = JobWatchApp()
+
+    async def run():
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _match(app, pilot)
+            await pilot.press("m")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            assert screen.running and screen.check_action("match", ()) is None
+            table = screen.query_one("#run-results")
+            first = [str(c) for c in table.get_row_at(0)]
+            assert table.keys[0] == "current" and first[1:3] == ["Bank", "Job [a]"]      # the offer being matched
+            assert first[0] in SPINNER and first[4] == "reading the requirements..."
+            assert table.get_row_at(0)[0].style == tone(app, "accent")
+            frames = set()
+            for _ in range(5):
+                await pilot.pause(0.1)
+                frames.add(str(table.get_row_at(0)[0]))
+            assert len(frames) > 1 and frames <= set(SPINNER)                    # it turns
+            assert screen.check_action("stop", ()) is True
+            await pilot.press("s")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert screen.query_one("#run-results").keys == ["1"]              # the current offer finished
+            assert screen.spinner is None
+            assert str(screen.query_one("#run-now").render()) == "Stopped after 1 of 3 offers: 1 matched."
+    asyncio.run(run())
+
+
+def test_match_shows_why_a_match_cannot_run(databases, three_waiting, monkeypatch):
+
+    def refused(offers, **callbacks):
+        raise llm_refused("MATCH_CHAIN must only hold local models")
+    from job_watch.llm import CloudModelRefused as llm_refused
+    monkeypatch.setattr(tui_match, "match_with_profile", refused)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _match(app, pilot)
+            await pilot.press("m")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#run-now").render()).startswith("Stopped: CloudModelRefused: MATCH_CHAIN")
+            assert not screen.running
+    asyncio.run(run())
+
+
+def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path):
+    """The whole path: top offers, requirements (fake cloud), comparison (fake local), stored match."""
+    from job_watch import llm
+    from tests.test_matching_compare import Clients
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
+    monkeypatch.setattr(config, "MIN_SCORE", 20)
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(llm, "_client", Clients())
+    monkeypatch.setattr(config, "MATCH_MIN_REQUIREMENTS", 1)        # 1 must requirement: a percent shown
+    storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {"description": "Strong Python skills."}])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _match(app, pilot)
+            await pilot.press("m")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            row = [str(c) for c in screen.query_one("#run-results").get_row_at(0)]
+            assert row[:3] == ["100%", "Bank", "Job [a]"] and row[4] == ""
+            assert str(screen.query_one("#run-what").render()).startswith("0 offers waiting")    # read again
+            assert screen.check_action("match", ()) is None                      # nothing left to match
+    asyncio.run(run())
+    assert store.scores() == {("Bank", "a"): (100.0, [])}
+
+
+def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypatch):
+    """5 offers: the one in progress fixed at the top, each finished one added at the end, the rows shown
+    never rebuilt, reordered or removed during the run."""
+    import threading
+    from job_watch.matching.run import OfferRun
+    storage.save_offers([_offer(f"m{i}", "Bank", 90 - i, "2026-11-30") for i in range(5)])
+    offers = [o for o in storage.kept_offers(min_score=20) if o["key"].startswith("m")]
+    monkeypatch.setattr(tui_match, "waiting_offers", lambda: (offers, 0))
+    gates = [threading.Event() for _ in range(5)]
+
+    def match(chosen, log=None, on_start=None, on_requirements=None, on_done=None, stop=None):
+        done = []
+        for index, offer in enumerate(chosen):
+            on_start(index, offer)
+            gates[index].wait(10)
+            run = OfferRun(offer=offer, status="no_text")
+            on_done(index, run)
+            done.append(run)
+        return done
+    monkeypatch.setattr(tui_match, "match_with_profile", match)
+    builds = _count_builds(monkeypatch)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _match(app, pilot)
+            table = screen.query_one("#run-results")
+            await pilot.press("m")
+            await pilot.pause(0.2)
+            assert _rows(table)[0][1] == "Job [m0]" and table.fixed_rows == 1
+            built, shown = len(builds), []
+            for index in range(4):
+                gates[index].set()
+                await pilot.pause(0.2)
+                now = _rows(table)
+                assert now[0][1] == f"Job [m{index + 1}]"                   # the next one, at the top
+                assert now[1:len(shown) + 1] == shown and now[len(shown) + 1][1] == f"Job [m{index}]"
+                shown = now[1:]
+            assert len(builds) == built                                      # never rebuilt meanwhile
+            gates[4].set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert [title for _, title, _ in _rows(table)] == [f"Job [m{i}]" for i in range(5)]
+            assert table.fixed_rows == 0
+    asyncio.run(run())
+
+
+def test_the_match_tab_says_too_few_requirements_as_the_offers_tab():
+    from job_watch.matching.compare import Matching, Score
+    from job_watch.matching.requirements import Extraction, Requirement
+    from job_watch.matching.run import OfferRun
+    from job_watch.tui.match import result_cells
+
+    def run(musts):
+        requirements = [Requirement(quote="q", kind="must", category="skill", label=f"r{i}", options=[],
+                                    min_years=None, level="") for i in range(musts)]
+        return OfferRun(offer={"company": "Bank", "title": "Job"}, status="matched",
+                        extraction=Extraction(requirements=requirements, dropped=[]),
+                        matching=Matching(results=[], score=Score(percent=100.0, blocking=[])))
+    app = JobWatchApp()
+    assert str(result_cells(app, run(1))[0]) == "1 req. only"
+    assert str(result_cells(app, run(3))[0]) == "100%"

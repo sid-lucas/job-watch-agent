@@ -1,0 +1,6 @@
+# Tests: the app's dependencies, pytest, and the packages the tests import directly
+# (fake provider errors). Exact versions: requirements.lock.
+-r requirements.txt
+google-genai>=3.6.1
+httpx>=0.28.1
+pytest>=9.2.0

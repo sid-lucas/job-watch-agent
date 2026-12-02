@@ -1,0 +1,725 @@
+"""The Offers tab: the table, the preview, the statuses and the filter, the selection for Generate,
+and the offer detail with its actions."""
+import asyncio
+
+from job_watch import config
+from job_watch.matching import store
+from job_watch.offers import storage
+from job_watch.tui import data
+from job_watch.tui import data as tui_data
+from job_watch.tui import generate as tui_generate
+from job_watch.tui.app import JobWatchApp
+from job_watch.tui.table import tone
+from job_watch.tui.table import SPINNER
+from tests.tui_helpers import _offer, active_tab, _match, LONG_LINK, _matched, _actions
+
+
+def test_offers_says_what_it_shows_and_how_many_are_hidden(databases, monkeypatch):
+    """5 offers stored: 3 shown (kept, score >= 20), 2 hidden (one below the score, one rejected)."""
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            line = str(app.screen.query_one("#count").render())
+            assert line == ("Showing 3 offers with score >= 20 (2 hidden) — 2 matched, best match first; "
+                            "! = blocking gap · f: active")
+            monkeypatch.setattr(config, "MIN_SCORE", 45)
+            await pilot.press("1", "2")                                          # read again when shown
+            await pilot.pause()
+            assert str(app.screen.query_one("#count").render()).startswith(
+                "Showing 1 offer with score >= 45 (4 hidden) — 0 matched")
+    asyncio.run(run())
+
+
+def test_the_showing_line_with_no_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
+    assert data.showing_line(0, 0).startswith("Showing 0 offers with score >= ")
+    assert "(0 hidden)" in data.showing_line(0, 0) and not (tmp_path / "none.db").exists()
+
+
+def test_offers_preview_at_the_right_from_110_columns_and_p_shows_or_hides_it(databases, monkeypatch):
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+
+    async def run():
+        for width, shown in ((120, True), (100, False)):
+            app = JobWatchApp()
+            async with app.run_test(size=(width, 30)) as pilot:
+                await pilot.press("2")
+                await pilot.pause()
+                panel, table = app.screen.query_one("#preview"), app.screen.query_one("#offers")
+                assert panel.display is shown, width
+                if shown:
+                    row = app.screen.query_one("#offers-row").region
+                    assert panel.region.x > table.region.x and abs(panel.region.width - 0.4 * row.width) <= 2
+                await pilot.press("p")                                           # by hand
+                await pilot.pause()
+                assert panel.display is not shown
+                assert app.screen.max_scroll_y == 0
+    asyncio.run(run())
+
+
+def test_offers_preview_follows_the_selection_with_the_offer_in_full(monkeypatch, tmp_path):
+    """The real path with fake models: an offer matched, its requirements in brief; another not matched."""
+    from job_watch import llm
+    from job_watch.matching.profile import read_profile
+    from job_watch.matching.run import match_offers
+    from tests.test_matching_compare import Clients
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
+    monkeypatch.setattr(config, "MIN_SCORE", 20)
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "REQUIREMENTS_CHAIN", [("gemini", "g", True), ("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(llm, "_client", Clients())
+    monkeypatch.setattr(config, "MATCH_MIN_REQUIREMENTS", 1)        # 1 must requirement: a percent shown
+    long_title = "Senior Python Engineer for the Security Platform of the Private Bank [Geneva] (80-100%)"
+    storage.save_offers([_offer("a", "Bank", 90, "2026-11-30") | {"title": long_title, "description": "Strong Python skills.",
+                                                                    "link": "https://bank.example/jobs/a"},
+                         _offer("b", "Watch", 50, "2026-11-29")])
+    match_offers(storage.kept_offers()[:1], read_profile())
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            text = str(app.screen.query_one("#preview-text").render())
+            assert text.startswith(long_title + "\nBank · Geneva · career_site\nNew: not opened yet\n"
+                                   "No CV or letter yet\nFirst seen 30 Nov 2026")                   # in full
+            assert "Score 90   Match 100%" in text and "must 1 covered, 0 partial, 0 missing" in text
+            assert str(app.screen.query_one("#preview-link").render()) == "https://bank.example/jobs/a"   # its own line
+            await pilot.press("down")                                            # the selection moves
+            await pilot.pause()
+            text = str(app.screen.query_one("#preview-text").render())
+            assert text.startswith("Job [b]\nWatch") and "Match -" in text
+            assert "Requirements: not matched yet (Match tab)" in text
+    asyncio.run(run())
+
+
+def test_enter_opens_the_detail_of_the_offer_and_esc_goes_back(monkeypatch, tmp_path):
+    from job_watch.tui.detail import DetailScreen
+    _matched(monkeypatch, tmp_path)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers = app.screen
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, DetailScreen) and app.current_mode == "offers" and active_tab(app) == "offers"
+            head = str(screen.query_one("#detail-head").render())
+            assert head.startswith("Job [a]\nBank · Geneva · career_site\nFirst seen 30 Nov 2026")
+            scores = str(screen.query_one("#detail-scores").render()).splitlines()
+            assert scores[:3] == ["Score 90  (kept)", "  SOC (+25): 'security platform'",
+                                  "  Is the main workplace in Geneva? (+15): 'Geneva'"]
+            assert scores[3].startswith("Match 100%")
+            requirements = str(screen.query_one("#detail-requirements").render()).splitlines()
+            assert requirements[0] == "Requirements"
+            assert requirements[1].startswith("must  covered  Python  — L13 ")              # verdict and proof
+            assert str(screen.query_one("#detail-ad").render()) == \
+                "The ad\nAbout you. Strong Python skills. German is a plus."
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen is offers and app.screen.query_one("#offers")
+    asyncio.run(run())
+
+
+def test_a_long_link_stays_on_one_line_cut_with_dots_and_points_to_the_whole_url(monkeypatch, tmp_path):
+    _matched(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    opened = []
+
+    async def run():
+        app = JobWatchApp()
+        monkeypatch.setattr(app, "open_url", lambda url, new_tab=True: opened.append(url))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            line = app.screen.query_one("#preview-link")
+            assert line.region.height == 1 and line.region.width < len(LONG_LINK)       # one line, cut
+            rendered = app.screen.get_style_at(line.region.x, line.region.y)
+            assert rendered.link == LONG_LINK                                            # clickable: the whole URL
+            assert line.render_line(0).text.rstrip().endswith("…")                     # cut visibly
+            await pilot.press("l")                                                       # from the table
+            await pilot.press("enter")
+            await pilot.pause()
+            detail_line = app.screen.query_one("#detail-link")
+            assert detail_line.region.height == 1
+            assert app.screen.get_style_at(detail_line.region.x, detail_line.region.y).link == LONG_LINK
+            await pilot.press("l")                                                       # from the detail
+            await pilot.pause()
+    asyncio.run(run())
+    assert opened == [LONG_LINK, LONG_LINK]
+
+
+def test_the_detail_shows_the_ad_cleaned_in_plain_text_and_the_stored_text_stays(monkeypatch, tmp_path):
+    from job_watch.tui.detail import DetailScreen
+    _matched(monkeypatch, tmp_path)
+    raw = "Skip to main content\nAccept all cookies\n## About you\n**Strong** Python skills [b]not markup[/b].\nShare this job"
+    conn = storage.connect()
+    conn.execute("UPDATE offers SET description = ? WHERE key = 'b'", (raw,))
+    conn.commit()
+    conn.close()
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2", "down", "enter")
+            await pilot.pause()
+            assert isinstance(app.screen, DetailScreen)
+            ad = app.screen.query_one("#detail-ad")
+            assert str(ad.render()) == "The ad\nAbout you\nStrong Python skills [b]not markup[/b]."   # never markup
+            bold = [str(ad.render())[s.start:s.end] for s in ad.render().spans if "bold" in str(s.style)]
+            assert "About you" in bold                                           # a heading, in bold
+    asyncio.run(run())
+    assert storage.offer_by_id(2)["description"] == raw                          # the stored text unchanged
+
+
+def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
+    """a, b, c shown (b and c matched); all new at first."""
+    from job_watch.tui.detail import DetailScreen
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+
+    def marks(table):
+        return [(str(table.get_row_at(i)[0]).strip(), str(table.get_row_at(i)[4])) for i in range(table.row_count)]
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            assert marks(table) == [("●", "Job [b]"), ("●", "Job [c]"), ("●", "Job [a]")]    # never opened
+            assert "New: not opened yet" in str(offers.query_one("#preview-text").render())
+            await pilot.press("enter")                                           # the detail of b: seen
+            await pilot.pause()
+            assert isinstance(app.screen, DetailScreen)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert marks(table)[0] == ("", "Job [b]")
+            await pilot.press("down", "x")                                       # dismiss c
+            await pilot.pause()
+            assert marks(table) == [("", "Job [b]"), ("●", "Job [a]")]          # hidden from the active view
+            assert table.cursor_row == 1 and app._notifications
+            line = str(offers.query_one("#count").render())
+            assert line.startswith("Showing 2 offers with score >= 20 (3 hidden, 1 dismissed)") and line.endswith("f: active")
+            await pilot.press("f")                                               # the dismissed ones
+            await pilot.pause()
+            assert marks(table) == [("", "Job [c]")]                             # dismissed: no longer new
+            assert str(table.get_row_at(0)[1]) == "-"                            # greyed, no match colors
+            assert "Dismissed ([x] Dismiss/restore)" in str(offers.query_one("#preview-text").render())
+            assert str(offers.query_one("#count").render()).startswith("Showing 1 dismissed offer")
+            await pilot.press("f")                                               # the closed ones: none
+            await pilot.pause()
+            assert marks(table) == []
+            await pilot.press("f")                                               # all
+            await pilot.pause()
+            assert [m[1] for m in marks(table)] == ["Job [b]", "Job [c]", "Job [a]"]
+            await pilot.press("down", "x")                                       # restore c: seen
+            await pilot.pause()
+            await pilot.press("f")                                               # active again
+            await pilot.pause()
+            assert marks(table) == [("", "Job [b]"), ("", "Job [c]"), ("●", "Job [a]")]
+            await pilot.press("1")
+            await pilot.pause()
+            assert "Shown offers by status          1 new · 2 seen · 0 dismissed" in \
+                str(app.screen.query_one("#numbers").render())
+    asyncio.run(run())
+
+
+def test_dismiss_from_the_detail_and_an_opened_dismissed_offer_stays_dismissed(databases):
+    from job_watch.tui import data as tui_data
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            await pilot.press("x")
+            await pilot.pause()
+            assert "Dismissed ([x] Dismiss/restore)" in str(app.screen.query_one("#detail-head").render())
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen.query_one("#offers").row_count == 2                 # gone from the active view
+    asyncio.run(run())
+    offer_id = next(r.id for r in tui_data.offer_rows() if r.title == "Job [b]")
+    tui_data.mark_seen(offer_id)
+    assert tui_data.offer_status(offer_id) == "dismissed"                         # opening never restores it
+
+
+def test_the_documents_generated_for_an_offer_in_the_table_the_preview_and_the_detail(databases, monkeypatch, tmp_path):
+    from job_watch.tui.detail import DetailScreen
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    folder = config.APPLICATIONS_DIR / "2026-11-30_watch_job"                          # offer c: Watch, "Job [c]"
+    folder.mkdir(parents=True)
+    (folder / "CV.pdf").write_text("x")
+    (folder / "LETTER.pdf").write_text("x")
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(170, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            docs = {str(table.get_row_at(i)[4]): str(table.get_row_at(i)[5]) for i in range(table.row_count)}
+            assert docs == {"Job [b]": "", "Job [c]": "CV · L", "Job [a]": ""}
+            assert table.get_row_at(1)[5].style == tone(app, "success")
+            await pilot.press("down")
+            await pilot.pause()
+            assert "\nCV and letter generated\n" in str(app.screen.query_one("#preview-text").render())
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, DetailScreen)
+            assert f"CV and letter generated: {folder}" in str(app.screen.query_one("#detail-head").render())
+            await pilot.press("escape", "up")
+            await pilot.pause()
+            assert "\nNo CV or letter yet\n" in str(app.screen.query_one("#preview-text").render())
+    asyncio.run(run())
+
+
+def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(databases, monkeypatch):
+    """The offers of the fixture are not scored (no answers to the current questions), not matched."""
+    from job_watch.tui import detail
+    scored = []
+
+    def score(offer_id, log=None):
+        log("criteria: 'Job [b]' gemini:g, 2.0 s")
+        scored.append(offer_id)
+        return ""
+    monkeypatch.setattr(detail, "score_offer", score)
+    monkeypatch.setattr(detail, "offer_steps", lambda offer_id: tui_data.Steps(scored=bool(scored), matched=False))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            screen = app.screen
+            assert _actions(screen) == ("Actions   [a] Fetch ad text  [s] Score  [m] Match (Score first)  [v] CV (Match first)  "
+                                        "[t] Letter (Match first)  [b] CV and letter (Match first)  [k] Check link")
+            assert screen.check_action("act", ("score",)) is True and screen.check_action("act", ("cv",)) is None
+            await pilot.press("v")                                               # greyed: said, nothing runs
+            await pilot.pause()
+            assert [n.message for n in app._notifications] == ["Match first"]
+            await pilot.press("s")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert scored and str(screen.query_one("#detail-progress").render()) == "✓ Scored."
+            assert _actions(screen).startswith("Actions   [a] Fetch ad text  [s] Score (Already scored)  [m] Match  [v] CV (Match first)")
+            assert app.task is None
+    asyncio.run(run())
+
+
+def test_a_generation_from_the_detail_is_the_task_of_the_app(monkeypatch, tmp_path):
+    import threading
+    import time
+    from job_watch.application.run import Generation
+    from job_watch.tui import detail
+    _matched(monkeypatch, tmp_path)                                              # the offer matched, not scored
+    holding, release, asked = threading.Event(), threading.Event(), []
+
+    def generate(offer_id, what, log=None):
+        asked.append(what)
+        log("CV: local call started")
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return Generation(folder="/tmp/applications/2026-12-01_bank_job_1", holes=1)
+    monkeypatch.setattr(detail, "generate_documents", generate)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            screen = app.screen
+            assert "[m] Match (Score first)" in _actions(screen) and "[b] CV and letter (" not in _actions(screen)
+            await pilot.press("b")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            await pilot.pause(0.2)
+            assert app.task == "generate" and asked == ["both"]
+            assert str(screen.query_one("#detail-progress").render())[2:] == "CV: local call started"
+            assert screen.check_action("act", ("cv",)) is None                   # one task at a time
+            match = await _match(app, pilot)
+            assert str(match.query_one("#run-blocked").render()) == "A generation is running — wait for it (Offers)"
+            await pilot.press("2")
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#detail-progress").render()) == \
+                "✓ CV and letter written · 1 text(s) to write by hand (in red in the PDF)"           # short
+            assert app.task is None
+    asyncio.run(run())
+
+
+def test_a_generation_for_an_offer_not_matched_writes_nothing(databases, monkeypatch, tmp_path):
+    from job_watch.application.run import generate
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")
+    assert generate(10_000, "cv").failure == "this offer is no longer stored"
+    offer_id = data.offer_rows()[0].id
+    assert generate(offer_id, "cv").failure == "Match first (not matched yet)"
+    assert not (tmp_path / "applications").exists()
+
+
+def test_the_folder_of_the_documents_once_short_and_o_opens_it(databases, monkeypatch, tmp_path):
+    from job_watch.tui import detail
+    monkeypatch.setattr(config, "PERSONAL_DIR", tmp_path / "personal")
+    monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "personal" / "applications")
+    folder = config.APPLICATIONS_DIR / "2026-12-01_watch_job"                           # offer c: Watch, "Job [c]"
+    folder.mkdir(parents=True)
+    (folder / "CV.pdf").write_text("x")
+    opened = []
+    monkeypatch.setattr(detail, "open_folder", opened.append)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "down", "enter")                              # c (Watch)
+            await pilot.pause()
+            screen = app.screen
+            head = str(screen.query_one("#detail-head").render())
+            assert "CV generated: applications/2026-12-01_watch_job (o to open)" in head
+            assert str(tmp_path) not in head and head.count("applications/") == 1   # once, short
+            assert screen.check_action("open_folder", ()) is True
+            await pilot.press("o")
+            await pilot.pause()
+            assert opened == [str(folder)]                                       # the whole path
+            await pilot.press("escape", "up", "enter")                           # b: no folder
+            await pilot.pause()
+            assert app.screen.check_action("open_folder", ()) is None
+            assert "No CV or letter yet" in str(app.screen.query_one("#detail-head").render())
+    asyncio.run(run())
+
+
+def test_the_proofs_of_the_profile_are_shown_without_markdown(databases, monkeypatch):
+    from job_watch.tui import detail
+    real = detail.offer_detail
+
+    def with_markdown(offer_id):
+        found = real(offer_id)
+        found.requirements = [tui_data.RequirementLine(kind="must", label="IT apprenticeship", verdict="covered",
+                                                       proof="L24 **Apprenti informaticien** — CFC",
+                                                       reason="The line **proves** it")]
+        return found
+    monkeypatch.setattr(detail, "offer_detail", with_markdown)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            lines = str(app.screen.query_one("#detail-requirements").render()).splitlines()
+            assert lines[1] == "must  covered  IT apprenticeship  — L24 Apprenti informaticien — CFC"
+            assert lines[2].strip() == "The line proves it"
+    asyncio.run(run())
+
+
+def test_space_ticks_offers_for_generate_in_memory_only(databases, monkeypatch):
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+
+    def mark(table, row):
+        return str(table.get_row_at(row)[0])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            assert mark(table, 0) == " ●" and app.selection == set()
+            await pilot.press("space")                                           # b ticked, then the next row
+            await pilot.pause()
+            assert mark(table, 0) == "✓●" and table.cursor_row == 1 and len(app.selection) == 1
+            assert str(offers.query_one("#count").render()).endswith("f: active · 1 selected")
+            await pilot.press("space")                                           # c ticked too
+            await pilot.press("up")
+            await pilot.pause()
+            assert "✓ selected for Generate" in str(offers.query_one("#preview-text").render())
+            await pilot.press("5")                                               # kept between tabs
+            await pilot.pause()
+            assert str(app.screen.query_one("#run-what").render()).startswith("2 offers selected ([SPACE] Select in Offers):")
+            await pilot.press("2", "space")                                      # untick c (the row selected)
+            await pilot.pause()
+            assert len(app.selection) == 1 and mark(table, 1) == " ●"
+    asyncio.run(run())
+
+    async def again():
+        app = JobWatchApp()                                                      # a new launch: none selected
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            assert app.selection == set() and str(app.screen.query_one("#offers").get_row_at(0)[0]) == " ●"
+    asyncio.run(again())
+
+
+def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(databases, monkeypatch):
+    import threading
+    import time
+    from job_watch.tui import detail
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    holding, release = threading.Event(), threading.Event()
+
+    def match(offer_id, log=None):
+        holding.set()
+        deadline = time.monotonic() + 5
+        while not release.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        store.save("Bank", "a", {}, "m", "p", 70.0, [])                         # the offer a matched
+        return ""
+    monkeypatch.setattr(detail, "match_offer", match)
+    monkeypatch.setattr(detail, "offer_steps", lambda offer_id: tui_data.Steps(scored=True, matched=False))
+
+    def row_of(table, title):
+        return next(i for i in range(table.row_count) if str(table.get_row_at(i)[4]) == title)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            table.move_cursor(row=row_of(table, "Job [a]"))                      # a: not matched ("-")
+            await pilot.press("enter", "m")
+            while not holding.is_set():
+                await pilot.pause(0.01)
+            await pilot.press("escape")                                          # back to the table meanwhile
+            frames = set()
+            for _ in range(5):
+                await pilot.pause(0.1)
+                row = row_of(table, "Job [a]")
+                frames.add(str(table.get_row_at(row)[1]))                        # the Match column
+            assert frames <= set(SPINNER) and len(frames) > 1                    # it turns, in place of "-"
+            state = str(offers.query_one("#preview-working").render())
+            assert any(state == f"Match: {frame} running…" for frame in SPINNER)  # the preview: its state line
+            assert "Match …" in str(offers.query_one("#preview-text").render())   # the rest drawn once
+            await pilot.press("space")                                           # still ticked meanwhile
+            await pilot.pause(0.2)
+            row = row_of(table, "Job [a]")
+            assert str(table.get_row_at(row)[0]).startswith("✓") and str(table.get_row_at(row)[1]) in SPINNER
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            row = row_of(table, "Job [a]")
+            assert str(table.get_row_at(row)[1]) == "70%" and app.working == {}  # read again: its percent
+    asyncio.run(run())
+
+
+def test_a_turning_row_never_moves_the_scroll_the_cursor_or_the_rows(databases, monkeypatch):
+    """While a row turns, the user scrolls and moves the cursor: nothing moves by itself, and the table
+    is never built again (one cell changes at each frame)."""
+    from job_watch.tui import table as table_module
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    storage.save_offers([_offer(f"x{i}", "Bank", 21 + i % 60, "2026-11-30") for i in range(80)])
+    builds = []
+    real = table_module.OfferTable.draw
+    monkeypatch.setattr(table_module.OfferTable, "draw", lambda self: builds.append(1) or real(self))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            rows = table.row_count
+            await pilot.press(*["down"] * 30)
+            await pilot.pause()
+            app.working[int(table.keys[30])] = "Match"                           # the selected row turns
+            app.working[int(table.keys[60])] = "Docs"                            # and one far below
+            built = len(builds)
+            for scroll in (5, 40, 12):                                           # the wheel, far from the cursor
+                table.scroll_to(y=scroll, animate=False)
+                await pilot.pause()
+                for _ in range(4):
+                    await pilot.pause(0.15)
+                    assert (table.scroll_y, table.cursor_row, table.row_count) == (scroll, 30, rows)
+            await pilot.press("down", "down")
+            for _ in range(4):
+                await pilot.pause(0.15)
+                assert table.cursor_row == 32 and table.row_count == rows
+            assert len(builds) == built                                          # never built again
+            assert str(table.get_row_at(60)[5]) in SPINNER                       # the Docs cell turns
+            table.scroll_to(y=20, animate=False)
+            await pilot.pause()
+            app.working.clear()
+            app.screen.draw()                                                    # read again (an action ended)
+            await pilot.pause()
+            await pilot.pause()
+            assert (table.scroll_y, table.cursor_row, table.row_count) == (20, 32, rows)   # no jump either
+    asyncio.run(run())
+
+
+def test_space_and_one_row_changes_never_build_the_table_again(databases, monkeypatch):
+    import contextlib
+    from job_watch.tui import table as table_module
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    storage.save_offers([_offer(f"x{i}", "Bank", 21 + i % 60, "2026-11-30") for i in range(80)])
+    builds, batches = [], []
+    real = table_module.OfferTable.show
+    monkeypatch.setattr(table_module.OfferTable, "show", lambda self, *a, **k: builds.append(1) or real(self, *a, **k))
+
+    async def run():
+        app = JobWatchApp()
+        real_batch = app.batch_update
+
+        @contextlib.contextmanager
+        def batch():
+            batches.append(1)
+            with real_batch():
+                yield
+        monkeypatch.setattr(app, "batch_update", batch)
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            await pilot.press(*["down"] * 30)
+            table.scroll_to(y=12, animate=False)                                 # the wheel, away from the cursor
+            await pilot.pause()
+            built, rows = len(builds), table.row_count
+            await pilot.press("space")
+            await pilot.pause()
+            assert len(builds) == built and table.scroll_y == 12                 # no rebuild, no scroll
+            assert str(table.get_row_at(30)[0]) == "✓●" and table.cursor_row == 31 and table.row_count == rows
+            assert str(offers.query_one("#count").render()).endswith("· 1 selected")
+            await pilot.press("f", "f", "f")                                     # the view "all": a rebuild, once
+            await pilot.pause()
+            assert len(builds) == built + 3 and batches                          # in one rendering each
+            built = len(builds)
+            await pilot.press("x")                                               # dismissed, still in "all"
+            await pilot.pause()
+            assert len(builds) == built and str(table.get_row_at(31)[1]) == "-"  # its row in place, greyed
+            await pilot.press("f")                                               # active
+            await pilot.pause()
+            built, rows = len(builds), table.row_count
+            await pilot.press("x")                                               # dismissed: it leaves the view
+            await pilot.pause()
+            assert len(builds) == built + 1 and table.row_count == rows - 1
+    asyncio.run(run())
+
+
+def test_no_ad_text_said_with_its_reason_and_fetched_from_the_detail(databases, monkeypatch):
+    """The offers of the fixture have no ad text; b keeps why. a: its page opened again (faked)."""
+    from job_watch.offers.ad_text import AdFetch
+    from job_watch.tui import detail
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    conn = storage.connect()
+    conn.execute("UPDATE offers SET detail_note = 'title not found in the page', detail_tries = 2 WHERE key = 'b'")
+    conn.commit()
+    conn.close()
+    fetched = []
+
+    def fetch(offer_id, log=None):
+        fetched.append(offer_id)
+        conn = storage.connect()
+        conn.execute("UPDATE offers SET description = 'Security engineer. You will protect.' WHERE rowid = ?",
+                     (offer_id,))
+        conn.commit()
+        conn.close()
+        return AdFetch(result="fetched", score=70, status="new")
+    monkeypatch.setattr(detail, "fetch_ad_text", fetch)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            assert "No ad text (title not found in the page, 2 tries)" in str(app.screen.query_one("#preview-text").render())
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            assert "No ad text (title not found in the page, 2 tries) · a: fetch it" in str(screen.query_one("#detail-ad").render())
+            await pilot.press("a")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(fetched) == 1
+            assert str(screen.query_one("#detail-progress").render()) == "✓ Ad text fetched, criteria asked on it: score 70."
+            assert "Security engineer. You will protect." in str(screen.query_one("#detail-ad").render())
+            assert "[a] Fetch ad text (Already stored)" in _actions(screen)
+    asyncio.run(run())
+
+
+def test_too_few_requirements_said_everywhere_and_the_page_read_again_from_the_detail(databases, monkeypatch):
+    """b matched on 1 must requirement (faked): "1 req. only" in the table, the preview and the detail;
+    a reads its page again (faked)."""
+    from job_watch.offers.ad_text import AdFetch
+    from job_watch.tui import detail
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    monkeypatch.setattr(data, "must_count", lambda offer: 1 if offer["key"] == "b" else 5)
+    conn = storage.connect()
+    conn.execute("UPDATE offers SET description = 'Others: Swiss Residence.' WHERE key = 'b'")
+    conn.commit()
+    conn.close()
+    again = []
+    monkeypatch.setattr(detail, "read_ad_again", lambda offer_id, log=None: (
+        again.append(offer_id) or AdFetch(result="fetched", score=70, status="new"), ""))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            assert [(str(table.get_row_at(i)[1]), str(table.get_row_at(i)[4])) for i in range(2)] == \
+                [("60% !", "Job [c]"), ("1 req. only", "Job [b]")]       # after the offers matched well
+            await pilot.press("down")
+            await pilot.pause()
+            assert ("Only 1 must requirement in the ad: the percent is not a score (detail: [a] Read ad again)"
+                    in str(app.screen.query_one("#preview-text").render()))
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            scores = str(screen.query_one("#detail-scores").render())
+            assert "Match 1 req. only" in scores and "Only 1 must requirement in the ad" in scores
+            assert "[a] Read ad again" in _actions(screen)
+            await pilot.press("a")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(again) == 1
+            assert str(screen.query_one("#detail-progress").render()) == \
+                "✓ Ad text read again, criteria asked on it (score 70), matched again."
+    asyncio.run(run())
+
+
+def test_an_offer_rejected_by_the_criteria_is_never_matched_or_written(databases, monkeypatch):
+    """The detail greys Match, CV and letter with the reason; Generate skips it with the same words."""
+    from job_watch.tui import detail
+    monkeypatch.setattr(detail, "offer_steps", lambda offer_id: tui_data.Steps(scored=True, matched=True, rejected=True))
+    items = [tui_data.QueueItem(id=7, company="Bank", title="Job [r]", matched=True, rejected=True),
+             tui_data.QueueItem(id=8, company="Bank", title="Job [k]", matched=True)]
+    monkeypatch.setattr(tui_generate, "queue_items", lambda selection: items)
+    written = []
+    monkeypatch.setattr(tui_generate, "generate_documents",
+                        lambda offer_id, what, log=None, on_stage=None: written.append(offer_id) or
+                        __import__("job_watch.application.run", fromlist=["Generation"]).Generation(folder="f"))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            actions = _actions(app.screen)
+            for label in ("Match", "CV", "Letter", "CV and letter"):
+                assert f"] {label} (Rejected by the criteria)" in actions
+            await pilot.press("m")
+            await pilot.pause()
+            assert [n.message for n in app._notifications] == ["Rejected by the criteria"]
+            await pilot.press("escape", "5")
+            await pilot.pause()
+            screen = app.screen
+            assert "1 matched, 0 not matched (Match first), 1 rejected by the criteria" in str(screen.query_one("#run-what").render())
+            await pilot.press("v")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert written == [8]
+            rows = [(str(screen.query_one("#run-results").get_row_at(i)[2]), str(screen.query_one("#run-results").get_row_at(i)[4]))
+                    for i in range(2)]
+            assert ("Job [r]", "Rejected by the criteria") in rows
+            assert str(screen.query_one("#run-now").render()).endswith(", 1 rejected.")
+    asyncio.run(run())

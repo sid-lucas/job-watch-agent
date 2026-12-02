@@ -1,6 +1,6 @@
 """Run the list agent on one job list (navigation only) and collect what the run did.
 
-Used by evals/check_list_navigation.py and by the collection of a company (list_agent/collect.py).
+Used by evals/check_list_agent.py and by the collection of a company (list_agent/collect.py).
 """
 import re
 import time
