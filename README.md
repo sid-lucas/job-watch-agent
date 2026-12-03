@@ -91,31 +91,39 @@ The unit and end-to-end tests run without network or LLM, in parallel, in a temp
 
 - Python 3.14 (the dependencies are in `pyproject.toml`; exact versions tested together: `requirements.lock`)
 - The Chromium of Playwright (headless browser): `job-watch setup-browser` installs it
-- [Ollama](https://ollama.com) with `qwen3:8b` (matching) and `gemma4:12b` (cover letter)
+- [Ollama](https://ollama.com) with `qwen3:8b` (matching and CV) and `gemma4:12b` (cover letter), or
+  [other local models](#local-models)
 - The [Typst](https://typst.app) CLI (CV and letter PDFs)
 - A Gemini API key (public data: job lists, criteria, requirements, public parts of the letter)
 - A Serper API key, only to add a company from the app (one web search to identify it and find its job list)
 
-## Setup
+## Installation
+
+With [pipx](https://pipx.pypa.io), which keeps job-watch and its dependencies in their own environment:
 
 ```bash
-git clone https://github.com/sid-lucas/job-watch-agent.git
-cd job-watch-agent
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.lock     # exact versions, pytest included
-pip install -e . --no-deps           # the job-watch command, from this checkout
+pipx install git+https://github.com/sid-lucas/job-watch-agent@v3.2
 job-watch setup-browser              # the Chromium of Playwright
 ollama pull qwen3:8b
 ollama pull gemma4:12b
+job-watch init                       # your folder, ~/job-watch/, with examples to fill in
+job-watch doctor                     # what is ready, what is missing and how to fix it
 ```
 
-Your files live in one folder, `~/job-watch/` (or the folder named by `JOB_WATCH_HOME`), outside the
-repository. Create it with the examples to fill in (it never overwrites a file):
+pipx takes the latest compatible version of each dependency. To get the exact versions tested together:
 
 ```bash
-job-watch init
+pipx install --pip-args="--constraint=https://raw.githubusercontent.com/sid-lucas/job-watch-agent/v3.2/requirements.lock" \
+  git+https://github.com/sid-lucas/job-watch-agent@v3.2
 ```
+
+Another version: the same command with `--force` and its tag. `pipx uninstall job-watch` removes the program
+and keeps `~/job-watch/`.
+
+### Your files
+
+Your files live in one folder, `~/job-watch/` (or the folder named by `JOB_WATCH_HOME`), outside the
+repository. `job-watch init` creates it with examples to fill in, and never overwrites a file:
 
 ```
 ~/job-watch/
@@ -134,11 +142,34 @@ job-watch init
 The examples are fictitious and show every field. Settings and criteria are checked at startup: a
 problem stops the program with a message that names it.
 
-Then check what job-watch needs outside Python (Chromium, Ollama and its models, Typst, the API keys)
-and which steps can run; each step also checks what it needs before it starts:
+`job-watch doctor` checks what job-watch needs outside Python (Chromium, Ollama and its models, Typst, the
+API keys) and says which steps can run; each step also checks what it needs before it starts.
+
+### Local models
+
+The local models are set in `user_config.toml`; without this section, these defaults are used:
+
+```toml
+[local_models]
+match = "qwen3:8b"       # matching and CV, and the local fallback when no Gemini model answers
+letter = "gemma4:12b"    # contribution of the cover letter
+```
+
+`job-watch doctor` checks that the chosen models are installed and gives the `ollama pull` command if
+not. Only the defaults are tested: another model gives a warning, without blocking. The `match` model
+must support reasoning ("thinking" on its Ollama page).
+
+### From a checkout (development)
 
 ```bash
-job-watch doctor
+git clone https://github.com/sid-lucas/job-watch-agent.git
+cd job-watch-agent
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.lock     # exact versions, pytest included
+pip install -e . --no-deps           # the job-watch command, from this checkout
+job-watch setup-browser
+python -m pytest
 ```
 
 ## Usage

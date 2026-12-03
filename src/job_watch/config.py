@@ -12,6 +12,9 @@ USER, SETTINGS = load_user_config()
 # in the environment wins
 load_dotenv(ENV_FILE)
 MIN_SCORE, MAX_DISPLAY = USER.min_score, USER.max_display
+# Local models (user_config.toml, [local_models]): the matching, the CV and the local fallback of the
+# chains on public data; the contribution of the letter
+LOCAL_MODEL, LETTER_LOCAL_MODEL = USER.local_models.match, USER.local_models.letter
 
 # Paths: every data file under DATA_DIR (HOME/data); personal data under PERSONAL_DIR, read and
 # written by matching/ and application/ only
@@ -49,7 +52,7 @@ PUBLIC_CHAIN = [
     ("gemini", "gemini-3.6-flash", True),           # 20 per day
     ("gemini", "gemini-3-flash-preview", True),     # 20 per day
     ("gemini", "gemini-4-hydrogen", True),          # 20 per day
-    ("ollama", "qwen3:8b", True),                   # local, last resort
+    ("ollama", LOCAL_MODEL, True),                  # local, last resort
 ]
 LOCAL_PROVIDERS = {"ollama"}
 # Daily request quotas of the Gemini free tier per model (AI Studio, Rate limits), shown next to the
@@ -73,7 +76,7 @@ REQUIREMENTS_CHAIN = [
     ("gemini", "gemini-3-flash-preview", True),
     ("gemini", "gemini-4-hydrogen", True),
     ("gemini", "gemini-3.5-flash-lite", True),
-    ("ollama", "qwen3:8b", True),
+    ("ollama", LOCAL_MODEL, True),
 ]
 # Techniques of the extraction, measured with evals/check_requirements.py: only the requirements part
 # of the ad (found by its headings, plus the lines about conditions such as a work permit), a second
@@ -100,7 +103,7 @@ PROFILE_PATH = PERSONAL_DIR / "profile.md"
 # Answers of the matching (quotes of the profile: personal data), never in offers.db
 MATCH_DB_PATH = PERSONAL_DIR / "matching.db"
 MATCH_CHAIN = [
-    ("ollama", "qwen3:8b", True),
+    ("ollama", LOCAL_MODEL, True),
 ]
 # Reasoning of the local model for the matching tasks (the requirements of an ad go to PUBLIC_CHAIN
 # first: this applies to its local fallback). With structured output in the same call, qwen3 gave
@@ -157,13 +160,13 @@ LETTER_PUBLIC_CHAIN = [
     ("gemini", "gemini-4-hydrogen", True),
     ("gemini", "gemini-3.1-flash-lite", True),
     ("gemini", "gemini-3.5-flash-lite", True),
-    ("ollama", "qwen3:8b", True),
+    ("ollama", LOCAL_MODEL, True),
 ]
 LETTER_PUBLIC_TIMEOUT = 30
 # The contribution: the local model chooses and ranks the "lettre" sentences of the catalog (their
 # exact text is inserted by the code), then writes one bridge sentence. Its reasoning failed every
 # time on gemma4: off.
-LETTER_LOCAL_CHAIN = [("ollama", "gemma4:12b", True)]
+LETTER_LOCAL_CHAIN = [("ollama", LETTER_LOCAL_MODEL, True)]
 LETTER_LOCAL_THINK = False
 LETTER_MIN_SENTENCES = 2        # fewer "lettre" entries in the catalog: the program stops and says what to fill
 LETTER_MAX_SENTENCES = 3

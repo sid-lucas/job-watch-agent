@@ -36,6 +36,8 @@ def test_ollama_typst_and_keys_are_read_without_using_them(chains, monkeypatch, 
     found = checks.probe(["ollama", "model:qwen3:8b", "model:gemma4", "model:mistral:7b"])
     assert found["ollama"].ok and found["model:qwen3:8b"].ok and found["model:gemma4"].ok      # gemma4:latest
     assert found["model:mistral:7b"].fix == "run: ollama pull mistral:7b"
+    cloud = checks.probe(["model:gpt-oss:120b-cloud"])["model:gpt-oss:120b-cloud"]
+    assert not cloud.ok and "pull" not in cloud.fix and "[local_models]" in cloud.fix
 
     def down():
         raise ConnectionError("refused")
@@ -76,6 +78,16 @@ def test_doctor_shows_every_check_then_the_steps(chains, monkeypatch, capsys):
     assert "→ add SERPER_API_KEY=..." in out and "✓   qwen3:8b" in out
     assert "✓ Match                           ready" in out
     assert "✗ Add a company                   blocked: serper" in out
+
+
+def test_doctor_warns_about_a_model_not_tested_without_blocking(chains, monkeypatch, capsys):
+    from job_watch.cli import doctor
+    assert checks.untested_models() == []
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "mistral:7b", True)])
+    doctor.main([])                                                             # no SystemExit
+    out = capsys.readouterr().out
+    assert "! mistral:7b: not tested for the matching and the CV (tested: qwen3:8b)" in out
+    assert "gemma4:12b: not tested" not in out and "✓ Match                           ready" in out
 
 
 def test_the_app_says_what_is_missing_and_greys_only_the_keys_that_need_it(databases, chains, monkeypatch):

@@ -27,6 +27,13 @@ class ToolSettings(BaseModel):
     typst: str = Field(min_length=1)            # the Typst CLI (a name on the PATH, or a path)
 
 
+class LocalModelSettings(BaseModel):
+    """The Ollama models that run on this computer. The defaults are the tested ones (checks.untested_models)."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    match: str = Field(default="qwen3:8b", min_length=1)        # matching, CV, local fallback on public data
+    letter: str = Field(default="gemma4:12b", min_length=1)     # contribution of the cover letter
+
+
 class UserConfig(BaseModel):
     """The whole file. profile, criteria, code_criteria, kept_domains, rss_feeds and companies are
     validated by offers/criteria.Settings (load_settings)."""
@@ -42,6 +49,7 @@ class UserConfig(BaseModel):
     letter: LetterSettings
     match_sections: dict[str, list[str]]
     tools: ToolSettings
+    local_models: LocalModelSettings = LocalModelSettings()
 
 
 def parse(text: str, name: str = FILE_NAME) -> tuple[UserConfig, Settings]:

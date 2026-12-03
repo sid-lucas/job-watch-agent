@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from job_watch import config, paths
 from job_watch.llm import runs_in_the_cloud
+from job_watch.user_settings import LocalModelSettings
 
 
 class Check(BaseModel):
@@ -64,6 +65,10 @@ def ollama_checks(names: list[str]) -> list[Check]:
                           for n in names)]
     checks = [Check(name="Ollama", ok=True, detail=f"running, {len(installed)} local models")]
     for name in names:
+        if runs_in_the_cloud("ollama", name):       # pulling it would not help: it is refused
+            checks.append(Check(name=name, ok=False, detail="an Ollama cloud model, refused",
+                                fix="choose a local model in user_config.toml, [local_models]"))
+            continue
         found = name in installed or f"{name}:latest" in installed
         checks.append(Check(name=name, ok=found, detail="installed" if found else "not installed",
                             fix="" if found else f"run: ollama pull {name}"))
@@ -94,6 +99,15 @@ def local_names(*chains: list) -> list[str]:
         names += [model for provider, model, enabled in chain
                   if enabled and provider in config.LOCAL_PROVIDERS and model not in names]
     return names
+
+
+def untested_models() -> list[str]:
+    """One warning per local model chosen that is not the tested one for its task; it never blocks."""
+    tested = LocalModelSettings()
+    return [f"{name}: not tested for the {task} (tested: {default}), check its results"
+            for task, chain, default in (("matching and the CV", config.MATCH_CHAIN, tested.match),
+                                         ("letter", config.LETTER_LOCAL_CHAIN, tested.letter))
+            for name in local_names(chain) if name != default]
 
 
 def all_names() -> list[str]:

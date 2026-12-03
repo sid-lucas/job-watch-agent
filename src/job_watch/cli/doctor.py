@@ -32,6 +32,8 @@ def main(argv: list[str] | None = None) -> None:
     found = checks.run(checks.all_names())
     for name, check in found.items():
         print(line(check.ok, check.name, check.detail, check.fix, indent="  " if name.startswith("model:") else ""))
+    for warning in checks.untested_models():
+        print(f"  ! {warning}")
     print("\nSteps:")
     blocked = False
     for step, label, options in STEPS:
