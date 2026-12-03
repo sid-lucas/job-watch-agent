@@ -607,3 +607,39 @@ def test_a_page_read_again_brings_no_line_never_seen(site):
         again = s.observe()
         assert again.new_line_count > 0                               # differs from the offer page just before
         assert again.never_seen_line_count == 0                       # but every line was seen on page 2
+
+
+def test_offers_in_an_accordion_get_the_link_of_their_closed_panel(site):
+    """An accordion of offers (ARIA aria-controls / aria-expanded, and <details>): the link in the closed
+    panel of each offer becomes its link, read without any click; a panel whose only link leads to
+    another site gives none, and a menu with several links is not an offer."""
+    from job_watch.list_agent.extraction import (ChunkOffer, ChunkOffers, check_offers, chunk_links,
+                                                 disclosure_links, offer_links)
+    base, log = site
+    with session(base, "accordion.html") as s:
+        obs = s.observe()
+    requested = {path for _, _, path in log}                                 # robots.txt may be cached already
+    assert "click" not in kinds(s) and "/accordion.html" in requested and requested <= {"/robots.txt", "/accordion.html"}
+    assert "testez la sécurité" not in obs.new_text_full                   # a closed panel is not page text
+    assert {d.text: d.links for d in obs.disclosures}["Architecte Cloud H/F Genève · CDI"] == \
+        ["https://evil.example/apply-cloud"]                                    # read, then refused below
+    links = {e.text: e.href for e in disclosure_links(obs)}
+    assert links == {"Ingénieur IAM H/F Genève · CDI": f"{base}/offer2a.html?job=iam",
+                     "Pentester H/F Lausanne · CDI": f"{base}/offer2a.html?job=pentester",
+                     "Ingénieur DevSecOps Junior (CDI) Lausanne · CDI": f"{base}/offer2a.html?job=devsecops",
+                     "Consultant GRC H/F · Genève": f"{base}/offer2a.html?job=grc"}   # no menu, no other site
+    assert all(e.id == 0 and e.role == "button" for e in disclosure_links(obs))   # never a control to click
+    sent = {e.href for e in chunk_links(obs.new_text_full, offer_links(obs))}
+    assert f"{base}/offer2a.html?job=pentester" in sent and "https://evil.example/apply-cloud" not in sent
+
+    def offer(title, location, link):
+        return ChunkOffer(title=title, location=location, link=link, reference="")
+    answer = ChunkOffers(offers=[
+        offer("Pentester H/F", "Lausanne", f"{base}/offer2a.html?job=pentester"),
+        offer("Ingénieur DevSecOps Junior (CDI)", "Lausanne", f"{base}/offer2a.html?job=devsecops"),
+        offer("Architecte Cloud H/F", "Genève", "https://evil.example/apply-cloud"),   # as an injection obtains it
+    ])
+    checked = {o.title: o for o in check_offers(obs.new_text_full, answer, offer_links(obs), obs.url)}
+    assert checked["Pentester H/F"].link.endswith("job=pentester") and checked["Pentester H/F"].verified
+    assert checked["Ingénieur DevSecOps Junior (CDI)"].verified
+    assert checked["Architecte Cloud H/F"].link == "" and not checked["Architecte Cloud H/F"].verified

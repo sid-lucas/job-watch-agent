@@ -32,6 +32,7 @@ COMMANDS = {
 DEV_COMMANDS = {
     "check-model": ("job_watch.cli.check_model", "check that a model works for every task before enabling it"),
     "collect-site": ("job_watch.cli.collect_site", "collect one job list and print what was found (writes nothing)"),
+    "forget-company": ("job_watch.cli.forget_company", "delete the stored offers of a company, to collect it again"),
 }
 
 

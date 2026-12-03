@@ -414,7 +414,8 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
             continue
         assert not any(name in text for name in personal), relative
         imports = _imports(path)
-        if relative in ("job_watch/cli/match.py", "job_watch/cli/generate.py"):
+        if relative in ("job_watch/cli/match.py", "job_watch/cli/generate.py",
+                        "job_watch/cli/forget_company.py"):     # deletes rows of a company, reads none
             continue
         if relative == "job_watch/tui/data.py":     # the match percent only
             imports -= {"job_watch.matching.store", "job_watch.matching.store.scores",

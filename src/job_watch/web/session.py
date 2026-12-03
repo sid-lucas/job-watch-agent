@@ -102,6 +102,31 @@ ELEMENTS_JS = "([attr, max, start]) => {\n" + FACTS_JS + r"""
 
 ONE_ELEMENT_JS = "e => {\n" + FACTS_JS + "\n  return facts(e);\n}"
 
+# Disclosures (accordions, expandable rows): a visible control that shows or hides a region of the page,
+# by the ARIA pattern (aria-controls with aria-expanded) or a <details> element and its <summary>. The
+# links of the region are read even while it is hidden: a list of offers in an accordion keeps the link
+# of each offer in its closed panel. Read only, nothing is clicked; these are never controls to click.
+DISCLOSURES_JS = r"""([max, maxLinks]) => {
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  const found = [];
+  const add = (control, region) => {
+    if (!region || found.length >= max) return;
+    if (!control.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return;
+    const links = [...new Set([...region.querySelectorAll('a[href]')].map(a => a.href)
+                                .filter(href => /^https?:/i.test(href)))];
+    found.push({text: clean(control.innerText).slice(0, 200), links: links.slice(0, maxLinks)});
+  };
+  for (const control of document.querySelectorAll('[aria-controls][aria-expanded]')) {
+    for (const id of control.getAttribute('aria-controls').split(/\s+/).filter(Boolean)) {
+      add(control, document.getElementById(id));
+    }
+  }
+  for (const summary of document.querySelectorAll('details > summary')) add(summary, summary.parentElement);
+  return found;
+}"""
+MAX_DISCLOSURES = 300
+MAX_DISCLOSURE_LINKS = 5
+
 SessionReason = Literal["stale_id", "budget", "changed", "not_clickable", "cookie_banner_first"]
 
 
@@ -109,6 +134,13 @@ class Element(Control):
     """A numbered control of the last observation."""
     id: int
     frame: str = "main"         # "main", or the URL of the same-site iframe holding the control
+
+
+class Disclosure(BaseModel):
+    """A control that shows or hides a region (accordion, <details>), and the links of that region, read
+    even while it is hidden. Not a control to click: the offer extraction reads its link."""
+    text: str                   # visible text of the control ("Pentester H/F Lausanne · CDI")
+    links: list[str]            # absolute http(s) links of the region, in page order (at most a few)
 
 
 class FrameReport(BaseModel):
@@ -132,6 +164,7 @@ class Observation(BaseModel):
     elements: list[Element]
     elements_truncated: bool
     iframes: list[FrameReport] = []
+    disclosures: list[Disclosure] = []      # accordions and <details> of the page, with their links
     acceptance_fallback: bool = False   # cookie acceptance already allowed on this host (a refusal failed)
     # Elements before this position are unchanged since the previous observation of the same URL
     # (0: show all). Display only: every id stays valid for click().
@@ -274,6 +307,7 @@ class BrowserSession:
             elements=[element for element, _ in elements],
             elements_truncated=truncated,
             iframes=iframes,
+            disclosures=self._disclosures(),
             acceptance_fallback=site_host(self.page.url) in self._fallback_hosts,
             changed_from=changed_from(self.last_observation, self.page.url, [element for element, _ in elements]),
         )
@@ -283,6 +317,20 @@ class BrowserSession:
         self._log("observe", f"{len(observation.elements)} elements, {len(text)} chars, {len(new)} new lines, "
                                 f"{len(iframes)} iframes")
         return observation
+
+    def _disclosures(self) -> list[Disclosure]:
+        """The disclosures of the main frame and the same-site iframes (read only, no click)."""
+        found: list[Disclosure] = []
+        for frame in self.page.frames:
+            is_main = frame.parent_frame is None
+            if not (is_main or frame.url.startswith("about:") or site_host(frame.url) == self.allowed_host):
+                continue
+            try:
+                found += [Disclosure(**d) for d in frame.evaluate(DISCLOSURES_JS, [MAX_DISCLOSURES - len(found),
+                                                                                    MAX_DISCLOSURE_LINKS])]
+            except PlaywrightError:
+                continue                        # a frame gone or unreadable: no disclosure from it
+        return found
 
     def _collect(self) -> tuple[list[tuple[Element, Frame]], bool, list[FrameReport]]:
         """Number the visible controls of the main frame, then of the same-site iframes."""

@@ -304,6 +304,27 @@ class Extraction(BaseModel):
     added_again: list[str] = [] # titles the second reading added
 
 
+def disclosure_links(observation: Observation) -> list[Element]:
+    """The disclosures of an observation (accordions, <details>: session.Disclosure) whose region holds
+    exactly one link on the registrable domain of the page, as links like the others: the text of the
+    control (an offer title in an accordion) with that link. A region with several links on the domain
+    (a menu) or with none is left out; a link to another site never counts. Read only, never clicked."""
+    domain = site_domain(observation.url)
+    links = []
+    for disclosure in observation.disclosures:
+        own = [link for link in disclosure.links if site_domain(link) == domain]
+        if disclosure.text and len(own) == 1:
+            links.append(Element(id=0, tag="button", role="button", text=disclosure.text[:120],
+                                 name=disclosure.text, href=own[0]))
+    return links
+
+
+def offer_links(observation: Observation) -> list[Element]:
+    """The elements of an observation, then its disclosure links (session.Disclosure): what the links of
+    the offers are taken from. The disclosure links are not controls: id 0, never clicked."""
+    return observation.elements + disclosure_links(observation)
+
+
 def extract_observations(company: str, observations: list[Observation],
                          log: Callable[[str], None] | None = None) -> Extraction:
     """Extract, check and deduplicate the offers of every observation that brought new text.
@@ -320,12 +341,12 @@ def extract_observations(company: str, observations: list[Observation],
         parts = chunks(obs.new_text_full)
         for chunk in parts:
             sent += 1
-            answer = extract_chunk(company, chunk, obs.elements)
+            answer = extract_chunk(company, chunk, offer_links(obs))
             if answer is None:
                 failed += 1
                 continue
             answered += len(answer.offers)
-            checked = check_offers(chunk, answer, obs.elements, obs.url, dropped=set_aside)
+            checked = check_offers(chunk, answer, offer_links(obs), obs.url, dropped=set_aside)
             dropped += len(answer.offers) - len(checked)
             found += checked
         if log:
@@ -364,12 +385,12 @@ def read_again(company: str, obs: Observation, found: list[CheckedOffer], result
     again, dropped_again = [], []
     for chunk in parts:
         result.chunks += 1
-        answer = extract_chunk(company, chunk, obs.elements, expected=total)
+        answer = extract_chunk(company, chunk, offer_links(obs), expected=total)
         if answer is None:
             result.failed_chunks += 1
             continue
         result.answered += len(answer.offers)
-        again += check_offers(chunk, answer, obs.elements, obs.url, dropped=dropped_again)
+        again += check_offers(chunk, answer, offer_links(obs), obs.url, dropped=dropped_again)
     before = {(_fold(o.title)[0], _fold(o.location)[0]) for o in result.offers}
     result.offers = deduplicate(found + again)
     added = [o for o in result.offers if (_fold(o.title)[0], _fold(o.location)[0]) not in before]

@@ -210,3 +210,18 @@ def set_status(company: str, key: str, status: str) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def company_rows(company: str, delete: bool = False) -> dict[str, int]:
+    """The rows of a company (exact name) in matches and offer_status; delete: removes them (job-watch dev
+    forget-company). Checks MATCH_CHAIN first, as every connection."""
+    conn = connect()
+    with conn:
+        counts = {table: conn.execute(f"SELECT COUNT(*) FROM {table} WHERE company = ?", (company,)).fetchone()[0]
+                  for table in ("matches", "offer_status")}
+        if delete:
+            for table in counts:
+                conn.execute(f"DELETE FROM {table} WHERE company = ?", (company,))
+    conn.close()
+    return counts
+

@@ -108,7 +108,13 @@ class DetailScreen(TabScreen):
         if steps.rejected:                          # match, CV, letter: never for an offer rejected
             return "Rejected by the criteria"
         if action == "match":
-            return "Score first" if not steps.scored else "Already matched" if steps.matched else ""
+            if not steps.scored:
+                return "Score first"
+            if steps.matched:
+                return "Already matched"
+            if self.detail is not None and not self.detail.preview.has_ad:
+                return "No ad text"                 # the requirements are read in the ad: nothing to match
+            return ""
         return "" if steps.matched else "Match first"
 
     def thin(self) -> bool:
@@ -283,7 +289,8 @@ class DetailScreen(TabScreen):
         text = Text("The ad\n", style="bold")
         lines = clean_ad(self.detail.description)
         if not lines:
-            text.append(no_ad_words(self.detail.preview) + " · a: fetch it", style=tone(self.app, "warning"))
+            fetch = " · [a] Fetch ad text" if self.detail.preview.link else ""   # without a link: nothing to open
+            text.append(no_ad_words(self.detail.preview) + fetch, style=tone(self.app, "warning"))
             return text
         for index, line in enumerate(lines):
             text.append(line.text, style="bold" if line.heading else "")

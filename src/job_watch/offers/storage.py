@@ -207,3 +207,25 @@ def offer_by_key(company: str, key: str) -> dict | None:
     finally:
         conn.close()
     return row_to_offer(row) if row else None
+
+
+# Tables of offers.db that hold rows of a company (listed_offers and list_readings: offers/listed.py)
+COMPANY_TABLES = ("offers", "listed_offers", "list_readings")
+
+
+def company_rows(company: str, delete: bool = False) -> dict[str, int]:
+    """The rows of a company (exact name) in each table of offers.db; delete: removes them, in one
+    transaction (job-watch dev forget-company, to collect a company again from scratch)."""
+    from job_watch.offers import listed
+    conn = connect()
+    conn.execute(listed.SCHEMA)
+    conn.execute(listed.READINGS_SCHEMA)
+    with conn:
+        counts = {table: conn.execute(f"SELECT COUNT(*) FROM {table} WHERE company = ?", (company,)).fetchone()[0]
+                  for table in COMPANY_TABLES}
+        if delete:
+            for table in COMPANY_TABLES:
+                conn.execute(f"DELETE FROM {table} WHERE company = ?", (company,))
+    conn.close()
+    return counts
+

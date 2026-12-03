@@ -284,8 +284,13 @@ def test_the_documents_generated_for_an_offer_in_the_table_the_preview_and_the_d
 
 
 def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(databases, monkeypatch):
-    """The offers of the fixture are not scored (no answers to the current questions), not matched."""
+    """The offers of the fixture are not scored (no answers to the current questions), not matched; the
+    first one shown gets an ad text (without one, Match says "No ad text": the test below)."""
     from job_watch.tui import detail
+    conn = storage.connect()
+    with conn:
+        conn.execute("UPDATE offers SET description = 'Strong Python skills.' WHERE key = 'b'")
+    conn.close()
     scored = []
 
     def score(offer_id, log=None):
@@ -301,7 +306,8 @@ def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(datab
             await pilot.press("2", "enter")
             await pilot.pause()
             screen = app.screen
-            assert _actions(screen) == ("Actions   [a] Fetch ad text  [s] Score  [m] Match (Score first)  [v] CV (Match first)  "
+            assert _actions(screen) == ("Actions   [a] Fetch ad text (Already stored)  [s] Score  [m] Match (Score first)  "
+                                        "[v] CV (Match first)  "
                                         "[t] Letter (Match first)  [b] CV and letter (Match first)  [k] Check link")
             assert screen.check_action("act", ("score",)) is True and screen.check_action("act", ("cv",)) is None
             await pilot.press("v")                                               # greyed: said, nothing runs
@@ -311,7 +317,8 @@ def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(datab
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert scored and str(screen.query_one("#detail-progress").render()) == "✓ Scored."
-            assert _actions(screen).startswith("Actions   [a] Fetch ad text  [s] Score (Already scored)  [m] Match  [v] CV (Match first)")
+            assert _actions(screen).startswith("Actions   [a] Fetch ad text (Already stored)  [s] Score (Already scored)  "
+                                               "[m] Match  [v] CV (Match first)")
             assert app.task is None
     asyncio.run(run())
 
@@ -476,6 +483,10 @@ def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(
         return ""
     monkeypatch.setattr(detail, "match_offer", match)
     monkeypatch.setattr(detail, "offer_steps", lambda offer_id: tui_data.Steps(scored=True, matched=False))
+    conn = storage.connect()                                                     # an ad text: a can be matched
+    with conn:
+        conn.execute("UPDATE offers SET description = 'Strong Python skills.' WHERE key = 'a'")
+    conn.close()
 
     def row_of(table, title):
         return next(i for i in range(table.row_count) if str(table.get_row_at(i)[4]) == title)
@@ -613,6 +624,7 @@ def test_no_ad_text_said_with_its_reason_and_fetched_from_the_detail(databases, 
     conn.execute("UPDATE offers SET detail_note = 'title not found in the page', detail_tries = 2 WHERE key = 'b'")
     conn.commit()
     conn.close()
+    monkeypatch.setattr(detail, "offer_steps", lambda offer_id: tui_data.Steps(scored=True, matched=False))
     fetched = []
 
     def fetch(offer_id, log=None):
@@ -634,7 +646,8 @@ def test_no_ad_text_said_with_its_reason_and_fetched_from_the_detail(databases, 
             await pilot.press("enter")
             await pilot.pause()
             screen = app.screen
-            assert "No ad text (title not found in the page, 2 tries) · a: fetch it" in str(screen.query_one("#detail-ad").render())
+            assert "No ad text (title not found in the page, 2 tries) · [a] Fetch ad text" in str(screen.query_one("#detail-ad").render())
+            assert "[m] Match (No ad text)" in _actions(screen)                 # nothing to read the requirements in
             await pilot.press("a")
             await app.workers.wait_for_complete()
             await pilot.pause()
