@@ -15,7 +15,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from job_watch import config
+from job_watch import checks, config
 from job_watch.llm import llm_chain
 from job_watch.matching.compare import Matched, Matching, rescore_all
 from job_watch.matching.profile import read_profile
@@ -90,6 +90,8 @@ def main(argv: list[str] | None = None) -> None:
         for line in report.not_rescored:
             print(f"  not judged again: {line}")
         return
+    if not args.requirements_only:
+        checks.require("match")                # Ollama and the models of MATCH_CHAIN
     profile = None if args.requirements_only else read_profile()    # stops here on a cloud model in MATCH_CHAIN
 
     if args.offer_id is not None:

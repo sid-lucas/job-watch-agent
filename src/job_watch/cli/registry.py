@@ -8,6 +8,7 @@ otherwise nothing is written and the reason is printed.
 """
 import argparse
 
+from job_watch import checks
 from job_watch.registry.add import check_known_list
 from job_watch.registry.store import load_registry, save_registry
 
@@ -15,6 +16,7 @@ STATUSES = ("ok", "blocked", "not_found", "to_check")
 
 
 def add(company: str, url: str) -> None:
+    checks.require("registry_add")             # Chromium: the page judge reads the rendered page
     registry = load_registry()
     result = check_known_list(company, url, registry)
     if not result.added:

@@ -14,7 +14,7 @@ from pathlib import Path
 from textual.app import App, SystemCommand
 from textual.binding import Binding
 
-from job_watch import config, quota
+from job_watch import checks, config, quota
 from job_watch.tui.data import HomeNumbers, OfferRow, files_to_edit
 from job_watch.tui.editor import edit_file
 from job_watch.tui.format import key_label
@@ -131,12 +131,25 @@ class JobWatchApp(App):
         super().__init__()
         self.selection: set[int] = set()        # offers ticked for the Generate tab (ids), in memory only
         self.working: dict[int, str] = {}       # offers an action runs on -> the column being computed
+        self.setup: dict | None = None          # checks.Check by name (Chromium, Ollama...), None until checked
 
     def on_mount(self) -> None:
         self.theme = saved_theme(set(self.available_themes))
         if not self.theme_renders():
             self.theme = config.UI_THEME_DEFAULT
         self.theme_loaded = True
+        self.run_worker(self.check_setup, thread=True, group="setup")
+
+    def check_setup(self) -> None:
+        """What the steps need outside Python (checks.py: Chromium, Ollama and its models, Typst, keys),
+        checked once in a thread at startup (about a second); until then nothing is greyed for it."""
+        found = checks.run(checks.all_names())
+        self.call_from_thread(self.setup_checked, found)
+
+    def setup_checked(self, found: dict) -> None:
+        self.setup = found
+        if hasattr(self.screen, "task_changed"):
+            self.screen.task_changed()          # its keys and reasons, and Home its setup line
 
     def set_task(self, task: str | None, total: int = 0) -> None:
         """A long task starts (its kind and number of items) or ends (None): the tab shown updates its

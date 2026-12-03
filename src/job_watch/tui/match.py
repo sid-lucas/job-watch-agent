@@ -8,7 +8,7 @@ from rich.text import Text
 from textual.binding import Binding
 from textual.widgets import Static
 
-from job_watch import config, report
+from job_watch import checks, config, report
 from job_watch.matching.run import OfferRun, match_with_profile, waiting_offers
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
 from job_watch.tui.table import Column, OfferTable, match_cell, spinner_cell
@@ -61,6 +61,9 @@ class MatchScreen(RunScreen):
     def reset(self) -> None:
         self.runs, self.current = [], None
         self.query_one("#run-results", OfferTable).full_widths = True     # rows added one by one
+
+    def setup_reason(self) -> str:
+        return checks.reason("match", self.app.setup)       # Ollama and the models of MATCH_CHAIN
 
     def nothing_to_do(self) -> str:
         return "" if self.waiting else f"All offers with score >= {config.MIN_SCORE} are matched."

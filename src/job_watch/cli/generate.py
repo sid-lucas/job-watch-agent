@@ -22,7 +22,7 @@ Output: data/personal/applications/<date>_<company>_<title>/ (CV.typ, CV.pdf, LE
 import argparse
 from pathlib import Path
 
-from job_watch import config
+from job_watch import checks, config
 from job_watch.application.catalog import read_catalog, read_cv_template, read_letter_template
 from job_watch.application.cv import make_cv
 from job_watch.application.letter import make_letter
@@ -135,6 +135,8 @@ def local_names(chain) -> str:
 
 
 def run(args) -> None:
+    what = "cv" if args.cv_only else "letter" if args.letter_only else "both"
+    checks.require("generate", what=what, compile_pdf=not args.dry_run)    # Ollama, its models, Typst
     profile = read_profile()                    # stops here if MATCH_CHAIN holds a cloud model
     catalog = None
     if not args.cv_only:

@@ -11,7 +11,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import Checkbox, Static
 
-from job_watch import config, report
+from job_watch import checks, config, report
 from job_watch.offers.career_sites import registry_companies
 from job_watch.offers.graph import build_graph, planned_steps
 from job_watch.registry.store import load_registry
@@ -118,6 +118,25 @@ class CollectScreen(RunScreen):
         if self.query_one("#source-sites", Checkbox).value and self.ticked_companies():
             sources.append("career_sites")
         return sources
+
+    def setup_reason(self) -> str:
+        """Career sites ticked without Chromium: the collection waits (RSS alone needs nothing)."""
+        if not self.query_one("#source-sites", Checkbox).value:
+            return ""
+        missing = checks.reason("collect", self.app.setup, career_sites=True)
+        return f"{missing} (or untick Career sites)" if missing else ""
+
+    def add_reason(self) -> str:
+        """Add a company needs the Serper key and Chromium ("" during a task: greyed for that already)."""
+        return "" if self.app.task else checks.reason("add_company", self.app.setup)
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if action == "add" and self.add_reason():
+            return None
+        return super().check_action(action, parameters)
+
+    def key_reason(self, key: str) -> str:
+        return self.add_reason() if key == "a" else super().key_reason(key)
 
     def nothing_to_do(self) -> str:
         rss, sites = (self.query_one(f"#source-{name}", Checkbox).value for name in ("rss", "sites"))

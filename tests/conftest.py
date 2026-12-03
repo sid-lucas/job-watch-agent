@@ -26,6 +26,11 @@ paths.HOME, paths.USER_CONFIG_PATH, paths.ENV_FILE = _HOME, _HOME / "user_config
 paths.DATA_DIR, paths.LOG_DIR = _HOME / "data", _HOME / "logs"
 
 from job_watch import config, quota, report  # noqa: E402
+from job_watch import checks  # noqa: E402
+
+# Nothing outside Python is checked in the tests (Chromium, Ollama, Typst, keys): every check is ok,
+# unless a test replaces checks._probe (tests/test_checks.py)
+checks._probe = lambda names: {name: checks.Check(name=name, ok=True, detail="test") for name in names}
 
 _CHECKOUT = Path(__file__).resolve().parents[1]
 # The user's real files: the default job-watch folder, and the data a checkout may still hold

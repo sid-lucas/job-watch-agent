@@ -9,7 +9,7 @@ from rich.text import Text
 from textual.binding import Binding
 from textual.widgets import Static
 
-from job_watch import config, report
+from job_watch import checks, config, report
 from job_watch.tui.data import QueueItem, docs_mark, generate_documents, queue_items, to_make
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
 from job_watch.tui.table import Column, OfferTable, spinner_cell, tone
@@ -44,6 +44,23 @@ class GenerateScreen(RunScreen):
             self.show_what()                    # the selection may have changed in Offers
             self.draw_results()
         super().on_screen_resume()
+
+    def setup_reason(self) -> str:
+        """What every key needs (the CV: Ollama, the models of MATCH_CHAIN, Typst)."""
+        return checks.reason("generate", self.app.setup, what="cv")
+
+    def what_reason(self, action: str) -> str:
+        """The letter needs the models of LETTER_LOCAL_CHAIN too: t and b may be greyed alone."""
+        return "" if self.app.task else checks.reason("generate", self.app.setup, what=action)
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if action in ("letter", "both") and self.what_reason(action):
+            return None
+        return super().check_action(action, parameters)
+
+    def key_reason(self, key: str) -> str:
+        action = {"t": "letter", "b": "both"}.get(key)
+        return super().key_reason(key) or (self.what_reason(action) if action else "")
 
     def nothing_to_do(self) -> str:
         if not self.items:

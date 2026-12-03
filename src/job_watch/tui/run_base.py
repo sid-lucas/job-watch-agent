@@ -79,7 +79,7 @@ class RunScreen(TabScreen):
         task (warning color), or there is nothing to do (success color)."""
         super().task_changed()
         blocked, reason = self.query_one("#run-blocked", Static), self.reason()
-        color = "warning" if blocked_reason(self.app.task, self.KIND) else "success"
+        color = "warning" if blocked_reason(self.app.task, self.KIND) or self.setup_reason() else "success"
         blocked.update(Text(reason, style=tone(self.app, color)) if reason else "")
         blocked.display = bool(reason)
 
@@ -87,7 +87,15 @@ class RunScreen(TabScreen):
         """Why the start keys do nothing now ("" when they work, or while this tab runs its own task)."""
         if self.app.task:
             return blocked_reason(self.app.task, self.KIND)
-        return self.nothing_to_do()
+        return self.setup_reason() or self.nothing_to_do()
+
+    def setup_reason(self) -> str:
+        """What the task needs outside Python and is missing (checks.py), "" when nothing is."""
+        return ""
+
+    def key_reason(self, key: str) -> str:
+        """Why a key does nothing now ("" when it works): the start keys share the reason of the tab."""
+        return self.reason() if key in self.start_keys() else ""
 
     def nothing_to_do(self) -> str:
         return ""
@@ -103,8 +111,8 @@ class RunScreen(TabScreen):
 
     def on_key(self, event: Key) -> None:
         """A greyed key pressed anyway: a short notification says why, instead of nothing."""
-        reason = self.reason()
-        if reason and event.key in self.start_keys():
+        reason = self.key_reason(event.key)
+        if reason:
             event.stop()
             self.notify(reason, severity="warning", timeout=4, markup=False)
 

@@ -1,0 +1,44 @@
+"""Check what job-watch needs: the job-watch folder and its settings, Chromium, Ollama and its models,
+Typst, the API keys; then which steps can run. Starts no browser and calls no model.
+
+    job-watch doctor
+
+Exit status 1 when a step cannot run.
+"""
+import argparse
+
+from job_watch import paths
+
+# (step, as shown, options of checks.needs)
+STEPS = (("collect", "Collect (RSS and career sites)", {}), ("match", "Match", {}),
+         ("generate", "Generate CV and letter", {}), ("add_company", "Add a company", {}))
+
+
+def line(ok: bool, name: str, detail: str, fix: str = "", indent: str = "") -> str:
+    text = f"  {'✓' if ok else '✗'} {indent}{name:<{18 - len(indent)}}{detail}"
+    return text + (f"\n      → {fix}" if fix else "")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="job-watch doctor", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.parse_args(argv)
+    ready = paths.HOME.is_dir() and paths.USER_CONFIG_PATH.exists()
+    print(line(ready, "job-watch folder", paths.shown(paths.HOME), "" if ready else "run: job-watch init"))
+    if not ready:
+        raise SystemExit(1)
+    from job_watch import checks                # reads and checks the settings (a problem stops here)
+    print(line(True, "Settings", paths.shown(paths.USER_CONFIG_PATH)))
+    found = checks.run(checks.all_names())
+    for name, check in found.items():
+        print(line(check.ok, check.name, check.detail, check.fix, indent="  " if name.startswith("model:") else ""))
+    print("\nSteps:")
+    blocked = False
+    for step, label, options in STEPS:
+        failed, warnings = checks.problems(step, found, **options)
+        blocked |= bool(failed)
+        state = ("blocked: " + ", ".join(c.name for c in failed) if failed
+                 else "ready" + (f" (without {', '.join(c.name for c in warnings)})" if warnings else ""))
+        print(f"  {'✓' if not failed else '✗'} {label:<32}{state}")
+    if blocked:
+        raise SystemExit(1)

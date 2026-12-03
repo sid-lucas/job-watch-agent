@@ -88,7 +88,7 @@ The unit and end-to-end tests run without network or LLM, in parallel, in a temp
 ## Requirements
 
 - Python 3.14 (the dependencies are in `pyproject.toml`; exact versions tested together: `requirements.lock`)
-- Playwright with Chromium (headless browser)
+- The Chromium of Playwright (headless browser): `job-watch setup-browser` installs it
 - [Ollama](https://ollama.com) with `qwen3:8b` (matching) and `gemma4:12b` (cover letter)
 - The [Typst](https://typst.app) CLI (CV and letter PDFs)
 - A Gemini API key (public data: job lists, criteria, requirements, public parts of the letter)
@@ -103,7 +103,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.lock     # exact versions, pytest included
 pip install -e . --no-deps           # the job-watch command, from this checkout
-playwright install chromium
+job-watch setup-browser              # the Chromium of Playwright
 ollama pull qwen3:8b
 ollama pull gemma4:12b
 ```
@@ -131,6 +131,13 @@ job-watch init
 
 The examples are fictitious and show every field. Settings and criteria are checked at startup: a
 problem stops the program with a message that names it.
+
+Then check what job-watch needs outside Python (Chromium, Ollama and its models, Typst, the API keys)
+and which steps can run; each step also checks what it needs before it starts:
+
+```bash
+job-watch doctor
+```
 
 ## Usage
 
@@ -166,6 +173,7 @@ job-watch generate --offer-id N            # CV and cover letter for one offer (
 job-watch rescore --dry-run                # apply changed criteria to stored answers, no LLM call
 job-watch registry add "NAME" URL          # add a known job list (page judge, no web search)
 job-watch registry show                    # registry overview (read only)
+job-watch doctor                           # what job-watch needs, and which steps can run
 job-watch --help                           # every command; job-watch <command> --help: its options
 ```
 

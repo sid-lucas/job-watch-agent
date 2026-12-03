@@ -10,7 +10,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from job_watch import config
+from job_watch import checks, config
 from job_watch.offers.display import print_offer
 from job_watch.offers.graph import build_graph
 from job_watch.report import note, open_log, say
@@ -101,6 +101,7 @@ def main(argv: list[str] | None = None) -> dict:
         config.DB_PATH = args.db
     if args.registry:
         config.REGISTRY_PATH = args.registry
+    checks.require("collect", career_sites="career_sites" in args.sources)   # Chromium for career sites
     open_log()
     note(f"run: job-watch collect {' '.join(argv or [])}".rstrip())
     state = {"offers": [], "sources": args.sources}

@@ -34,6 +34,15 @@ def home_text(app: App, numbers: HomeNumbers) -> Text:
         text.append(f"  {best.title} @ {best.company}")
     else:
         text.append("-", style="bold")
+    text.append(f"\n{'Setup':<32}", style=muted)
+    setup = getattr(app, "setup", None)
+    failed = [check.name for check in (setup or {}).values() if not check.ok]
+    if setup is None:
+        text.append("checking…", style=muted)
+    elif not failed:
+        text.append("ready", style=f"bold {tone(app, 'success')}")
+    else:
+        text.append(f"missing: {', '.join(failed)} (job-watch doctor)", style=f"bold {tone(app, 'warning')}")
     return text
 
 
@@ -50,6 +59,10 @@ class HomeScreen(TabScreen):
     def on_screen_resume(self) -> None:
         """Read the numbers again each time the screen is shown."""
         self.draw()
+
+    def task_changed(self) -> None:
+        super().task_changed()
+        self.draw()                             # the setup line, once the checks are done
 
     def draw(self) -> None:
         self.query_one("#numbers", Static).update(home_text(self.app, home_numbers()))

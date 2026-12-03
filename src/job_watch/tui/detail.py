@@ -15,7 +15,7 @@ from textual.containers import VerticalScroll
 from textual.events import Key
 from textual.widgets import Static
 
-from job_watch import report
+from job_watch import checks, report
 
 from job_watch.tui.ad_clean import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
@@ -79,7 +79,19 @@ class DetailScreen(TabScreen):
         return True
 
     def reason(self, action: str) -> str:
-        """Why an action cannot run now ("" when it can): a task running, or its step before missing."""
+        """Why an action cannot run now ("" when it can): a task running, its step before missing, or what
+        it needs outside Python (checks.py)."""
+        return self.step_reason(action) or self.setup_reason(action)
+
+    def setup_reason(self, action: str) -> str:
+        options = {"ad": ("fetch_ad", {}), "match": ("match", {}), "cv": ("generate", {"what": "cv"}),
+                   "letter": ("generate", {"what": "letter"}), "both": ("generate", {"what": "both"})}
+        if action not in options:
+            return ""
+        step, extra = options[action]
+        return checks.reason(step, self.app.setup, short=True, **extra)
+
+    def step_reason(self, action: str) -> str:
         if self.app.task:
             return "Running…" if self.running else blocked_reason(self.app.task)
         steps = self.steps

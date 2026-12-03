@@ -1,0 +1,138 @@
+"""What job-watch needs outside Python (checks.py): each check, what each step needs, the command line
+(require, doctor) and the app (Home line, keys greyed with the reason). Nothing real is checked here."""
+import asyncio
+
+import pytest
+
+from job_watch import checks, config
+
+
+def fake(failing: dict[str, tuple[str, str]]):
+    """A probe: every check ok, except the failing ones (name -> (detail, fix))."""
+    def probe(names):
+        return {n: checks.Check(name=n.removeprefix("model:"), ok=n not in failing,
+                                detail=failing.get(n, ("found", ""))[0], fix=failing.get(n, ("", ""))[1])
+                for n in names}
+    return probe
+
+
+@pytest.fixture
+def chains(monkeypatch):
+    monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
+    monkeypatch.setattr(config, "LETTER_LOCAL_CHAIN", [("ollama", "gemma4:12b", True), ("ollama", "off:1b", False)])
+
+
+def test_each_step_needs_only_what_it_uses(chains):
+    assert checks.needs("collect") == (["chromium"], ["gemini"])
+    assert checks.needs("collect", career_sites=False) == ([], ["gemini"])              # RSS only
+    assert checks.needs("match") == (["ollama", "model:qwen3:8b"], ["gemini"])
+    assert checks.needs("generate", what="cv") == (["ollama", "model:qwen3:8b", "typst"], [])
+    assert checks.needs("generate", what="letter", compile_pdf=False) == (["ollama", "model:gemma4:12b"], ["gemini"])
+    assert checks.needs("add_company") == (["serper", "chromium"], ["gemini"])
+
+
+def test_ollama_typst_and_keys_are_read_without_using_them(chains, monkeypatch, tmp_path):
+    monkeypatch.setattr(checks, "_installed_models", lambda: ["qwen3:8b", "gemma4:latest"])
+    found = checks.probe(["ollama", "model:qwen3:8b", "model:gemma4", "model:mistral:7b"])
+    assert found["ollama"].ok and found["model:qwen3:8b"].ok and found["model:gemma4"].ok      # gemma4:latest
+    assert found["model:mistral:7b"].fix == "run: ollama pull mistral:7b"
+
+    def down():
+        raise ConnectionError("refused")
+    monkeypatch.setattr(checks, "_installed_models", down)
+    found = checks.probe(["ollama", "model:qwen3:8b"])
+    assert not found["ollama"].ok and "ollama serve" in found["ollama"].fix and not found["model:qwen3:8b"].ok
+
+    monkeypatch.setattr(checks.shutil, "which", lambda name: None)
+    monkeypatch.setenv("GEMINI_API_KEY", " ")
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
+    found = checks.probe(["typst", "gemini", "serper"])
+    assert [c.ok for c in found.values()] == [False, False, False]
+    assert "[tools] typst" in found["typst"].fix and found["serper"].fix.startswith("add SERPER_API_KEY=... to ")
+
+
+def test_a_step_stops_on_what_blocks_it_and_warns_for_the_rest(chains, monkeypatch, capsys):
+    monkeypatch.setattr(checks, "_probe", fake({"gemini": ("missing", "add GEMINI_API_KEY"),
+                                                "typst": ("'typst' not found", "install the Typst CLI")}))
+    checks.require("match")                                                     # Gemini only warns
+    assert capsys.readouterr().out == "warning: gemini missing (add GEMINI_API_KEY)\n"
+    with pytest.raises(SystemExit, match="Cannot start: missing for this step:\n- typst: 'typst' not found. "
+                                         "install the Typst CLI"):
+        checks.require("generate", what="cv")
+    checks.require("generate", what="cv", compile_pdf=False)                   # a dry run compiles nothing
+    found = checks.run(checks.all_names())
+    assert checks.reason("generate", found, what="cv") == "typst: 'typst' not found. Install the Typst CLI"
+    assert checks.reason("generate", found, short=True, what="cv") == "typst 'typst' not found, see job-watch doctor"
+    assert checks.reason("match", found) == "" and checks.reason("match", None) == ""
+
+
+def test_doctor_shows_every_check_then_the_steps(chains, monkeypatch, capsys):
+    from job_watch.cli import doctor
+    monkeypatch.setattr(checks, "_probe", fake({"serper": ("missing", "add SERPER_API_KEY=...")}))
+    with pytest.raises(SystemExit) as raised:
+        doctor.main([])
+    out = capsys.readouterr().out
+    assert raised.value.code == 1 and "✓ job-watch folder" in out and "✗ serper" in out
+    assert "→ add SERPER_API_KEY=..." in out and "✓   qwen3:8b" in out
+    assert "✓ Match                           ready" in out
+    assert "✗ Add a company                   blocked: serper" in out
+
+
+def test_the_app_says_what_is_missing_and_greys_only_the_keys_that_need_it(databases, chains, monkeypatch):
+    from job_watch.tui.app import JobWatchApp
+    from tests.test_tui_offers import _actions
+    monkeypatch.setattr(checks, "_probe", fake({"chromium": ("not installed", "run: job-watch setup-browser"),
+                                                "model:gemma4:12b": ("not installed", "run: ollama pull gemma4:12b")}))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "missing: chromium, gemma4:12b (job-watch doctor)" in str(app.screen.query_one("#numbers").render())
+            await pilot.press("3")                                              # Collect: career sites ticked
+            await pilot.pause()
+            collect = app.screen
+            assert collect.check_action("collect", ()) is None
+            assert str(collect.query_one("#run-blocked").render()) == \
+                "chromium: not installed. Run: job-watch setup-browser (or untick Career sites)"
+            assert collect.check_action("add", ()) is None                     # Chromium too
+            await pilot.press("w")                                              # RSS only: needs nothing
+            await pilot.pause()
+            assert collect.check_action("collect", ()) is True
+            await pilot.press("4")
+            await pilot.pause()
+            assert app.screen.check_action("match", ()) is None or app.screen.nothing_to_do()   # not for setup
+            assert app.screen.setup_reason() == ""
+            await pilot.press("2", "enter")                                     # the detail of the best offer
+            await pilot.pause()
+            assert "[a] Fetch ad text (chromium not installed, see job-watch doctor)" in _actions(app.screen)
+            assert "[t] Letter (Match first)" in _actions(app.screen)          # the step before, said first
+            assert app.screen.setup_reason("letter") == "gemma4:12b not installed, see job-watch doctor"
+            assert app.screen.setup_reason("cv") == ""                          # the CV needs no letter model
+            await pilot.press("escape", "5")                                    # Generate: t and b only
+            await pilot.pause()
+            generate = app.screen
+            assert generate.setup_reason() == ""
+            assert generate.what_reason("both").startswith("gemma4:12b: not installed")
+            assert generate.key_reason("t") and generate.check_action("letter", ()) is None
+    asyncio.run(run())
+
+
+def test_setup_browser_installs_in_its_own_environment_then_starts_chromium(monkeypatch, capsys):
+    from types import SimpleNamespace
+    from job_watch.cli import setup_browser
+    calls = []
+    monkeypatch.setattr(setup_browser.subprocess, "run",
+                        lambda args, check: calls.append(args) or SimpleNamespace(returncode=1))
+    with pytest.raises(SystemExit, match="The installation failed"):
+        setup_browser.main([])
+    assert calls == [[setup_browser.sys.executable, "-m", "playwright", "install", "chromium"]]
+    monkeypatch.setattr(setup_browser.subprocess, "run", lambda args, check: SimpleNamespace(returncode=0))
+    import playwright.sync_api
+
+    def broken():
+        raise RuntimeError("libnss3.so missing")
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", broken)
+    with pytest.raises(SystemExit, match="does not start .*playwright install-deps chromium"):
+        setup_browser.main([])

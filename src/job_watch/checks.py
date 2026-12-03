@@ -1,0 +1,179 @@
+"""What job-watch needs outside Python, checked without using it: Chromium of Playwright (career sites,
+ad pages, adding a company), the local Ollama server and its models (matching, CV, letter), the Typst CLI
+(CV and letter PDFs) and the API keys.
+
+`job-watch doctor` shows every check; each step checks what it needs before it starts: on the command
+line it stops with the fix, in the app its key is greyed with the reason. Never one global stop: a step
+runs as soon as what it needs is there. A missing Gemini key only warns (the chains end with a local
+model); a missing Serper key blocks adding a company (no other way to search the web).
+
+Nothing here starts a browser or calls a model: Playwright gives the path of its Chromium, Ollama the list
+of its models, the PATH the Typst CLI, the environment the keys (the .env of the job-watch folder).
+"""
+import os
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from job_watch import config, paths
+from job_watch.llm import runs_in_the_cloud
+
+
+class Check(BaseModel):
+    name: str                   # what is checked, as shown: "Chromium", "Ollama", "qwen3:8b", "Typst"...
+    ok: bool
+    detail: str                 # what was found
+    fix: str = ""               # how to fix it, when not ok
+
+
+KEYS = {"gemini": ("GEMINI_API_KEY", "Gemini key",
+                   "collecting, scoring, requirements, public texts of the letter"),
+        "serper": ("SERPER_API_KEY", "Serper key", "adding a company (one web search each)")}
+
+
+def chromium() -> Check:
+    """The Chromium of Playwright is installed (its executable exists); it is not started."""
+    fix = "run: job-watch setup-browser"
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as playwright:
+            executable = Path(playwright.chromium.executable_path)
+    except Exception as error:              # driver missing or broken
+        return Check(name="Chromium", ok=False, detail=f"Playwright failed ({type(error).__name__})", fix=fix)
+    if not executable.exists():
+        return Check(name="Chromium", ok=False, detail="not installed", fix=fix)
+    return Check(name="Chromium", ok=True, detail=paths.shown(executable))
+
+
+def _installed_models() -> list[str]:
+    """The models of the local Ollama server that run on this computer (cloud ones left out)."""
+    import ollama
+    return [m.model for m in ollama.list().models if m.size and not runs_in_the_cloud("ollama", m.model)]
+
+
+def ollama_checks(names: list[str]) -> list[Check]:
+    """The server answers, then each model is installed ("qwen3" also matches "qwen3:latest")."""
+    try:
+        installed = _installed_models()
+    except Exception as error:              # server down, connection refused
+        server = Check(name="Ollama", ok=False, detail=f"not reachable ({type(error).__name__})",
+                       fix="start it: ollama serve (or the Ollama service)")
+        return [server, *(Check(name=n, ok=False, detail="unknown (Ollama not reachable)", fix=server.fix)
+                          for n in names)]
+    checks = [Check(name="Ollama", ok=True, detail=f"running, {len(installed)} local models")]
+    for name in names:
+        found = name in installed or f"{name}:latest" in installed
+        checks.append(Check(name=name, ok=found, detail="installed" if found else "not installed",
+                            fix="" if found else f"run: ollama pull {name}"))
+    return checks
+
+
+def typst() -> Check:
+    found = shutil.which(config.TYPST_BIN)
+    if found:
+        return Check(name="Typst", ok=True, detail=paths.shown(Path(found)))
+    return Check(name="Typst", ok=False, detail=f"{config.TYPST_BIN!r} not found",
+                 fix="install the Typst CLI (https://typst.app, e.g. snap install typst), or set [tools] typst in "
+                     "user_config.toml")
+
+
+def key(which: str) -> Check:
+    variable, name, used_for = KEYS[which]
+    if os.environ.get(variable, "").strip():
+        return Check(name=name, ok=True, detail="set")
+    return Check(name=name, ok=False, detail=f"missing: used for {used_for}",
+                 fix=f"add {variable}=... to {paths.shown(paths.ENV_FILE)}")
+
+
+def local_names(*chains: list) -> list[str]:
+    """The enabled local models of chains, each once, in order."""
+    names = []
+    for chain in chains:
+        names += [model for provider, model, enabled in chain
+                  if enabled and provider in config.LOCAL_PROVIDERS and model not in names]
+    return names
+
+
+def all_names() -> list[str]:
+    """Every check, for job-watch doctor and the status line of the app."""
+    models = local_names(config.MATCH_CHAIN, config.LETTER_LOCAL_CHAIN, config.REQUIREMENTS_CHAIN,
+                         config.PUBLIC_CHAIN, config.LETTER_PUBLIC_CHAIN)
+    return ["chromium", "ollama", *(f"model:{m}" for m in models), "typst", "gemini", "serper"]
+
+
+def needs(step: str, career_sites: bool = True, what: str = "both",
+          compile_pdf: bool = True) -> tuple[list[str], list[str]]:
+    """(blocking, warning) checks of a step. career_sites: a collection reads career sites (Chromium).
+    what: "cv", "letter" or "both" (the CV reads MATCH_CHAIN, the letter LETTER_LOCAL_CHAIN); compile_pdf:
+    Typst is needed (not for a dry run)."""
+    match = ["ollama", *(f"model:{m}" for m in local_names(config.MATCH_CHAIN))]
+    if step == "generate":
+        chains = (([config.MATCH_CHAIN] if what != "letter" else [])
+                  + ([config.LETTER_LOCAL_CHAIN] if what != "cv" else []))
+        blocking = ["ollama", *(f"model:{m}" for m in local_names(*chains))] + (["typst"] if compile_pdf else [])
+        return blocking, ["gemini"] if what != "cv" else []
+    return {"collect": (["chromium"] if career_sites else [], ["gemini"]),
+            "match": (match, ["gemini"]),
+            "add_company": (["serper", "chromium"], ["gemini"]),
+            "registry_add": (["chromium"], ["gemini"]),
+            "fetch_ad": (["chromium"], ["gemini"]),
+            "score": ([], ["gemini"])}[step]
+
+
+def probe(names: list[str]) -> dict[str, Check]:
+    """The checks named, Ollama asked once for every model."""
+    found: dict[str, Check] = {}
+    models = [n.removeprefix("model:") for n in names if n.startswith("model:")]
+    if "ollama" in names or models:
+        server, *each = ollama_checks(models)
+        found["ollama"] = server
+        found.update({f"model:{c.name}": c for c in each})
+    single: dict[str, Callable[[], Check]] = {"chromium": chromium, "typst": typst,
+                                              "gemini": lambda: key("gemini"), "serper": lambda: key("serper")}
+    for name in names:
+        if name in single:
+            found[name] = single[name]()
+    return {name: found[name] for name in names if name in found}
+
+
+_probe = probe          # replaced in the tests: nothing outside Python is checked there
+
+
+def run(names: list[str]) -> dict[str, Check]:
+    return _probe(list(dict.fromkeys(names)))
+
+
+def problems(step: str, found: dict[str, Check], **options) -> tuple[list[Check], list[Check]]:
+    """(blocking, warnings) of a step among checks already made (a name not checked yet counts as ok)."""
+    blocking, warning = needs(step, **options)
+    failed = [found[name] for name in blocking if name in found and not found[name].ok]
+    return failed, [found[name] for name in warning if name in found and not found[name].ok]
+
+
+def reason(step: str, found: dict[str, Check] | None, short: bool = False, **options) -> str:
+    """Why a step cannot start, in one line for the app ("" when it can, or before the checks are done);
+    short: what is missing only, for a line of actions ("Typst 'typst' not found, see job-watch doctor")."""
+    if not found:
+        return ""
+    failed, _warnings = problems(step, found, **options)
+    if not failed:
+        return ""
+    first = failed[0]
+    if short:
+        return f"{first.name} {first.detail.split(' (')[0]}, see job-watch doctor"
+    more = f" (and {len(failed) - 1} more: job-watch doctor)" if len(failed) > 1 else ""
+    return f"{first.name}: {first.detail}. {first.fix[0].upper() + first.fix[1:]}{more}"
+
+
+def require(step: str, **options) -> None:
+    """Before a command-line step: a blocking problem stops it with every fix; a warning is printed."""
+    blocking, warning = needs(step, **options)
+    found = run(blocking + warning)
+    failed, warnings = problems(step, found, **options)
+    for check in warnings:
+        print(f"warning: {check.name} {check.detail} ({check.fix})")
+    if failed:
+        lines = "\n".join(f"- {c.name}: {c.detail}. {c.fix}" for c in failed)
+        raise SystemExit(f"Cannot start: missing for this step:\n{lines}\n(job-watch doctor shows every check)")
