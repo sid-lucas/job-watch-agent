@@ -1,5 +1,7 @@
 # job-watch
 
+[![Tests](https://github.com/sid-lucas/job-watch-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/sid-lucas/job-watch-agent/actions/workflows/tests.yml)
+
 An LLM agent that watches IT job offers in Switzerland, and the code that keeps it safe.
 
 job-watch reads the job lists of a set of target companies, scores each offer against the user's own
