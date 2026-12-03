@@ -1,9 +1,9 @@
 import os
 
 import requests
-from dotenv import load_dotenv
 
-load_dotenv()
+from job_watch import config  # noqa: F401  (reads the .env of the job-watch folder: SERPER_API_KEY)
+
 
 SERPER_URL = "https://google.serper.dev/search"
 

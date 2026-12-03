@@ -615,7 +615,7 @@ def test_palette_opens_the_files_edited_by_hand_in_the_editor(databases, monkeyp
         app = JobWatchApp()
         async with app.run_test(size=(140, 40)) as pilot:
             titles = [c.title for c in app.get_system_commands(app.screen)]
-            assert {"Edit settings (user_config.example.toml)", "Edit profile (profile_example.md)",
+            assert {"Edit settings (user_config.toml)", "Edit profile (profile_example.md)",
                     "Edit CV template (CV.typ)"} <= set(titles)
 
             async def said():

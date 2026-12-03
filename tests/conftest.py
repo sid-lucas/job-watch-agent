@@ -1,25 +1,36 @@
-"""Test session setup: the real data/ directory is out of reach of every test.
+"""Test session setup: the user's job-watch folder (~/job-watch/) is out of reach of every test.
 
-config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH and config.LOG_DIR point to a temporary directory from
-the start of the session, config.PROFILE_PATH to the fictitious profile, the personal settings to
-user_config.example.toml, before any monkeypatch: restoring a patched value (monkeypatch.undo()) can only lead
-back to these temporary paths, never to data/.
+JOB_WATCH_HOME points to a temporary folder holding the example settings before config is read, so every
+path of config (databases, registry, journal, .env) is temporary from the start of the session; the
+profile, catalog and templates are the fictitious examples of the package. Restoring a patched value
+(monkeypatch.undo()) can only lead back to these temporary paths. Each pytest-xdist worker has its own.
 """
 import json
 import os
 import tempfile
 from pathlib import Path
 
+import shutil
+
 import pytest
 
-# The settings of the tests: the example, never the user's own user_config.toml (set before config is read)
-os.environ["JOB_WATCH_USER_CONFIG"] = str(Path(__file__).parent.parent / "src" / "job_watch" / "examples"
-                                           / "user_config.example.toml")
+from job_watch import paths
+
+# The job-watch folder of the tests: temporary, with the example settings (set before config is read)
+_SESSION_DIR = Path(tempfile.mkdtemp(prefix="job-watch-tests-"))
+_HOME = _SESSION_DIR / "home"
+_HOME.mkdir()
+shutil.copyfile(paths.EXAMPLES_DIR / "user_config.example.toml", _HOME / "user_config.toml")
+os.environ[paths.ENV_HOME] = str(_HOME)
+paths.HOME, paths.USER_CONFIG_PATH, paths.ENV_FILE = _HOME, _HOME / "user_config.toml", _HOME / ".env"
+paths.DATA_DIR, paths.LOG_DIR = _HOME / "data", _HOME / "logs"
 
 from job_watch import config, quota, report  # noqa: E402
 
-_SESSION_DIR = Path(tempfile.mkdtemp(prefix="job-watch-tests-"))
-_REAL_DATA = config.DATA_DIR
+_CHECKOUT = Path(__file__).resolve().parents[1]
+# The user's real files: the default job-watch folder, and the data a checkout may still hold
+_REAL_DATA = (paths.DEFAULT_HOME / "data", _CHECKOUT / "data")
+_REAL_LOGS = (paths.DEFAULT_HOME / "logs", _CHECKOUT / "logs")
 config.DB_PATH = _SESSION_DIR / "offers.db"
 config.REGISTRY_PATH = _SESSION_DIR / "career_sites.json"
 config.MATCH_DB_PATH = _SESSION_DIR / "personal" / "matching.db"
@@ -41,11 +52,12 @@ def data_stays_out_of_reach():
     yield
     report.close_log()                          # a test that opened the run journal leaves it closed
     quota.forget_current()                      # no Gemini model "used now" left for the next test
-    assert Path(config.LOG_DIR).resolve() != (config.BASE_DIR / "logs").resolve(), "a test used the real journal"
+    assert Path(config.LOG_DIR).resolve() not in [p.resolve() for p in _REAL_LOGS], "a test used the real journal"
     for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.GEMINI_USAGE_PATH, config.PROFILE_PATH,
                  config.CV_TEMPLATE_PATH, config.TEMPLATES_DIR, config.CATALOG_PATH, config.OLD_CATALOG_PATH,
                  config.APPLICATIONS_DIR):
-        assert _REAL_DATA not in Path(path).resolve().parents, f"a test left a path in data/: {path}"
+        assert not any(real.resolve() in Path(path).resolve().parents for real in _REAL_DATA), \
+            f"a test left a path in the user's data: {path}"
 
 
 @pytest.fixture(autouse=True)

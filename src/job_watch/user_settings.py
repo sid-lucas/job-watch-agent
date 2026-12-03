@@ -1,20 +1,17 @@
-"""Personal settings of the user: user_config.toml at the project root (template: examples/user_config.example.toml
-in the package), read once at startup and validated; a problem stops the program with one line per problem.
-JOB_WATCH_USER_CONFIG names another file (the tests use the example).
+"""Personal settings of the user: user_config.toml in the job-watch folder (paths.py; template:
+examples/user_config.example.toml in the package), read once at startup and validated; a problem stops
+the program with one line per problem. A missing folder or file says to run job-watch init.
 """
-import os
 import tomllib
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from job_watch import paths
 from job_watch.offers.criteria import Settings, load_settings
 
-BASE_DIR = Path(__file__).resolve().parents[2]     # the root of the checkout (src/job_watch/ -> ../..)
-FILE_NAME = "user_config.toml"
-EXAMPLES_DIR = Path(__file__).parent / "examples"   # shipped with the package
-EXAMPLE_PATH = EXAMPLES_DIR / "user_config.example.toml"
-ENV_PATH = "JOB_WATCH_USER_CONFIG"
+FILE_NAME = paths.USER_CONFIG_PATH.name
+EXAMPLE_PATH = paths.EXAMPLES_DIR / "user_config.example.toml"
 
 
 class LetterSettings(BaseModel):
@@ -47,10 +44,6 @@ class UserConfig(BaseModel):
     tools: ToolSettings
 
 
-def config_path() -> Path:
-    return Path(os.environ.get(ENV_PATH) or BASE_DIR / FILE_NAME)
-
-
 def parse(text: str, name: str = FILE_NAME) -> tuple[UserConfig, Settings]:
     """The settings of a TOML text, validated; SystemExit with one line per problem."""
     try:
@@ -72,8 +65,14 @@ def parse(text: str, name: str = FILE_NAME) -> tuple[UserConfig, Settings]:
     return user, settings
 
 
-def load_user_config() -> tuple[UserConfig, Settings]:
-    path = config_path()
+def load_user_config(home: Path | None = None) -> tuple[UserConfig, Settings]:
+    """The settings of user_config.toml in the job-watch folder (paths.HOME by default)."""
+    home = paths.HOME if home is None else home
+    if not home.is_dir():
+        raise SystemExit(f"No job-watch folder yet ({paths.shown(home)}): run `job-watch init` to create it, "
+                         f"then fill in your settings (or set {paths.ENV_HOME} to another folder).")
+    path = home / FILE_NAME
     if not path.exists():
-        raise SystemExit(f"Missing {path}: copy {EXAMPLE_PATH} to it and edit it.")
+        raise SystemExit(f"Missing {paths.shown(path)}: run `job-watch init` (it adds what is missing and never "
+                         f"overwrites a file).")
     return parse(path.read_text(encoding="utf-8"), path.name)

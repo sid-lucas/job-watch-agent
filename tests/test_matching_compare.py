@@ -18,7 +18,7 @@ from job_watch.matching.profile import (Level, language_level, language_name, li
 from job_watch.matching.requirements import Requirement, Requirements
 
 PROFILE = read_profile()            # the fictitious profile (conftest)
-ROOT = config.BASE_DIR
+ROOT = Path(__file__).resolve().parents[1]     # the checkout
 SRC = ROOT / "src"
 
 

@@ -1,22 +1,26 @@
 """Technical settings. Personal settings are in user_config.toml (see user_config.example.toml), read
-here once and given under the same names as the technical ones (config.MIN_SCORE, config.SETTINGS...)."""
-from job_watch.user_settings import BASE_DIR, EXAMPLES_DIR, config_path, load_user_config  # noqa: F401
+here once and given under the same names as the technical ones (config.MIN_SCORE, config.SETTINGS...).
+Every file of the user is in the job-watch folder (paths.py: ~/job-watch/ or $JOB_WATCH_HOME)."""
+from dotenv import load_dotenv
+
+from job_watch.paths import DATA_DIR, ENV_FILE, EXAMPLES_DIR, HOME, LOG_DIR, USER_CONFIG_PATH  # noqa: F401
+from job_watch.user_settings import load_user_config
 
 # Personal settings, validated at startup (a problem stops the program with a clear message)
-USER_CONFIG_PATH = config_path()
 USER, SETTINGS = load_user_config()
+# API keys: the .env of the job-watch folder only (never one found elsewhere); a variable already set
+# in the environment wins
+load_dotenv(ENV_FILE)
 MIN_SCORE, MAX_DISPLAY = USER.min_score, USER.max_display
 
-# Paths: every data file under DATA_DIR (out of Git); personal data under PERSONAL_DIR, read and
+# Paths: every data file under DATA_DIR (HOME/data); personal data under PERSONAL_DIR, read and
 # written by matching/ and application/ only
-DATA_DIR = BASE_DIR / "data"
 PERSONAL_DIR = DATA_DIR / "personal"
 DB_PATH = DATA_DIR / "offers.db"
 REGISTRY_PATH = DATA_DIR / "career_sites.json"
 # Gemini requests counted today per model (job_watch/quota.py): no personal data, out of Git
 GEMINI_USAGE_PATH = DATA_DIR / "gemini_usage.json"
-# Journal of the runs (job_watch/report.py): logs/<date>.log, public run information only, out of Git
-LOG_DIR = BASE_DIR / "logs"
+# Journal of the runs (job_watch/report.py): LOG_DIR (HOME/logs)/<date>.log, public run information only
 # Terminal app: display settings chosen in the app (theme), kept between two launches; not personal
 UI_SETTINGS_PATH = DATA_DIR / "ui_settings.json"
 UI_THEME_DEFAULT = "tokyo-night"

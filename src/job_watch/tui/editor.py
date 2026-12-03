@@ -8,7 +8,7 @@ from pathlib import Path
 
 from textual.app import App, SuspendNotSupported
 
-from job_watch import config
+from job_watch import config, paths
 
 # The editor when neither $VISUAL nor $EDITOR is set: the first found on the PATH
 DEFAULT_EDITORS = ("nano", "vi")
@@ -19,7 +19,7 @@ def edit_file(app: App, path: Path, help_text: str) -> None:
     suspended meanwhile (the terminal is the editor's).
     The app never reads the file: it only hands its path over. Not during a long task (it may read
     the file)."""
-    shown = path.relative_to(config.BASE_DIR) if path.is_relative_to(config.BASE_DIR) else path
+    shown = paths.shown(path)
     if app.task:
         app.notify("Wait for the task running to end before editing a file.", severity="warning", timeout=5)
         return

@@ -61,8 +61,8 @@ page, which offers the page lists, how the user's criteria apply to an ad.
   local models (Ollama). A cloud model in a chain that reads personal data stops the program before any
   call, and tests check which modules may read personal files. Only public data (ads, job lists) goes to
   cloud models.
-- **No secrets in the repository.** API keys live in `.env`, personal settings in `user_config.toml`, and
-  personal files and databases in `data/`, all ignored by git.
+- **No secrets in the repository.** API keys, personal settings, personal files and databases live in
+  `~/job-watch/`, outside the repository.
 
 ## Evaluation
 
@@ -82,8 +82,8 @@ from the unit tests:
   the repository holds a fictitious example of the format (`evals/cases/requirements.example.json`).
 
 Results vary from one run to another; each run can write a report to `evals/reports/` (kept locally).
-The unit and end-to-end tests run without network or LLM: `python -m pytest` (`-n auto` runs them in
-parallel).
+The unit and end-to-end tests run without network or LLM, in parallel, in a temporary folder:
+`python -m pytest`.
 
 ## Requirements
 
@@ -108,32 +108,28 @@ ollama pull qwen3:8b
 ollama pull gemma4:12b
 ```
 
-Personal settings (target companies, criteria, RSS feeds, letter), not committed; the example explains
-each setting:
+Your files live in one folder, `~/job-watch/` (or the folder named by `JOB_WATCH_HOME`), outside the
+repository. Create it with the examples to fill in (it never overwrites a file):
 
 ```bash
-cp src/job_watch/examples/user_config.example.toml user_config.toml
+job-watch init
 ```
 
-API keys, in a `.env` file at the project root (not committed):
-
 ```
-GEMINI_API_KEY=...
-SERPER_API_KEY=...
-```
-
-Personal files, in `data/personal/` (not committed, read by local models only):
-
-```
-data/personal/
-  profile.md              your profile (format: examples/profile_example.md)
-  catalog.md              projects, skills and letter sentences for the CV and the letter
-                          (format: examples/catalog_example.md)
-  templates/CV.typ        your Typst CV (example: examples/templates/CV.typ)
-  templates/LETTER.typ    your Typst cover letter (example: examples/templates/LETTER.typ)
+~/job-watch/
+  user_config.toml        your settings: criteria, RSS feeds, companies, letter (each setting explained)
+  .env                    your API keys: GEMINI_API_KEY, SERPER_API_KEY (readable by you only)
+  data/                   databases and registry (created by the app)
+  data/personal/          read by local models only
+    profile.md            your profile
+    catalog.md            projects, skills and letter sentences for the CV and the letter
+    templates/CV.typ      your Typst CV
+    templates/LETTER.typ  your Typst cover letter
+    applications/         the CVs and letters written
+  logs/                   the journal of the collections (public run information only)
 ```
 
-The examples (in `src/job_watch/examples/`) are fictitious and show every field. Settings and criteria are checked at startup: a
+The examples are fictitious and show every field. Settings and criteria are checked at startup: a
 problem stops the program with a message that names it.
 
 ## Usage
@@ -177,7 +173,7 @@ From the checkout, for development:
 
 ```bash
 python -u -m evals.check_list_agent --quick      # evaluations (real LLM calls)
-python -m pytest -n auto                         # tests (no network, no LLM)
+python -m pytest                                 # tests (no network, no LLM, in parallel)
 ```
 
 ## Project structure

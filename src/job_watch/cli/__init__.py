@@ -1,5 +1,6 @@
 """The job-watch command: the terminal app by default, the steps as subcommands.
 
+    job-watch init                  # create the job-watch folder (~/job-watch/) with examples to fill in
     job-watch                       # the terminal app
     job-watch collect [...]         # collect, score and store new offers (RSS and career sites)
     job-watch match [...]           # requirements of the best offers, compared with the profile (local)
@@ -17,6 +18,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 # command -> (module, one line of help)
 COMMANDS = {
+    "init": ("job_watch.cli.init", "create the job-watch folder (~/job-watch/) with examples to fill in"),
     "collect": ("job_watch.cli.collect", "collect, score and store new offers (RSS and career sites)"),
     "match": ("job_watch.cli.match", "requirements of the best offers, compared with the profile (local)"),
     "generate": ("job_watch.cli.generate", "CV and cover letter of one offer (local)"),

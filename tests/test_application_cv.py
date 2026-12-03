@@ -1,6 +1,7 @@
 """Step 3, brick 1: the CV from the fictitious catalog and template (no LLM, no Typst: fakes)."""
 import json
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -350,7 +351,7 @@ def test_step_3_code_has_no_way_to_a_cloud_model():
     """Only letter_public.py (the ad only) may reach a cloud model, and it imports nothing that reads
     personal data; every other model call of step 3 is local_call on MATCH_CHAIN or LETTER_LOCAL_CHAIN."""
     import ast
-    root = config.BASE_DIR
+    root = Path(__file__).resolve().parents[1]                         # the checkout
     cloud = {"structured_llm", "tool_llm", "call_with_retry", "_client", "llm_chain", "cloud_models", "_chain",
              "attempts_logged"}
     personal = ("job_watch.matching", "job_watch.application.catalog", "job_watch.application.cv",

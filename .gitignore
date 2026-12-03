@@ -4,28 +4,12 @@
 # Python cache
 __pycache__/
 
-# Personal settings (template: user_config.example.toml); user_config.py: the former format
+# The user's files live in ~/job-watch/ (job-watch init), never in the checkout; ignored in case a
+# JOB_WATCH_HOME points here (user_config.py: the former format of the settings)
 user_config.toml
 user_config.py
-
-# Local data (database, personal documents)
-data/*
-!data/.gitkeep
-
-!data/personal/
-data/personal/*
-!data/personal/.gitkeep
-
-!data/personal/templates/
-data/personal/templates/*
-!data/personal/templates/.gitkeep
-
-!data/personal/applications/
-data/personal/applications/*
-!data/personal/applications/.gitkeep
-
-# Secrets (e-mail credentials later)
 .env
+data/
 logs/
 
 # Evaluation reports (kept locally to compare runs)

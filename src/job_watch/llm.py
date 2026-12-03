@@ -13,7 +13,6 @@ from collections.abc import Callable
 from functools import cache
 from typing import Literal
 
-from dotenv import load_dotenv
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelAuthenticationError, ModelPermissionDeniedError, ModelRateLimitError
 from langchain_core.runnables import Runnable, RunnableLambda
@@ -23,7 +22,6 @@ from langchain_ollama import ChatOllama
 from job_watch import config, quota
 from job_watch.report import say
 
-load_dotenv()
 
 GEMINI_TIMEOUT = 30     # seconds per request; an overloaded cloud model is replaced by the next one in the chain
 OLLAMA_TIMEOUT = 180    # seconds per request; the local model is the last one, and slow on a long page

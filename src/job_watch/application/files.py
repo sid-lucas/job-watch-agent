@@ -20,7 +20,7 @@ def editable_files() -> list[EditableFile]:
                 else config.TEMPLATES_DIR / "LETTER.typ")
     return [
         EditableFile(name="Edit settings", path=config.USER_CONFIG_PATH,
-                     help="Personal settings: RSS feeds, criteria, companies, letter. Start: copy user_config.example.toml"),
+                     help="Personal settings: RSS feeds, criteria, companies, letter. Start: job-watch init"),
         EditableFile(name="Edit profile", path=config.PROFILE_PATH,
                      help="Your profile, compared with the ads (local models only)"),
         EditableFile(name="Edit catalog", path=config.CATALOG_PATH,
