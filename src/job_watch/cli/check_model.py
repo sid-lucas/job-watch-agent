@@ -7,7 +7,7 @@ hand-written public data:
 3. one list agent turn (tool calling).
 Each step says OK or FAILED, with the time and what was wrong.
 
-    python -u -m scripts.check_model gemini:gemma-4-31b-it
+    job-watch dev check-model gemini:gemma-4-31b-it
 """
 import argparse
 import time
@@ -52,10 +52,11 @@ def step(name: str, run) -> bool:
         return False
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="job-watch dev check-model", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("model", help="provider:model, e.g. gemini:gemma-4-31b-it")
-    provider, _, name = parser.parse_args().model.partition(":")
+    provider, _, name = parser.parse_args(argv).model.partition(":")
     models = ((provider, name),)
 
     def triage():
@@ -94,6 +95,3 @@ def main():
           f"({sum(results)}/{len(results)} steps OK)")
     raise SystemExit(0 if all(results) else 1)
 
-
-if __name__ == "__main__":
-    main()

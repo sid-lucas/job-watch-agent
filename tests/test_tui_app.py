@@ -237,9 +237,14 @@ def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, rela
     asyncio.run(run())
 
 
-def test_main_py_opens_the_terminal_app():
+def test_main_py_and_job_watch_without_command_open_the_terminal_app(monkeypatch):
     import main
-    assert main.main is tui_app.main
+    from job_watch import cli
+    assert main.main is cli.main
+    opened = []
+    monkeypatch.setattr(tui_app, "main", lambda: opened.append(True))
+    cli.main([])
+    assert opened == [True]
 
 
 def test_tabs_are_always_shown_and_a_number_jumps_to_its_tab_from_anywhere(databases):

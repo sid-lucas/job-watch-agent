@@ -1,4 +1,4 @@
-"""The matching run of several offers (job_watch/matching/run.py): scripts/match_offers.py prints
+"""The matching run of several offers (job_watch/matching/run.py): job-watch match prints
 exactly what it printed before the loop moved to job_watch, and the loop stops between offers."""
 import pytest
 
@@ -22,7 +22,7 @@ def two_offers(monkeypatch, tmp_path):
 
 
 def script_output(capsys, argv):
-    from scripts import match_offers
+    from job_watch.cli import match as match_offers
     match_offers.main(argv)
     return capsys.readouterr().out
 

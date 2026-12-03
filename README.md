@@ -87,7 +87,7 @@ parallel).
 
 ## Requirements
 
-- Python 3.14 and the packages of `requirements.txt` (exact versions tested together: `requirements.lock`)
+- Python 3.14 (the dependencies are in `pyproject.toml`; exact versions tested together: `requirements.lock`)
 - Playwright with Chromium (headless browser)
 - [Ollama](https://ollama.com) with `qwen3:8b` (matching) and `gemma4:12b` (cover letter)
 - The [Typst](https://typst.app) CLI (CV and letter PDFs)
@@ -102,6 +102,7 @@ cd job-watch-agent
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.lock     # exact versions, pytest included
+pip install -e . --no-deps           # the job-watch command, from this checkout
 playwright install chromium
 ollama pull qwen3:8b
 ollama pull gemma4:12b
@@ -111,7 +112,7 @@ Personal settings (target companies, criteria, RSS feeds, letter), not committed
 each setting:
 
 ```bash
-cp user_config.example.toml user_config.toml
+cp src/job_watch/examples/user_config.example.toml user_config.toml
 ```
 
 API keys, in a `.env` file at the project root (not committed):
@@ -125,20 +126,20 @@ Personal files, in `data/personal/` (not committed, read by local models only):
 
 ```
 data/personal/
-  profile.md              your profile (format: tests/fixtures/profile_example.md)
+  profile.md              your profile (format: examples/profile_example.md)
   catalog.md              projects, skills and letter sentences for the CV and the letter
-                          (format: tests/fixtures/catalog_example.md)
-  templates/CV.typ        your Typst CV (example: tests/fixtures/templates/CV.typ)
-  templates/LETTER.typ    your Typst cover letter (example: tests/fixtures/templates/LETTER.typ)
+                          (format: examples/catalog_example.md)
+  templates/CV.typ        your Typst CV (example: examples/templates/CV.typ)
+  templates/LETTER.typ    your Typst cover letter (example: examples/templates/LETTER.typ)
 ```
 
-The examples are fictitious and show every field. Settings and criteria are checked at startup: a
+The examples (in `src/job_watch/examples/`) are fictitious and show every field. Settings and criteria are checked at startup: a
 problem stops the program with a message that names it.
 
 ## Usage
 
 ```bash
-python main.py
+job-watch
 ```
 
 The terminal app has five tabs, switched with `[1]` to `[5]`:
@@ -159,43 +160,46 @@ The terminal app has five tabs, switched with `[1]` to `[5]`:
 `[CTRL+P] Settings` opens the command palette: theme, Gemini quotas, and the personal files to edit
 (opened in `$VISUAL` or `$EDITOR`, else nano or vi). `[q] Quit`.
 
-The same steps from the command line (run from the project root):
+The same steps from the command line:
 
 ```bash
-python -u -m scripts.collect                     # collect, score and store new offers
-python -u -m scripts.collect --sources rss       # one source only (rss, career_sites)
-python -u -m scripts.match_offers --top 3        # match the best offers against the profile (local)
-python -u -m scripts.apply --offer-id N          # CV and cover letter for one offer (local)
-python -m scripts.rescore --dry-run              # apply changed criteria to stored answers, no LLM call
+job-watch collect                          # collect, score and store new offers
+job-watch collect --sources rss            # one source only (rss, career_sites)
+job-watch match --top 3                    # match the best offers against the profile (local)
+job-watch generate --offer-id N            # CV and cover letter for one offer (local)
+job-watch rescore --dry-run                # apply changed criteria to stored answers, no LLM call
+job-watch registry add "NAME" URL          # add a known job list (page judge, no web search)
+job-watch registry show                    # registry overview (read only)
+job-watch --help                           # every command; job-watch <command> --help: its options
+```
 
-python -m scripts.add_registry_entry "NAME" URL  # add a known job list (page judge, no web search)
-python -m scripts.show_registry                  # registry overview (read only)
+From the checkout, for development:
 
+```bash
 python -u -m evals.check_list_agent --quick      # evaluations (real LLM calls)
 python -m pytest -n auto                         # tests (no network, no LLM)
 ```
 
-Each script describes its options at the top of its file.
-
 ## Project structure
 
 ```
-job_watch/                application code
-  offers/                 sources, triage, criteria, score, storage (SQLite)
-  list_agent/             the list agent (LangGraph), offer extraction, detail pages
-  registry/               registry of the companies' job lists
-  judges/                 LLM judge of career pages
-  matching/               requirements of an ad, match against the profile (local models only)
-  application/            CV and cover letter (local models only)
-  tui/                    the terminal app (Textual)
-  web/                    web access: robots.txt, guarded browser session, link checks, web search
-  config.py, llm.py       technical settings, LLM chains with fallbacks
-scripts/                  command-line entry points
-evals/                    evaluations with a real LLM
-tests/                    unit and end-to-end tests, a local trap site
-docs/design-notes.md      how things work and why
-main.py                   the terminal app
-user_config.example.toml  template of the personal settings
+src/job_watch/             the package
+  offers/                  sources, triage, criteria, score, storage (SQLite)
+  list_agent/              the list agent (LangGraph), offer extraction, detail pages
+  registry/                registry of the companies' job lists
+  judges/                  LLM judge of career pages
+  matching/                requirements of an ad, match against the profile (local models only)
+  application/             CV and cover letter (local models only)
+  tui/                     the terminal app (Textual)
+  cli/                     the job-watch command and its subcommands
+  web/                     web access: robots.txt, guarded browser session, link checks, web search
+  examples/                fictitious settings, profile, catalog and Typst templates
+  config.py, llm.py        technical settings, LLM chains with fallbacks
+evals/                     evaluations with a real LLM (not in the package)
+tests/                     unit and end-to-end tests, a local trap site (not in the package)
+docs/design-notes.md       how things work and why
+pyproject.toml             the package, its dependencies and the job-watch command
+requirements.lock          the exact versions tested together
 ```
 
 How each part works, and why: [docs/design-notes.md](docs/design-notes.md).

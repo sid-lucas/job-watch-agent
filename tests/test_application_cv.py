@@ -325,7 +325,7 @@ CLOUD_CHAINS = [[("ollama", "qwen3:8b", True), ("gemini", "gemini-3.1-flash-lite
 @pytest.mark.parametrize("chain", CLOUD_CHAINS)
 def test_apply_stops_before_anything_with_a_cloud_model_in_the_match_chain(monkeypatch, chain):
     from job_watch.offers import storage
-    from scripts import apply
+    from job_watch.cli import generate as apply
     monkeypatch.setattr(config, "MATCH_CHAIN", chain)
     monkeypatch.setattr(llm, "_client", lambda *a, **k: pytest.fail("a model client was built"))
     monkeypatch.setattr(storage, "offer_by_id", lambda *a: pytest.fail("the offer was read"))
@@ -355,7 +355,8 @@ def test_step_3_code_has_no_way_to_a_cloud_model():
              "attempts_logged"}
     personal = ("job_watch.matching", "job_watch.application.catalog", "job_watch.application.cv",
                 "job_watch.application.letter_texts", "job_watch.application.letter")
-    for path in [*sorted((root / "job_watch" / "application").glob("*.py")), root / "scripts" / "apply.py"]:
+    package = root / "src" / "job_watch"
+    for path in [*sorted((package / "application").glob("*.py")), package / "cli" / "generate.py"]:
         public = path.name == "letter_public.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):

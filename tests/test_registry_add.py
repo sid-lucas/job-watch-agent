@@ -64,14 +64,12 @@ def test_an_existing_company_is_never_overwritten(fakes):
 def test_the_script_writes_only_an_accepted_entry(fakes, monkeypatch, capsys):
     import json
     from job_watch import config
-    from scripts import add_registry_entry
-    monkeypatch.setattr("sys.argv", ["add_registry_entry", "Example", URL])
-    add_registry_entry.main()
+    from job_watch.cli import registry
+    registry.main(["add", "Example", URL])
     assert json.loads(config.REGISTRY_PATH.read_text())["Example"]["jobs_url"] == URL
     assert "ADDED" in capsys.readouterr().out
-    monkeypatch.setattr("sys.argv", ["add_registry_entry", "Other", URL])
     fakes["robots"] = access.DISALLOWED
     with pytest.raises(SystemExit):
-        add_registry_entry.main()
+        registry.main(["add", "Other", URL])
     assert "Other" not in json.loads(config.REGISTRY_PATH.read_text())
     assert "REFUSED  Other: forbidden" in capsys.readouterr().out

@@ -1,6 +1,6 @@
 """Application documents for one stored offer (step 3): the CV and the cover letter, local models only.
 
-The offer needs its stored requirements and its matching (scripts/match_offers.py). Everything that
+The offer needs its stored requirements and its matching (job-watch match). Everything that
 reads personal data runs on local models (MATCH_CHAIN, LETTER_LOCAL_CHAIN); a cloud model in one of
 them stops the program before anything.
 - CV: the local model chooses projects and skills of data/personal/catalog.md by id; the code
@@ -13,11 +13,11 @@ them stops the program before anything.
   visible hole "[À RÉDIGER : ...]". One page.
 Output: data/personal/applications/<date>_<company>_<title>/ (CV.typ, CV.pdf, LETTER.typ, LETTER.pdf, notes.md).
 
-    python -u -m scripts.apply --offer-id 42 --dry-run          # choices and texts only, nothing written
-    python -u -m scripts.apply --offer-id 42                    # CV and letter
-    python -u -m scripts.apply --offer-id 42 --cv-only
-    python -u -m scripts.apply --offer-id 42 --letter-only
-    python -u -m scripts.apply --offer-id 42 --local-model gemma4:12b   # another local model, this run only
+    job-watch generate --offer-id 42 --dry-run                  # choices and texts only, nothing written
+    job-watch generate --offer-id 42                            # CV and letter
+    job-watch generate --offer-id 42 --cv-only
+    job-watch generate --offer-id 42 --letter-only
+    job-watch generate --offer-id 42 --local-model gemma4:12b   # another local model, this run only
 """
 import argparse
 from pathlib import Path
@@ -104,8 +104,9 @@ def letter_pdf(language) -> str:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--offer-id", type=int, required=True, help="stored offer (id shown by match_offers)")
+    parser = argparse.ArgumentParser(prog="job-watch generate", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--offer-id", type=int, required=True, help="stored offer (id shown by job-watch match)")
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--cv-only", action="store_true", help="the CV only")
     only.add_argument("--letter-only", action="store_true", help="the letter only")
@@ -147,11 +148,11 @@ def run(args) -> None:
     requirements = stored_requirements(offer)
     if not requirements:
         raise SystemExit(f"No stored requirements for offer {offer['id']}: run first "
-                         f"python -u -m scripts.match_offers --offer-id {offer['id']}")
+                         f"job-watch match --offer-id {offer['id']}")
     results, why = stored_results(offer, requirements, profile)
     if results is None:
         raise SystemExit(f"No usable matching for offer {offer['id']} ({why}): run first "
-                         f"python -u -m scripts.match_offers --offer-id {offer['id']}")
+                         f"job-watch match --offer-id {offer['id']}")
     print(f"#{offer['id']}  {offer['title']} @ {offer['company']}{'  (dry run: nothing written)' if args.dry_run else ''}")
     used = [f"CV: {local_names(config.MATCH_CHAIN)}"] if not args.letter_only else []
     used += [f"letter contribution: {local_names(config.LETTER_LOCAL_CHAIN)} (context {config.LETTER_LOCAL_NUM_CTX}), "
@@ -173,6 +174,3 @@ def run(args) -> None:
         raise SystemExit("FAILED: " + "; ".join(failures))
     print("dry run: nothing written" if args.dry_run else "done")
 
-
-if __name__ == "__main__":
-    main()

@@ -1,13 +1,12 @@
 """Collect offers (RSS feed and career sites of the registry), filter, score, store, show; on the
 command line (the same as main.py before the terminal app).
 
-    python -u -m scripts.collect                                          # RSS and every career site of the registry
-    python -u -m scripts.collect --sources rss                            # RSS only
-    python -u -m scripts.collect --sources career_sites --companies "Lombard Odier,ICRC"
-    python -u -m scripts.collect --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
+    job-watch collect                                                  # RSS and every career site of the registry
+    job-watch collect --sources rss                                    # RSS only
+    job-watch collect --sources career_sites --companies "Lombard Odier,ICRC"
+    job-watch collect --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
 """
 import argparse
-import sys
 from collections import Counter
 from pathlib import Path
 
@@ -20,7 +19,8 @@ SOURCES = ("rss", "career_sites")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog="job-watch collect", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sources", default=",".join(SOURCES),
                         help="comma-separated: rss, career_sites (default: both)")
     parser.add_argument("--companies", help="comma-separated registry companies (default: every 'ok' entry)")
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> dict:
     if args.registry:
         config.REGISTRY_PATH = args.registry
     open_log()
-    note(f"run: python -m scripts.collect {' '.join(argv if argv is not None else sys.argv[1:])}".rstrip())
+    note(f"run: job-watch collect {' '.join(argv or [])}".rstrip())
     state = {"offers": [], "sources": args.sources}
     if args.companies:
         state["companies"] = args.companies
@@ -112,6 +112,3 @@ def main(argv: list[str] | None = None) -> dict:
     show_rejected_after_detail(result)
     return result
 
-
-if __name__ == "__main__":
-    main()

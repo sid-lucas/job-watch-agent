@@ -5,11 +5,11 @@ the offer in offers.db. Brick 2, each requirement compared with data/personal/pr
 data: MATCH_CHAIN, local models only), stored in data/personal/matching.db. Stored results are
 reused; --refresh asks again (the requirements with --requirements-only, else the comparison).
 
-    python -u -m scripts.match_offers --top 3                          # match % and gaps, per offer
-    python -u -m scripts.match_offers --top 3 --details                # every requirement with its proof
-    python -u -m scripts.match_offers --requirements-only --top 3      # requirements only
-    python -u -m scripts.match_offers --offer-id 42 --refresh
-    python -m scripts.match_offers --rescore [--dry-run]               # scores again from the stored answers, no LLM
+    job-watch match --top 3                       # match % and gaps, per offer
+    job-watch match --top 3 --details             # every requirement with its proof
+    job-watch match --requirements-only --top 3   # requirements only
+    job-watch match --offer-id 42 --refresh
+    job-watch match --rescore [--dry-run]         # scores again from the stored answers, no LLM
 """
 import argparse
 from collections import Counter
@@ -63,7 +63,8 @@ def show_summary(offer: dict, matching: Matching) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog="job-watch match", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--requirements-only", action="store_true", help="extract and show the requirements only")
     parser.add_argument("--top", type=int, default=3, help="best kept offers (default: 3)")
     parser.add_argument("--offer-id", type=int, help="one stored offer by its id (shown in this output)")
@@ -147,6 +148,3 @@ def show_result(run: OfferRun, details: bool) -> None:
         if details:
             for result in matching.results:
                 show_match(result)
-
-if __name__ == "__main__":
-    main()

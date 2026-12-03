@@ -83,7 +83,7 @@ def journal(path) -> list[str]:
 
 
 def test_the_output_of_main_is_unchanged(display, capsys):
-    from scripts import collect as main
+    from job_watch.cli import collect as main
     main.show(RESULT)
     main.show_set_aside_at_listing(RESULT)
     main.show_rejected_after_detail(RESULT)
@@ -92,13 +92,13 @@ def test_the_output_of_main_is_unchanged(display, capsys):
 
 
 def test_main_writes_the_same_lines_to_the_journal(display, capsys, monkeypatch):
-    from scripts import collect as main
+    from job_watch.cli import collect as main
     monkeypatch.setattr(main, "build_graph", lambda: SimpleNamespace(invoke=lambda state: RESULT))
     main.main(["--sources", "rss"])
     out = capsys.readouterr().out
     assert out == EXPECTED
     lines = journal(report.log_path())
-    assert lines[0] == "run: python -m scripts.collect --sources rss"                    # journal only, not shown
+    assert lines[0] == "run: job-watch collect --sources rss"                    # journal only, not shown
     assert lines[1:] == [line for line in out.split("\n") if line.strip()]     # blank lines left out
 
 

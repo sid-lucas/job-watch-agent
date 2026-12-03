@@ -3,7 +3,7 @@ daily free-tier quota is left (config.GEMINI_DAILY_LIMITS). The quotas reset at 
 time, so the count does too.
 
 Counted: each request a Gemini client answered or failed (llm._CallCounter), from every process
-(scripts and app). Approximate: a request retried inside the client library (max_retries) counts
+(commands and app). Approximate: a request retried inside the client library (max_retries) counts
 once, and two processes writing at the same moment may lose one count. Only counts, never content.
 """
 import json

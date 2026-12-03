@@ -1,4 +1,4 @@
-"""Printing of the new offers of a collection on the command line (scripts/collect.py)."""
+"""Printing of the new offers of a collection on the command line (job-watch collect)."""
 from collections.abc import Callable
 from urllib.parse import quote_plus
 
@@ -10,7 +10,7 @@ def search_link(offer: dict) -> str:
 
 def print_offer(offer: dict, out: Callable[[str], None] = print) -> None:
     """Score, title, reasons with their quotes, location and links of one offer, one line at a time to
-    out (scripts/collect.py: the run journal, never with a match percent, which is personal data)."""
+    out (job-watch collect: the run journal, never with a match percent, which is personal data)."""
     out(f"\n{offer['score']:4d}  {offer['title']} @ {offer['company']}  [{offer['source']}]")
     for reason in offer["reasons"]:
         out(f"      {reason}")

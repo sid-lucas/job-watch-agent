@@ -34,7 +34,7 @@ def test_valid_settings_are_loaded():
 
 def test_the_example_config_is_valid():
     from job_watch.user_settings import parse
-    _user, settings = parse((config.BASE_DIR / "user_config.example.toml").read_text(encoding="utf-8"))
+    _user, settings = parse((config.EXAMPLES_DIR / "user_config.example.toml").read_text(encoding="utf-8"))
     assert settings.rss_feeds and settings.tier_names("top")
 
 

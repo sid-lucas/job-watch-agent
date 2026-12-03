@@ -3,7 +3,7 @@
     report.say("fetch_rss: jobs.ch: 12 offers")   # terminal (or the app, later) + journal
     report.open_log()                            # entry points of the collection only
 
-The journal is written only after open_log() (main.py, collection scripts); without it, say() is a
+The journal is written only after open_log() (the collection commands); without it, say() is a
 plain print. Its lines are run information about public data (companies, counts, offer titles,
 errors): personal data (profile, matching answers, letters) never goes through it, and logs/ is
 outside data/personal/ and out of Git.

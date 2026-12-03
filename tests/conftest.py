@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 # The settings of the tests: the example, never the user's own user_config.toml (set before config is read)
-os.environ["JOB_WATCH_USER_CONFIG"] = str(Path(__file__).parent.parent / "user_config.example.toml")
+os.environ["JOB_WATCH_USER_CONFIG"] = str(Path(__file__).parent.parent / "src" / "job_watch" / "examples"
+                                           / "user_config.example.toml")
 
 from job_watch import config, quota, report  # noqa: E402
 
@@ -22,8 +23,8 @@ _REAL_DATA = config.DATA_DIR
 config.DB_PATH = _SESSION_DIR / "offers.db"
 config.REGISTRY_PATH = _SESSION_DIR / "career_sites.json"
 config.MATCH_DB_PATH = _SESSION_DIR / "personal" / "matching.db"
-config.PROFILE_PATH = config.BASE_DIR / "tests" / "fixtures" / "profile_example.md"     # fictitious
-_FIXTURES = config.BASE_DIR / "tests" / "fixtures"
+_FIXTURES = config.EXAMPLES_DIR                                                          # fictitious examples
+config.PROFILE_PATH = _FIXTURES / "profile_example.md"
 config.TEMPLATES_DIR = _FIXTURES / "templates"                                          # fictitious
 config.CV_TEMPLATE_PATH = config.TEMPLATES_DIR / "CV.typ"
 config.CATALOG_PATH = _FIXTURES / "catalog_example.md"

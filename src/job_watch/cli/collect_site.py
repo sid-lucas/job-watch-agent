@@ -3,10 +3,9 @@
 new offers kept and print what was extracted. To store offers, use main.py: it writes listed_offers
 and offers together.
 
-    python -u -m scripts.collect_career_site COMPANY URL [--db PATH] [--details]   # default: data/offers.db
+    job-watch dev collect-site COMPANY URL [--db PATH] [--details]   # default: data/offers.db
 """
 import argparse
-import sys
 from pathlib import Path
 
 from job_watch import config
@@ -19,16 +18,17 @@ def log(line: str) -> None:
     say(f"  {line}")
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="job-watch dev collect-site", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("company")
     parser.add_argument("url")
     parser.add_argument("--db", type=Path, default=config.DB_PATH)
     parser.add_argument("--details", action="store_true", help="open the pages of the new offers kept")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     open_log()
-    note(f"run: python -m scripts.collect_career_site {' '.join(sys.argv[1:])}".rstrip())
+    note(f"run: job-watch dev collect-site {' '.join(argv or [])}".rstrip())
     conn = connect(args.db)
     try:
         result = collect_company(args.company, args.url, conn, log=log)
@@ -57,6 +57,3 @@ def main():
         yes = [f"{a.id} {a.quote[:60]!r}" for a in answers if a.answer == "yes"]
         say(f"  {detail.key}: {detail.asked.criteria_model or '-'}, whole ad: {detail.asked.full_ad}; "
             f"yes: {'; '.join(yes) or 'none'}")
-
-if __name__ == "__main__":
-    main()

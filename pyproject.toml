@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "job-watch"
+version = "3.2"
+description = "An LLM agent that watches IT job offers in Switzerland, with its guardrails in code."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+# Direct dependencies only; the exact versions tested together are in requirements.lock
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "feedparser>=6.0.14",
+    "langchain-core>=1.8.4",
+    "langchain-google-genai>=4.5.2",
+    "langchain-ollama>=1.2.0",
+    "langgraph>=1.2.24",
+    "ollama>=0.6.3",
+    "playwright>=1.65.2",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "requests>=2.34.2",
+    "rich>=15.0.0",
+    "textual>=8.2.8",
+    "tldextract>=5.4.0",
+]
+
+[project.optional-dependencies]
+# Tests: pytest, pytest-xdist (pytest -n auto), and the packages the tests import directly (fake provider errors)
+dev = [
+    "google-genai>=3.6.1",
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+    "pytest-xdist>=3.8.0",
+]
+
+[project.scripts]
+job-watch = "job_watch.cli:main"
+
+[project.urls]
+Repository = "https://github.com/sid-lucas/job-watch-agent"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# The examples copied for a new user: settings, profile, catalog, CV and letter templates
+job_watch = ["examples/*.toml", "examples/*.md", "examples/templates/*.typ"]
+
+[tool.pytest.ini_options]
+addopts = "-p no:langsmith_plugin"
+testpaths = ["tests"]
+markers = [
+    "allow_llm_client: the test builds a real LLM client object (never calls it)",
+    "browser: end-to-end tests with a real headless browser on the local trap site (deselect with -m \"not browser\")",
+]
+filterwarnings = ["ignore::DeprecationWarning:langsmith.*"]

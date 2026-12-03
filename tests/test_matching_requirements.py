@@ -299,7 +299,7 @@ def test_a_cloud_model_in_the_match_chain_stops_the_program(monkeypatch, tmp_pat
 
 def test_local_chain_reads_the_profile(monkeypatch):
     monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True), ("ollama", "other", False)])
-    monkeypatch.setattr(config, "PROFILE_PATH", config.BASE_DIR / "tests" / "fixtures" / "profile_example.md")
+    monkeypatch.setattr(config, "PROFILE_PATH", config.EXAMPLES_DIR / "profile_example.md")
     assert "## 6. Langues" in read_profile()
     assert llm.local_models(config.MATCH_CHAIN) == (("ollama", "qwen3:8b"),)
 

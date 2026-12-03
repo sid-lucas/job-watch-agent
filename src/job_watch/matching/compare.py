@@ -336,10 +336,10 @@ def unusable(match: dict, requirements: list[Requirement], profile: str) -> str:
     """Why stored answers cannot be judged again with these requirements and this profile ("" when
     they can): another basis, or, stored before the basis was recorded, other answer ids."""
     if match.get("basis") is not None and match["basis"] != basis_id(requirements, profile):
-        return "requirements or profile changed (run match_offers)"
+        return "requirements or profile changed (job-watch match)"
     ids = {i for group in answer_ids(requirements) for i in group}
     if match.get("basis") is None and set(match["answers"]) != ids:
-        return "answers do not fit the stored requirements (run match_offers)"
+        return "answers do not fit the stored requirements (job-watch match)"
     return ""
 
 
@@ -347,7 +347,7 @@ def stored_results(offer: dict, requirements: list[Requirement], profile: str) -
     """(results judged from the stored answers, "") or (None, why), without any call."""
     found = store.stored(offer["company"], offer["key"])
     if found is None:
-        return None, "not matched yet (run match_offers)"
+        return None, "not matched yet (job-watch match)"
     reason = unusable(found, requirements, profile)
     return (None, reason) if reason else (judge_all(requirements, found["answers"], profile), "")
 

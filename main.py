@@ -1,10 +1,9 @@
-"""job-watch: opens the terminal app (Textual), keyboard only.
+"""job-watch from a checkout: the same as the job-watch command (the terminal app by default).
 
-    python main.py
-
-The collection on the command line (RSS and career sites): python -u -m scripts.collect
+    python main.py                  # the terminal app
+    python main.py collect --help   # a subcommand, as job-watch collect
 """
-from job_watch.tui.app import main
+from job_watch.cli import main
 
 if __name__ == "__main__":
     main()

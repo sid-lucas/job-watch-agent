@@ -1,4 +1,4 @@
-"""The CV and the letter of one stored offer, for the terminal app: the same steps as scripts/apply.py
+"""The CV and the letter of one stored offer, for the terminal app: the same steps as job-watch generate
 (local models only for what reads personal data; the public texts of the letter on the public chain),
 without its printing. The app never holds the profile or the catalog: they are read here."""
 from collections.abc import Callable

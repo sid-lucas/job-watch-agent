@@ -515,7 +515,7 @@ def test_main_runs_the_whole_career_site_pipeline(site, tmp_path, monkeypatch, c
     Real browser on the trap site; fake agent (one observation) and fake LLM answers."""
     import json
     import sqlite3
-    from scripts import collect as entry
+    from job_watch.cli import collect as entry
     from job_watch import config
     from job_watch.list_agent import collect, detail, extraction
     from job_watch.list_agent.extraction import ChunkOffer, ChunkOffers

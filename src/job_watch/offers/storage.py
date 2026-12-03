@@ -10,7 +10,7 @@ from collections.abc import Callable
 from job_watch import config
 
 # Triage and raw criteria answers stored with an offer, so that the score can be computed again
-# without any LLM call (scripts/rescore.py). Raw requirements of the ad (matching, brick 1), stored
+# without any LLM call (job-watch rescore). Raw requirements of the ad (matching, brick 1), stored
 # so that they are never extracted twice. JSON columns hold lists (criteria_answers: null when every
 # model failed; ad_requirements: null when not extracted).
 FACT_COLUMNS = {
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS offers (
     fetched     TEXT,
     score       INTEGER,
     reasons     TEXT,              -- JSON list: bonuses with their points, or the dealbreakers that rejected it
-    status      TEXT,              -- "new" (kept) or "rejected", recomputed by scripts/rescore.py
+    status      TEXT,              -- "new" (kept) or "rejected", recomputed by job-watch rescore
     {", ".join(f"{name} {kind}" for name, kind in FACT_COLUMNS.items())},
     PRIMARY KEY (company, key)
 )
@@ -73,7 +73,7 @@ def _row(offer: dict) -> tuple:
 
 
 def row_to_offer(row: sqlite3.Row) -> dict:
-    """A stored offer as a dict, JSON columns decoded (for scripts/rescore.py)."""
+    """A stored offer as a dict, JSON columns decoded (for job-watch rescore)."""
     offer = dict(row)
     for name in JSON_COLUMNS:
         if name in offer:
@@ -134,7 +134,7 @@ def _read_only() -> sqlite3.Connection | None:
 def kept_offers(company: str | None = None, min_score: int | None = None,
                 source: str | None = None) -> list[dict]:
     """Kept offers of the whole database (config.DB_PATH), best score first, then the most recently
-    first seen, read only. "id": the SQLite rowid (scripts/match_offers.py --offer-id).
+    first seen, read only. "id": the SQLite rowid (job-watch match --offer-id).
     company is matched without case; source exactly ("career_site", or an RSS source name)."""
     conn = _read_only()
     if conn is None:

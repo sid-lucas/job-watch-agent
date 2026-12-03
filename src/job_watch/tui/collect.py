@@ -1,4 +1,4 @@
-"""The Collect tab: the collection of scripts/collect.py (RSS feeds, career sites), the sources and the
+"""The Collect tab: the collection of job-watch collect (RSS feeds, career sites), the sources and the
 companies ticked here (in memory only); one row per feed and company; stopped after the current company
 on request, what was collected is still saved. Written to the run journal (public run information),
 which is closed at its end. Also: Add a company (a), Check all links (k).

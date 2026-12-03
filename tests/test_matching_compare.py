@@ -1,4 +1,4 @@
-"""Matching brick 2: requirements compared with the fictitious profile (tests/fixtures/profile_example.md).
+"""Matching brick 2: requirements compared with the fictitious profile (examples/profile_example.md).
 
 No LLM: fake local models. Rules of the code (quotes, levels, options, years), storage in
 matching.db only, and the guarantee that the profile and the matching answers never reach a cloud model.
@@ -19,6 +19,7 @@ from job_watch.matching.requirements import Requirement, Requirements
 
 PROFILE = read_profile()            # the fictitious profile (conftest)
 ROOT = config.BASE_DIR
+SRC = ROOT / "src"
 
 
 def req(label, kind="must", category="skill", options=(), min_years=None, quote="the ad"):
@@ -315,7 +316,7 @@ def test_stored_matches_are_scored_again_without_any_call(monkeypatch, tmp_path)
     expected = round(100 * (2 * 1.0 + 1 * 0.8) / 3, 1)
     assert store.scores()[("Bank", "a")][0] == expected and store.scores()[("Bank", "c")][0] == expected
     assert report.changes == [f"Bank | Job a: 50.0% -> {expected}%", f"Bank | Job c: 50.0% -> {expected}%"]
-    assert report.not_rescored == ["Bank | Job b: requirements or profile changed (run match_offers)"]
+    assert report.not_rescored == ["Bank | Job b: requirements or profile changed (job-watch match)"]
 
 
 def test_matching_db_is_refused_with_a_cloud_model_in_the_match_chain(monkeypatch, tmp_path):
@@ -365,7 +366,7 @@ class Clients:
 
 def test_the_profile_and_the_matching_answers_never_go_to_a_cloud_prompt(monkeypatch, tmp_path, capsys):
     from job_watch.offers import storage
-    from scripts import match_offers
+    from job_watch.cli import match as match_offers
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
     monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
     monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "qwen3:8b", True)])
@@ -406,14 +407,14 @@ def _imports(path: Path) -> set[str]:
 def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
     personal = ("MATCH_DB_PATH", "PROFILE_PATH", "CATALOG_PATH", "OLD_CATALOG_PATH", "CV_TEMPLATE_PATH", "TEMPLATES_DIR",
                 "APPLICATIONS_DIR", "PERSONAL_DIR")
-    for path in [*ROOT.glob("job_watch/**/*.py"), *ROOT.glob("scripts/*.py"), *ROOT.glob("evals/*.py"), ROOT / "main.py"]:
-        relative = path.relative_to(ROOT).as_posix()
+    for path in [*SRC.glob("job_watch/**/*.py"), *ROOT.glob("evals/*.py"), ROOT / "main.py"]:
+        relative = path.relative_to(SRC if path.is_relative_to(SRC) else ROOT).as_posix()
         text = path.read_text(encoding="utf-8")
         if relative.startswith(("job_watch/matching/", "job_watch/application/")) or relative == "job_watch/config.py":
             continue
         assert not any(name in text for name in personal), relative
         imports = _imports(path)
-        if relative in ("scripts/match_offers.py", "scripts/apply.py"):
+        if relative in ("job_watch/cli/match.py", "job_watch/cli/generate.py"):
             continue
         if relative == "job_watch/tui/data.py":     # the match percent only
             imports -= {"job_watch.matching.store", "job_watch.matching.store.scores",
@@ -435,7 +436,7 @@ def test_the_modules_that_read_personal_data_have_no_cloud_access():
              "job_watch.llm._client", "job_watch.llm.llm_chain", "job_watch.llm.cloud_models"}
     for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "application/catalog.py",
                  "application/cv.py", "tui/data.py", "tui/app.py", "tui/home.py", "tui/offers.py", "tui/editor.py", "tui/tabs.py", "tui/run_base.py", "tui/collect.py", "tui/match.py", "tui/generate.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_clean.py", "quota.py"):
-        imports = _imports(ROOT / "job_watch" / path)
+        imports = _imports(SRC / "job_watch" / path)
         assert not imports & cloud, path
 
 

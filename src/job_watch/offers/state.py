@@ -44,6 +44,6 @@ class JobState(TypedDict):
     # Run options
     sources: NotRequired[list[str]]         # "rss", "career_sites" (default: both)
     companies: NotRequired[list[str]]       # career sites: only these registry companies (default: all)
-    # Run options of the terminal app (none in scripts/collect.py: nothing changes there)
+    # Run options of the terminal app (none in job-watch collect: nothing changes there)
     on_step: NotRequired[Callable[[str, str, str, str], None]]   # (key, label, state, note), see nodes.step
     stop: NotRequired[Callable[[], bool]]   # True: the career sites left are skipped, the rest is saved

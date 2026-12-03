@@ -1,4 +1,4 @@
-# Exact versions tested together (app and tests), Python 3.14: pip install -r requirements.lock
+# Exact versions tested together (app and tests), Python 3.14: pip install -r requirements.lock, then pip install -e . --no-deps
 annotated-types==0.8.0
 anyio==4.16.0
 beautifulsoup4==4.15.0

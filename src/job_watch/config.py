@@ -1,8 +1,6 @@
 """Technical settings. Personal settings are in user_config.toml (see user_config.example.toml), read
 here once and given under the same names as the technical ones (config.MIN_SCORE, config.SETTINGS...)."""
-from pathlib import Path
-
-from job_watch.user_settings import config_path, load_user_config
+from job_watch.user_settings import BASE_DIR, EXAMPLES_DIR, config_path, load_user_config  # noqa: F401
 
 # Personal settings, validated at startup (a problem stops the program with a clear message)
 USER_CONFIG_PATH = config_path()
@@ -11,7 +9,6 @@ MIN_SCORE, MAX_DISPLAY = USER.min_score, USER.max_display
 
 # Paths: every data file under DATA_DIR (out of Git); personal data under PERSONAL_DIR, read and
 # written by matching/ and application/ only
-BASE_DIR = Path(__file__).parent.parent
 DATA_DIR = BASE_DIR / "data"
 PERSONAL_DIR = DATA_DIR / "personal"
 DB_PATH = DATA_DIR / "offers.db"

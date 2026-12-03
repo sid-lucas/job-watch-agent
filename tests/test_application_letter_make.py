@@ -1,4 +1,4 @@
-"""Step 3, brick 2: the whole letter (simulated models, fake Typst) and scripts/apply.py."""
+"""Step 3, brick 2: the whole letter (simulated models, fake Typst) and job-watch generate (cli/generate.py)."""
 from datetime import date
 
 import pytest
@@ -150,12 +150,12 @@ def test_cv_and_letter_share_notes_md_each_in_its_own_section(monkeypatch, out):
     assert sorted(p.name for p in out.iterdir()) == ["CV.pdf", "CV.typ", "LETTER.pdf", "LETTER.typ", "notes.md"]
 
 
-# ---------- scripts/apply.py ----------
+# ---------- job-watch generate (cli/generate.py) ----------
 
 @pytest.fixture
 def apply_offer(monkeypatch):
     """apply.py on the fictitious offer, its requirements and matching (no database)."""
-    from scripts import apply
+    from job_watch.cli import generate as apply
     monkeypatch.setattr(apply.storage, "offer_by_id", lambda offer_id: {**t.OFFER, "key": "k"})
     monkeypatch.setattr(apply, "stored_requirements", lambda offer: ["a requirement"])
     monkeypatch.setattr(apply, "stored_results", lambda offer, requirements, profile: (t.RESULTS, ""))
@@ -285,8 +285,8 @@ def test_ollama_cloud_models_are_refused_by_the_local_guard_and_ollama_down_is_c
 
 def test_an_offer_without_matching_stops_with_the_command_to_run(monkeypatch, apply_offer):
     monkeypatch.setattr(apply_offer, "stored_results", lambda offer, requirements, profile:
-                        (None, "not matched yet (run match_offers)"))
+                        (None, "not matched yet (job-watch match)"))
     monkeypatch.setattr(apply_offer, "make_letter", lambda *a, **k: pytest.fail("the letter was started"))
-    with pytest.raises(SystemExit, match="No usable matching for offer 7 .*: run first python -u -m "
-                                         "scripts.match_offers --offer-id 7"):
+    with pytest.raises(SystemExit, match="No usable matching for offer 7 .*: run first "
+                                         "job-watch match --offer-id 7"):
         apply_offer.main(["--offer-id", "7", "--letter-only", "--dry-run"])
