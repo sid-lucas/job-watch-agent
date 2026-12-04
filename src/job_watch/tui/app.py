@@ -14,7 +14,7 @@ from pathlib import Path
 from textual.app import App, SystemCommand
 from textual.binding import Binding
 
-from job_watch import checks, config, quota
+from job_watch import checks, config, llm, quota
 from job_watch.tui.data import HomeNumbers, OfferRow, files_to_edit
 from job_watch.tui.editor import edit_file
 from job_watch.tui.format import key_label
@@ -131,6 +131,7 @@ class JobWatchApp(App):
         super().__init__()
         self.selection: set[int] = set()        # offers ticked for the Generate tab (ids), in memory only
         self.working: dict[int, str] = {}       # offers an action runs on -> the column being computed
+        self.told_local: set[str] = set()       # why the local model answers, already notified in this task
         self.setup: dict | None = None          # checks.Check by name (Chromium, Ollama...), None until checked
 
     def on_mount(self) -> None:
@@ -139,6 +140,7 @@ class JobWatchApp(App):
             self.theme = config.UI_THEME_DEFAULT
         self.theme_loaded = True
         self.run_worker(self.check_setup, thread=True, group="setup")
+        self.set_interval(1, self.tell_local)
 
     def check_setup(self) -> None:
         """What the steps need outside Python (checks.py: Chromium, Ollama and its models, Typst, keys),
@@ -151,12 +153,29 @@ class JobWatchApp(App):
         if hasattr(self.screen, "task_changed"):
             self.screen.task_changed()          # its keys and reasons, and Home its setup line
 
+    def gemini_checked(self, found: dict) -> None:
+        """The Gemini key tested again (start of a collection): Home and the badge follow."""
+        self.setup = {**(self.setup or {}), **found}
+
+    def tell_local(self) -> None:
+        """One notification per task and cause when the local model starts to answer in place of Gemini."""
+        local = quota.local_now()
+        if local and local[1] not in self.told_local:
+            self.told_local.add(local[1])
+            self.notify(f"{local[1]}: the local model {local[0]} answers instead, slower.", severity="warning",
+                        timeout=10, markup=False)
+
     def set_task(self, task: str | None, total: int = 0) -> None:
         """A long task starts (its kind and number of items) or ends (None): the tab shown updates its
         greyed keys and its reason at once; the others when they are shown again. The Gemini model
-        "used now" is forgotten: the badge shows the next request of the task, or the chain."""
+        "used now" is forgotten: the badge shows the next request of the task, or the chain. At a start, the
+        Gemini models skipped in the task before are tried again."""
         self.task, self.task_done, self.task_total = task, 0, total
+        self.tell_local()                       # a task shorter than the interval says it too
         quota.forget_current()
+        if task:
+            llm.new_task()
+            self.told_local.clear()
         if hasattr(self.screen, "task_changed"):
             self.screen.task_changed()
 

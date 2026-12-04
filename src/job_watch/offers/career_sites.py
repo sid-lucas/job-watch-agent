@@ -8,6 +8,8 @@ title, company and location.
 
 A company that fails is logged and skipped: the others are still collected. Nothing is
 written here: save_results stores the offers and listed_offers together, at the end.
+When only the local model is left (Gemini key refused, quota spent...), the run stops after the
+current company, unless the user allowed the local model (llm.stop_cause).
 """
 import difflib
 import sqlite3
@@ -19,6 +21,7 @@ from job_watch.list_agent.collect import CompanyCollection, DetailCollection, co
 from job_watch.list_agent.detail import plan_details
 from job_watch.list_agent.extraction import CheckedOffer
 from job_watch.offers.ad_text import SKIPPED_WORDS, page_note
+from job_watch.llm import stop_cause
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
 from job_watch.offers.listed import connect as connect_listed, stored_asked
@@ -183,9 +186,14 @@ def fetch_career_sites(state: JobState) -> dict:
         say(f"  not collected: {line}")
     fetched = datetime.now(timezone.utc).isoformat()
     collections = list(state.get("collections", []))
-    conn = connect_listed()
+    conn, left = connect_listed(), []
     try:
         for number, (company, url) in enumerate(companies, 1):
+            if cause := stop_cause():
+                left += [name for name, _ in companies[number - 1:]]
+                say(f"  stopped, only the local model is left ({cause}): "
+                    f"{len(companies) - number + 1} companies left for the next run")
+                break
             if state.get("stop") and state["stop"]():
                 say(f"  stopped: {len(companies) - number + 1} companies left for the next run")
                 break
@@ -210,10 +218,13 @@ def fetch_career_sites(state: JobState) -> dict:
                      source_counts(collection, len(found)))
                 offers += found
                 collections.append(collection)
+                if collection.deferred:
+                    left.append(company)
             except Exception as error:      # one company must not stop the others
                 failure(f"  [{number}/{len(companies)}] {company}: FAILED {type(error).__name__}: {error}")
                 step(state, key, company, "failed", f"{type(error).__name__}: {error}")
     finally:
         conn.close()
     # listed_offers is written by save_results, with the offers (one transaction)
-    return {"offers": offers, "collections": collections}
+    return {"offers": offers, "collections": collections, "companies_left": left,
+            "stopped": stop_cause() if left else ""}

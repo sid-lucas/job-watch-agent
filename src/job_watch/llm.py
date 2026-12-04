@@ -14,12 +14,14 @@ from functools import cache
 from typing import Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.exceptions import ModelAuthenticationError, ModelPermissionDeniedError, ModelRateLimitError
+from langchain_core.exceptions import (ModelAuthenticationError, ModelConnectionError, ModelPermissionDeniedError,
+                                       ModelRateLimitError)
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
 
 from job_watch import config, quota
+from job_watch import config as settings      # inside _guarded, "config" is the one of the runnable
 from job_watch.report import say
 
 
@@ -65,7 +67,8 @@ class _CallCounter(BaseCallbackHandler):
     def on_llm_error(self, error, **kwargs) -> None:
         with _calls_lock:
             _calls[f"{self.name} failed"] += 1
-        self._gemini_request()
+        if not gemini_down(error):              # a refused key or no network: nothing spent on the quota
+            self._gemini_request()
 
 
 # ---------- rate limits and quotas ----------
@@ -74,14 +77,21 @@ RATE_LIMIT_RETRIES = 2          # new attempts on the same model after a per-min
 RATE_LIMIT_MAX_WAIT = 60        # seconds; a longer retry delay is not waited for (next model instead)
 RATE_LIMIT_DEFAULT_WAIT = 20    # seconds, when the error gives no retry delay
 
-# Models skipped for the rest of the process: daily (or monthly) quota spent, key refused,
-# or a 429 that could not be read and came back after one retry
+# Models skipped for the rest of the task (new_task): daily (or monthly) quota spent, model refused,
+# overloaded, or a 429 that could not be read and came back after one retry. ALL_GEMINI: every Gemini
+# model at once (key refused, region, network)
 _unavailable: dict[str, str] = {}
+ALL_GEMINI = "gemini:*"
+NETWORK_WAIT = 10               # seconds before the one new attempt after a network error
+# Why Gemini does not answer, as said to the user
+CAUSES = {"no key": "no Gemini key", "key": "Gemini key refused", "region": "Gemini not available in this region",
+          "network": "Gemini not reachable (network)", "daily": "Gemini daily quota spent",
+          "unknown_quota": "Gemini quota reached", "auth": "Gemini model refused", "overloaded": "Gemini overloaded"}
 _sleep = time.sleep             # replaced in tests
 
 FailureKind = Literal["per_minute", "daily", "unknown_quota", "auth", "overloaded", "other"]
 
-# A model overloaded (503, 504) this many times in a run is skipped for the rest of it
+# A model overloaded (503, 504) this many times in a task is skipped for the rest of it
 OVERLOADED_SKIP_AFTER = 2
 _overloaded: Counter[str] = Counter()
 
@@ -104,6 +114,48 @@ class ModelSkipped(Exception):
     """Raised instead of calling a model already unavailable; the fallback takes the call."""
 
 
+task_counts: Counter[str] = Counter()       # what a module limits per task (offers/scoring.py)
+_local_allowed = False                      # the user lets a collection go on with the local model only
+
+
+def new_task() -> None:
+    """A task of the app starts (a collection, a match, one action): the models skipped are tried again.
+    A command is one task: nothing to reset."""
+    global _local_allowed
+    with _calls_lock:
+        _unavailable.clear()
+        _overloaded.clear()
+        _told.clear()
+        task_counts.clear()
+        _local_allowed = False
+
+
+def allow_local() -> None:
+    """The collection of this task goes on when only local models are left (--continue-local, [l] in the app)."""
+    global _local_allowed
+    _local_allowed = True
+
+
+def local_allowed() -> bool:
+    return _local_allowed
+
+
+def gemini_off(cause: str) -> None:
+    """Every Gemini model is skipped for the rest of the task (cause: a key of CAUSES)."""
+    with _calls_lock:
+        _unavailable[ALL_GEMINI] = cause
+
+
+def _skip_cause(name: str) -> str:
+    """Why a model is not called now (a key of CAUSES), "" when it can be."""
+    if name.startswith("gemini:"):
+        if not os.environ.get("GEMINI_API_KEY", "").strip():
+            return "no key"
+        if ALL_GEMINI in _unavailable:
+            return _unavailable[ALL_GEMINI]
+    return _unavailable.get(name, "")
+
+
 def _error_chain(error: BaseException):
     """The error and its causes (provider errors are wrapped by the LangChain clients)."""
     seen = set()
@@ -111,6 +163,28 @@ def _error_chain(error: BaseException):
         seen.add(id(error))
         yield error
         error = error.__cause__ or error.__context__
+
+
+_KEY_REFUSED = re.compile(r"API_KEY_INVALID|API_KEY_EXPIRED|API key (?:not valid|expired)|reported as leaked"
+                          r"|API_KEY_SERVICE_BLOCKED|SERVICE_DISABLED|CONSUMER_SUSPENDED", re.IGNORECASE)
+
+
+def gemini_down(error: BaseException) -> str:
+    """A failure that concerns every Gemini model, not this one only: "key" (Google answers 400 to an
+    invalid key, not 401), "region" or "network"; "" for any other failure."""
+    chain = list(_error_chain(error))
+    if any(isinstance(e, ModelAuthenticationError) for e in chain):
+        return "key"
+    # The words are read in an answer 400 or 403 of Google only, never in an error that quotes a web page
+    refused = " ".join(str(e) for e in chain if getattr(e, "code", None) in (400, 403))
+    if _KEY_REFUSED.search(refused):
+        return "key"
+    if "location is not supported" in refused:
+        return "region"
+    if any(isinstance(e, (ConnectionError, ModelConnectionError)) or type(e).__name__ in ("ConnectError", "ConnectTimeout")
+           for e in chain):
+        return "network"
+    return ""
 
 
 def _quota_ids(error: BaseException) -> list[str]:
@@ -186,30 +260,48 @@ def _error_label(error: BaseException) -> str:
 
 
 def _guarded(name: str, runnable: Runnable) -> Runnable:
-    """One model of the chain, with the rate-limit policy of classify_failure()."""
+    """One model of the chain, with the rate-limit policy of classify_failure(). A failure that concerns
+    every Gemini model (gemini_down) skips them all for the rest of the task: at once for a refused key,
+    after one new attempt for the network."""
     shown = name.split(":", 1)[-1]
+    provider, _, model = name.partition(":")
 
-    def call(value, config):
+    def call(value, config):                        # config: the one of the runnable (settings: job_watch.config)
         attempts = 0
         log = _attempt_log.get()
         while True:
             with _calls_lock:
-                if name in _unavailable:
+                cause = _skip_cause(name)
+                if cause:
                     _calls[f"{name} skipped"] += 1
-                    if log:
-                        log(f"{shown} skipped ({_unavailable[name]} for this run)")
-                    raise ModelSkipped(f"{name} unavailable for this run ({_unavailable[name]})")
+            if cause:
+                if log:
+                    log(f"{shown} skipped ({cause} for this run)")
+                raise ModelSkipped(f"{name} unavailable for this run ({cause})")
             if log:
                 log(f"trying {shown}...")
-            provider, _, model = name.partition(":")
             if provider == "gemini":
                 quota.using(model)                  # the model "used now", shown by the app
+            elif provider in settings.LOCAL_PROVIDERS:
+                local_takes_over(model)
             start = time.monotonic()
             try:
                 result = runnable.invoke(value, config)
             except Exception as error:
                 kind, delay = classify_failure(error)
                 took = f"after {time.monotonic() - start:.0f}s"
+                down = gemini_down(error) if provider == "gemini" else ""
+                if down == "network" and attempts < 1:
+                    attempts += 1
+                    if log:
+                        log(f"{shown} not reachable ({_error_label(error)}), new attempt in {NETWORK_WAIT}s")
+                    _sleep(NETWORK_WAIT)
+                    continue
+                if down:
+                    gemini_off(down)
+                    if log:
+                        log(f"{shown} failed ({CAUSES[down]}) {took}: no Gemini model for this run")
+                    raise
                 if kind == "overloaded":
                     with _calls_lock:
                         _overloaded[name] += 1
@@ -234,6 +326,8 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                 continue
             if log:
                 log(f"{shown} done in {time.monotonic() - start:.0f}s")
+            if provider == "gemini":
+                quota.gemini_answered()
             return result
 
     return RunnableLambda(call, name=f"guarded[{name}]")
@@ -249,6 +343,18 @@ def model_calls() -> dict[str, int]:
     """Calls answered and failed per model since the start of the process (a copy)."""
     with _calls_lock:
         return dict(_calls)
+
+
+def calls_line(before: dict[str, int]) -> str:
+    """The calls of a run per model, for its log: "LLM calls: gemini:a 40 (2 failed), ollama:b 3"."""
+    calls = calls_since(before)
+    names = list(dict.fromkeys(name.split(" ")[0] for name in calls))
+    parts = []
+    for name in names:
+        extra = ", ".join(f"{calls[f'{name} {what}']} {what}" for what in ("failed", "waited", "skipped")
+                          if f"{name} {what}" in calls)
+        parts.append(f"{name} {calls.get(name, 0)}" + (f" ({extra})" if extra else ""))
+    return "LLM calls: " + (", ".join(parts) or "none")
 
 
 def calls_since(before: dict[str, int]) -> dict[str, int]:
@@ -302,9 +408,46 @@ def cloud_models(chain: list[tuple[str, str, bool]] | None = None) -> tuple[tupl
 
 def only_local_left(chain: list[tuple[str, str, bool]] | None = None) -> bool:
     """True when every cloud model of the chain (config.PUBLIC_CHAIN by default) is skipped for the
-    rest of the run (daily quota spent, key refused): only local models can still answer."""
+    rest of the task (no key, key refused, daily quota spent...): only local models can still answer."""
     with _calls_lock:
-        return all(f"{p}:{m}" in _unavailable for p, m in cloud_models(chain))
+        return all(_skip_cause(f"{p}:{m}") for p, m in cloud_models(chain))
+
+
+def _local_by_choice(chain: list[tuple[str, str, bool]] | None) -> bool:
+    """A chain with no cloud model enabled in the settings: the local model replaces nothing."""
+    return all(p in config.LOCAL_PROVIDERS for p, _, enabled in (config.PUBLIC_CHAIN if chain is None else chain) if enabled)
+
+
+def local_only_cause(chain: list[tuple[str, str, bool]] | None = None) -> str:
+    """Why only local models are left, as said to the user ("Gemini key refused"), "" while a cloud
+    model can still answer, or when the chain holds local models only."""
+    if _local_by_choice(chain):
+        return ""
+    with _calls_lock:
+        causes = [_skip_cause(f"{p}:{m}") for p, m in cloud_models(chain)]
+    if not causes:
+        return f"LLM_ONLY={os.environ.get('LLM_ONLY')} is set"
+    return ", ".join(dict.fromkeys(CAUSES[cause] for cause in causes)) if all(causes) else ""
+
+
+def stop_cause() -> str:
+    """Why a collection stops here: only local models are left and the user did not allow them ("" to go on)."""
+    return "" if _local_allowed else local_only_cause()
+
+
+_told: set[str] = set()         # causes of the local model already written in the log of this task
+
+
+def local_takes_over(model: str, chain: list[tuple[str, str, bool]] | None = None) -> None:
+    """The local model answers a call on public data in place of Gemini: kept for the app (quota.local_now)
+    and written once per cause in the log of the run. Nothing for a chain of local models only."""
+    if _local_by_choice(chain):
+        return
+    why = local_only_cause(chain) or "no Gemini model answered this call"
+    quota.using_local(model, why)
+    if why not in _told:
+        _told.add(why)
+        say(f"  Local model {model} used instead of Gemini, slower: {why}")
 
 
 @cache
@@ -313,11 +456,19 @@ def structured_llm(schema, models: tuple[tuple[str, str], ...] | None = None, ti
     """Models of the chain (or the given models), each returning the Pydantic schema, tried in
     order with the rate-limit policy. timeout: seconds per request of the cloud models (None: default).
     temperature: None for the default of each provider."""
-    def client(provider, model):
-        options = {k: v for k, v in (("timeout", timeout), ("temperature", temperature)) if v is not None}
-        return _client(provider, model, **options)
-    return _chain([(f"{provider}:{model}", client(provider, model).with_structured_output(schema))
+    options = {k: v for k, v in (("timeout", timeout), ("temperature", temperature)) if v is not None}
+    return _chain([(f"{provider}:{model}", _built(provider, model, options, lambda c: c.with_structured_output(schema)))
                    for provider, model in (models or llm_chain())])
+
+
+def _built(provider: str, model: str, options: dict, use: Callable) -> Runnable:
+    """The client of one model of a chain, ready to call. Without a Gemini key its client cannot even be
+    built: a stand-in, that _guarded never calls (the model is skipped), keeps the rest of the chain."""
+    if _skip_cause(f"{provider}:{model}") == "no key":
+        def no_client(value):
+            raise ModelSkipped(f"{provider}:{model}: no key when the chain was built")
+        return RunnableLambda(no_client)
+    return use(_client(provider, model, **options))
 
 
 @cache
@@ -327,7 +478,7 @@ def tool_llm(tools: tuple, models: tuple[tuple[str, str], ...] | None = None):
     Binding is done per model before the fallbacks are chained: a fallback model receives
     the same tool schemas. The answer is an AIMessage; its tool_calls are requests only.
     """
-    return _chain([(f"{provider}:{model}", _client(provider, model).bind_tools(list(tools)))
+    return _chain([(f"{provider}:{model}", _built(provider, model, {}, lambda c: c.bind_tools(list(tools))))
                    for provider, model in (models or llm_chain())])
 
 

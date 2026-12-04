@@ -183,3 +183,54 @@ def test_home_is_ready_without_the_optional_serper_key_and_says_what_it_is_for(d
             assert "Setup                           ready" in home and "something is missing" not in home
             assert "serper: missing: used for adding a company → add SERPER_API_KEY=..." in home
     asyncio.run(run())
+
+
+# ---------- the Gemini key, tested with the list of Google's models ----------
+
+@pytest.mark.parametrize("status, body, ok, detail, cause", [
+    (200, "{}", True, "accepted by Google", ""),
+    (400, "API key not valid", False, "refused by Google", "key"),
+    (403, "reported as leaked", False, "refused by Google", "key"),
+    (400, "User location is not supported for the API use.", False, "Gemini not available in this region", "region"),
+    (503, "busy", True, "set, not tested (Google answered 503)", "")])
+def test_the_gemini_key_is_tested_without_any_generation(monkeypatch, status, body, ok, detail, cause):
+    asked = []
+
+    def get(url, headers, timeout):
+        asked.append((url, headers))
+        return checks.httpx.Response(status, text=body)
+    monkeypatch.setattr(checks.httpx, "get", get)
+    check = checks.gemini()
+    assert (check.ok, check.detail, check.cause) == (ok, detail, cause)
+    (url, headers), = asked
+    assert url == checks.GEMINI_MODELS_URL and "generate" not in url.replace("generativelanguage", "")
+    assert headers == {"x-goog-api-key": "key-of-the-tests"} and "key-of-the-tests" not in url + str(check)
+
+
+def test_the_gemini_key_without_network_or_not_used(monkeypatch):
+    from job_watch import llm
+
+    def failing(error):
+        def get(*args, **kwargs):
+            raise error
+        return get
+    monkeypatch.setattr(checks.httpx, "get", failing(checks.httpx.ConnectError("refused")))
+    check = checks.gemini()
+    assert not check.ok and check.detail == "not tested: Google is not reachable"
+    checks.skip_gemini({"gemini": check})
+    assert llm.stop_cause() == "Gemini not reachable (network)"
+    monkeypatch.setattr(checks.httpx, "get", failing(checks.httpx.ReadTimeout("slow")))
+    assert checks.gemini().ok and checks.gemini().detail == "set, not tested (ReadTimeout)"
+    monkeypatch.setenv("LLM_ONLY", "ollama")
+    assert checks.gemini().detail == "not used: LLM_ONLY=ollama is set in the environment"
+    monkeypatch.delenv("GEMINI_API_KEY")
+    assert checks.gemini().cause == "no key"
+
+
+def test_doctor_says_that_a_collection_stops_without_gemini(chains, monkeypatch, capsys):
+    from job_watch.cli import doctor
+    monkeypatch.setattr(checks, "_probe", fake({"gemini": ("refused by Google", "check GEMINI_API_KEY")}))
+    doctor.main([])
+    out = capsys.readouterr().out
+    assert "stops without Gemini (--continue-local: local model, slow)" in out
+    assert "✓ Match                           ready (without gemini)" in out

@@ -62,7 +62,9 @@ def quota_tone(count: int, limit: int | None) -> str | None:
 class GeminiBadge(Static):
     """At the right of the tab bar, on every tab: the Gemini model used now (during a task), or the
     first of the tab's chain that still has quota, with its requests of today ("Gemini 3.5-lite
-    14/500"). Read again every second; hidden without a Gemini model in the chain."""
+    14/500"). "Local, no Gemini" in the warning color while the local model answers instead, or when the
+    check of the key failed (Home says why). Read again every second; hidden without a Gemini model in
+    the chain."""
 
     def on_mount(self) -> None:
         self.draw()
@@ -73,6 +75,10 @@ class GeminiBadge(Static):
         found = quota.active_model(chain)
         self.display = found is not None
         if found is None:
+            return
+        checked = (getattr(self.app, "setup", None) or {}).get("gemini")
+        if quota.local_now() or (checked is not None and not checked.ok):
+            self.update(Text("Local, no Gemini", style=tone(self.app, "warning")))
             return
         model, count, limit = found
         text = Text("Gemini ", style=tone(self.app, "foreground-muted", "dim"))
@@ -92,7 +98,8 @@ def blocked_reason(task: str | None, own: str = "") -> str:
 
 class TaskBar(Static):
     """The long task running, at the bottom of every tab: the loading indicator, what it does, how far
-    ("⠋ Collecting… 4/18"); nothing while no task runs. Reads the app state at each frame."""
+    ("⠋ Collecting… 4/18"), and why it is slow when the local model answers in place of Gemini; nothing
+    while no task runs. Reads the app state at each frame."""
 
     def on_mount(self) -> None:
         self.tick = 0
@@ -108,6 +115,8 @@ class TaskBar(Static):
         done, total = getattr(self.app, "task_done", 0), getattr(self.app, "task_total", 0)
         text = Text(SPINNER[self.tick % len(SPINNER)], style=tone(self.app, "accent"))
         text.append(f" {TASKS[task][0]}… {done}/{total}" if total else f" {TASKS[task][0]}…")
+        if local := quota.local_now():
+            text.append(f"  local model ({local[1]}), slow", style=tone(self.app, "warning"))
         self.update(text)
 
 

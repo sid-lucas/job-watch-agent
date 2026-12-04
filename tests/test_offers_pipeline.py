@@ -411,7 +411,6 @@ def only_local(monkeypatch):
     """Every cloud model skipped for the run: LOCAL_ONLY_MAX_CRITERIA offers are still asked."""
     from job_watch.offers import scoring
     monkeypatch.setattr(scoring, "only_local_left", lambda: True)
-    monkeypatch.setattr(scoring, "_local_only", {"asked": 0})
     monkeypatch.setattr(config, "LOCAL_ONLY_MAX_CRITERIA", 1)
 
 
@@ -580,3 +579,58 @@ def test_an_offer_stored_without_domain_is_kept_not_rejected_for_an_empty_domain
     stored = storage.kept_offers()[0]
     assert stored["domain"] == ""
     assert offer_verdict(stored) is None                                                  # not scored: not rejected
+
+
+# ---------- only the local model left during a collection ----------
+
+@pytest.fixture
+def three_sites(monkeypatch):
+    """Three companies; Gemini is lost while the first one is read."""
+    from types import SimpleNamespace
+    from job_watch import llm
+    from job_watch.offers import career_sites
+    config.REGISTRY_PATH.write_text(json.dumps({name: {"status": "ok", "jobs_url": f"https://{name.lower()}.example"}
+                                                for name in ("Bank", "Watch", "Lab")}))
+    read = []
+
+    def collect_company(company, url, conn, log):
+        read.append(company)
+        llm.gemini_off("key")
+        return collection(company, [])
+    monkeypatch.setattr(career_sites, "collect_company", collect_company)
+    monkeypatch.setattr(career_sites, "collect_details",
+                        lambda c, log: SimpleNamespace(details=[], deferred=[], skipped=[], refused_pages=[], texts={}))
+    return read
+
+
+def test_a_collection_stops_after_the_current_company_without_gemini(three_sites, capsys):
+    from job_watch.offers import career_sites, nodes
+    result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})
+    assert three_sites == ["Bank"] and len(result["collections"]) == 1           # what was read is saved
+    assert (result["stopped"], result["companies_left"]) == ("Gemini key refused", ["Watch", "Lab"])
+    assert "stopped, only the local model is left (Gemini key refused): 2 companies left" in capsys.readouterr().out
+    assert nodes.fetch_missing_ads({"offers": []}) == {}                          # its criteria need an LLM too
+    assert "fetch_missing_ads: skipped" in capsys.readouterr().out
+
+
+def test_a_collection_goes_on_with_the_local_model_when_allowed(three_sites, criteria, monkeypatch):
+    from job_watch import llm
+    from job_watch.offers import career_sites
+    from job_watch.offers.nodes import score_offers
+    llm.allow_local()
+    result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})
+    assert three_sites == ["Bank", "Watch", "Lab"] and (result["stopped"], result["companies_left"]) == ("", [])
+    monkeypatch.setattr(config, "LOCAL_ONLY_MAX_CRITERIA", 1)
+    offers = [{**rss_offer(f"https://rss.example/{n}", f"Analyst {n}"), "domain": "Technology/IT"} for n in range(3)]
+    scored = score_offers({"offers": offers})
+    assert len(scored["offers"]) == 3 and scored["stopped"] == ""                 # no offer deferred
+
+
+def test_the_command_says_why_it_stopped_and_how_to_go_on(three_sites, capsys):
+    from job_watch.cli import collect
+    collect.main(["--sources", "career_sites"])
+    out = capsys.readouterr().out
+    assert "\nLLM calls: " in out and "Stopped: Gemini key refused." in out and "--continue-local" in out
+    three_sites.clear()
+    collect.main(["--sources", "career_sites", "--continue-local"])
+    assert three_sites == ["Bank", "Watch", "Lab"] and "Stopped" not in capsys.readouterr().out

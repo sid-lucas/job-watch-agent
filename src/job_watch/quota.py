@@ -16,6 +16,7 @@ from job_watch import config
 PACIFIC = ZoneInfo("America/Los_Angeles")
 _lock = threading.Lock()
 _current: str | None = None     # the Gemini model of the request in progress in this process, if any
+_local: tuple[str, str] | None = None   # (local model, why) while it answers in place of Gemini
 
 
 def pacific_day(now: datetime | None = None) -> str:
@@ -68,10 +69,26 @@ def using(model: str) -> None:
     _current = model
 
 
+def using_local(model: str, why: str) -> None:
+    """The local model answers in place of Gemini (llm.local_takes_over): said by the app until Gemini answers."""
+    global _local
+    _local = (model, why)
+
+
+def gemini_answered() -> None:
+    global _local
+    _local = None
+
+
+def local_now() -> tuple[str, str] | None:
+    """(local model, why) while the local model answers in place of Gemini in this task, else None."""
+    return _local
+
+
 def forget_current() -> None:
     """A task of the app starts or ends: no model is used now until the next request."""
-    global _current
-    _current = None
+    global _current, _local
+    _current = _local = None
 
 
 def short_name(model: str) -> str:

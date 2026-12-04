@@ -1,7 +1,7 @@
 """The Collect tab: the collection of job-watch collect (RSS feeds, career sites), the sources and the
 companies ticked here (in memory only); one row per feed and company; stopped after the current company
 on request, what was collected is still saved. Written to the run journal (public run information),
-which is closed at its end. Also: Add a company (a), Check all links (k).
+which is closed at its end. Stopped too when only the local model is left; l then goes on with it. Also: Add a company (a), Check all links (k).
 """
 import time
 
@@ -11,7 +11,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import Checkbox, Static
 
-from job_watch import checks, config, report
+from job_watch import checks, config, llm, report
 from job_watch.offers.career_sites import registry_companies
 from job_watch.offers.graph import build_graph, planned_steps
 from job_watch.registry.store import load_registry
@@ -82,16 +82,18 @@ class CollectScreen(RunScreen):
     BINDINGS = [Binding("c", "collect", "Collect"), Binding("r", "rss", "RSS"),
                 Binding("w", "sites", "Career sites"), Binding("o", "companies", "Companies"),
                 Binding("a", "add", "Add a company"), Binding("k", "links", "Check all links"),
-                Binding("s", "stop", "Stop after this one")]
+                Binding("l", "local", "Continue locally"), Binding("s", "stop", "Stop after this one")]
 
     def __init__(self):
         super().__init__()
         self.unticked: set[str] = set()         # companies left out of the next collection (in memory)
         self.steps: dict[str, dict] = {}        # each step by key: label, status, note, start, seconds
         self.finished_steps: list[str] = []     # finished keys, in order
+        # What is left of a collection stopped without Gemini: (sources, companies), for l
+        self.left: tuple[list[str], list[str]] | None = None
 
     def reset(self) -> None:
-        self.current, self.steps, self.finished_steps = None, {}, []
+        self.current, self.steps, self.finished_steps, self.left = None, {}, [], None
         self.query_one("#run-summary", Static).update("")
         if self.app.task != "links":
             self.query_one("#run-results", OfferTable).full_widths = False
@@ -133,6 +135,8 @@ class CollectScreen(RunScreen):
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         if action == "add" and self.add_reason():
             return None
+        if action == "local":                   # in the footer only after a collection stopped without Gemini
+            return self.left is not None and not self.app.task
         return super().check_action(action, parameters)
 
     def key_reason(self, key: str) -> str:
@@ -194,6 +198,14 @@ class CollectScreen(RunScreen):
         self.start(planned_steps(sources, companies), f"Collecting from {label}...",
                    lambda: self.worker(sources, companies))
 
+    def action_local(self) -> None:
+        """l: what is left of the collection stopped without Gemini, with the local model."""
+        if self.app.task or self.left is None:
+            return
+        sources, companies = self.left
+        self.start(planned_steps(sources, companies), "Collecting what is left with the local model (slow)...",
+                   lambda: self.worker(sources, companies, local=True))
+
     def action_links(self) -> None:
         """k: check the link of every active offer (closed when its page is gone), the longest ago first."""
         if self.app.task:
@@ -253,19 +265,30 @@ class CollectScreen(RunScreen):
         ended = "Done" if every and not error else "Stopped"
         self.query_one("#run-summary", Static).update(Text(f"{ended}: {counts}"))
 
-    def worker(self, sources: list[str], companies: list[str] | None) -> None:
+    def worker(self, sources: list[str], companies: list[str] | None, local: bool = False) -> None:
+        """local: go on when only the local model is left."""
         call = self.app.call_from_thread
         report.open_log()
         report.note(f"run: terminal app, collect --sources {','.join(sources)}"
-                    + (f" --companies {','.join(companies)}" if companies is not None else ""))
+                    + (f" --companies {','.join(companies)}" if companies is not None else "")
+                    + (" --continue-local" if local else ""))
         state = {"offers": [], "sources": sources, "stop": self.stop_requested.is_set,
                  "on_step": lambda *event: call(self.step_event, *event)}
         if companies is not None:
             state["companies"] = companies
+        before = llm.model_calls()
         try:
+            found = checks.run(["gemini"])
+            call(self.app.gemini_checked, found)
+            checks.skip_gemini(found)
+            if local:
+                llm.allow_local()
             with report.echo_to(lambda line: call(self.add_line, line)):
                 result = build_graph().invoke(state)
-            call(self.finished, result, "")
+            report.note(llm.calls_line(before))
+            if result.get("stopped"):
+                report.note(f"stopped: {result['stopped']}")
+            call(self.finished, result, "", sources)
         except (Exception, SystemExit) as error:
             call(self.finished, None, f"{type(error).__name__}: {error}")
         finally:
@@ -291,7 +314,7 @@ class CollectScreen(RunScreen):
             self.advance()
         self.draw_results()
 
-    def finished(self, result: dict | None, error: str) -> None:
+    def finished(self, result: dict | None, error: str, sources: list[str] = ()) -> None:
         """Each source row says where its offers went once saved, the summary under the table adds them
         up; the progress line says how the run ended."""
         summary = ""
@@ -307,13 +330,19 @@ class CollectScreen(RunScreen):
             new = [o for o in result.get("offers", []) if (o["company"], o["key"]) in new_keys]
             scored = sum(o.get("status") == "new" for o in new)
             summary = where_offers_go(total_counts([counts for counts, _ in saved]), (scored, len(new) - scored))
+        no_gemini = result.get("stopped", "") if result is not None else ""
+        if no_gemini:
+            companies = result.get("companies_left", [])
+            self.left = ([s for s in sources if s != "career_sites" or companies], companies)
         if error:
             self.end(f"Stopped: {error}")
+        elif no_gemini:
+            self.end(f"Stopped: {no_gemini}. [l] Continue with the local model (slow)")
         elif self.stop_requested.is_set():
             self.end("Stopped after the current company: the companies left wait for the next run.")
         else:
             self.end("Done.")
-        ended = "Done" if not error and not self.stop_requested.is_set() else "Stopped"
+        ended = "Done" if not error and not no_gemini and not self.stop_requested.is_set() else "Stopped"
         self.query_one("#run-summary", Static).update(Text(f"{ended}: {summary}") if summary else "")
 
     def current_start(self) -> float:

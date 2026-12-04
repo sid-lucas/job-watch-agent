@@ -30,6 +30,9 @@ from job_watch import checks  # noqa: E402
 
 # Nothing outside Python is checked in the tests (Chromium, Ollama, Typst, keys): every check is ok,
 # unless a test replaces checks._probe (tests/test_checks.py)
+# (and a fake Gemini key: without one the Gemini models are skipped; no request can be made with it)
+os.environ["GEMINI_API_KEY"] = "key-of-the-tests"
+os.environ.pop("LLM_ONLY", None)
 checks._probe = lambda names: {name: checks.Check(name=name, ok=True, detail="test") for name in names}
 
 _CHECKOUT = Path(__file__).resolve().parents[1]
@@ -70,6 +73,7 @@ def no_real_llm(request, monkeypatch):
     """Tests never call a real model: building an LLM client fails, unless the test is marked
     allow_llm_client (it only builds a client, never calls it). Cached chains are cleared."""
     from job_watch import llm
+    llm.new_task()
     llm.structured_llm.cache_clear()
     llm.tool_llm.cache_clear()
     if request.node.get_closest_marker("allow_llm_client") is None:

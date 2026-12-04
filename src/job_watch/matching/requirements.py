@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from job_watch import config
 from job_watch.list_agent.tools import _untrusted
 from job_watch.llm import (LocalCallFailed, attempts_logged, calls_since, cloud_models, llm_chain, local_call, model_calls,
-                           only_local_left, structured_llm)
+                           local_takes_over, only_local_left, structured_llm)
 from job_watch.offers import storage
 from job_watch.offers.ask_criteria import OfferInput, ad_text, checked_text
 from job_watch.offers.criteria import MAX_QUOTE_CHARS, _normal, cut_between_words, quote_in
@@ -449,6 +449,7 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
         log("every cloud model failed: local model")
     if not _local_models(chain):
         return Extraction(requirements=[], dropped=[], failure="error (every model failed)")
+    local_takes_over(_local_models(chain)[0][1], chain)
     try:
         reply, model = _ask_local(offer_prompt, log, chain)
     except LocalCallFailed as failure:

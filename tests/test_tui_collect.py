@@ -453,3 +453,39 @@ def test_collect_k_adds_one_row_per_link_in_the_order_they_end(databases, monkey
             assert str(collect.query_one("#run-summary").render()) == "Done: 5 checked, 2 closed, 1 unknown"
             assert str(collect.query_one("#run-now").render()) == "Done."
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("size", [(80, 24), (140, 30)])
+def test_a_collection_stopped_without_gemini_goes_on_with_l(databases, monkeypatch, size):
+    from types import SimpleNamespace
+    from job_watch import llm, quota
+    runs = []
+
+    def invoke(state):
+        runs.append((state["sources"], state.get("companies"), llm.local_allowed()))
+        if llm.local_allowed():
+            return {"offers": [], "new_offers": []}
+        llm.gemini_off("key")
+        llm.local_takes_over("gemma4:12b")
+        return {"offers": [], "new_offers": [], "stopped": llm.stop_cause(), "companies_left": ["Watch"]}
+    monkeypatch.setattr(tui_collect, "build_graph", lambda: SimpleNamespace(invoke=invoke))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=size) as pilot:
+            screen = await _collect(app, pilot)
+            assert screen.check_action("local", ()) is False                     # hidden: nothing to go on with
+            await pilot.press("l", "c")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert runs == [(["rss", "career_sites"], None, False)]
+            assert str(screen.query_one("#run-now").render()) == \
+                "Stopped: Gemini key refused. [l] Continue with the local model (slow)"
+            assert screen.check_action("local", ()) is True
+            await pilot.press("l")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert runs[1:] == [(["rss", "career_sites"], ["Watch"], True)]
+            assert str(screen.query_one("#run-now").render()) == "Done." and screen.check_action("local", ()) is False
+            assert not llm.only_local_left() and quota.local_now() is None       # tried again at each task
+    asyncio.run(run())

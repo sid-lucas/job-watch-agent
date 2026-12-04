@@ -41,6 +41,9 @@ class JobState(TypedDict):
     # Career-site collections (list_agent.collect.CompanyCollection), written to listed_offers by
     # save_results in the same transaction as the offers
     collections: NotRequired[list]
+    # Only local models left (llm.stop_cause): why the run stopped, and the companies left or partly read
+    stopped: NotRequired[str]
+    companies_left: NotRequired[list[str]]
     # Run options
     sources: NotRequired[list[str]]         # "rss", "career_sites" (default: both)
     companies: NotRequired[list[str]]       # career sites: only these registry companies (default: all)

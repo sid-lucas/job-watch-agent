@@ -1,5 +1,6 @@
 """Check what job-watch needs: the job-watch folder and its settings, Chromium, Ollama and its models,
-Typst, the API keys; then which steps can run. Starts no browser and calls no model.
+Typst, the API keys (the Gemini key is tested with Google); then which steps can run. Starts no browser
+and calls no model.
 
     job-watch doctor
 
@@ -44,6 +45,7 @@ def main(argv: list[str] | None = None) -> None:
         blocked |= bool(needed)
         state = ("blocked: " + ", ".join(c.name for c in needed) if needed
                  else "off without " + ", ".join(c.name for c in failed) + " (optional)" if failed
+                 else "stops without Gemini (--continue-local: local model, slow)" if warnings and step == "collect"
                  else "ready" + (f" (without {', '.join(c.name for c in warnings)})" if warnings else ""))
         print(f"  {'✗' if needed else '!' if failed else '✓'} {label:<32}{state}")
     if blocked:

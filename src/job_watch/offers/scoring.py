@@ -12,7 +12,8 @@ fingerprint of the questions: they are used only while the questions are the sam
 
 When only local models are left for the run (every cloud model skipped: daily quota spent, key
 refused), at most config.LOCAL_ONLY_MAX_CRITERIA offers are still asked; the others are deferred:
-they are not stored, so they stay new and are asked on the next run.
+they are not stored, so they stay new and are asked on the next run. No limit when the user chose to
+go on with the local model (llm.allow_local).
 """
 import time
 from collections.abc import Callable
@@ -21,7 +22,7 @@ from datetime import date, datetime
 from pydantic import BaseModel
 
 from job_watch import config
-from job_watch.llm import calls_since, model_calls, only_local_left
+from job_watch.llm import calls_since, local_allowed, model_calls, only_local_left, task_counts
 from job_watch.offers.ask_criteria import OfferInput, answer_offer, check_offer
 from job_watch.offers.criteria import Answer, Verdict, judge
 from job_watch.offers.dates import posted_in_text
@@ -47,7 +48,7 @@ def domain_rejection(domain: str | None) -> Verdict | None:
     return Verdict(status="rejected", score=0, reasons=[f"rejected: domain not kept | {domain!r}"])
 
 
-_local_only = {"asked": 0}     # offers asked during the run while only local models were left
+LOCAL_ONLY = "criteria, local only"     # llm.task_counts: offers asked while only local models were left
 
 
 def ask(query: OfferInput, full_ad: bool, log: Callable[[str], None] | None = None,
@@ -58,12 +59,12 @@ def ask(query: OfferInput, full_ad: bool, log: Callable[[str], None] | None = No
     log: optional, receives one line: progress, title, model and duration.
     """
     label = f"criteria{' ' + progress if progress else ''}: {query.title[:60]!r}"
-    if only_local_left():
-        if _local_only["asked"] >= config.LOCAL_ONLY_MAX_CRITERIA:
+    if only_local_left() and not local_allowed():
+        if task_counts[LOCAL_ONLY] >= config.LOCAL_ONLY_MAX_CRITERIA:
             if log:
                 log(f"{label} deferred to the next run (only local models left)")
             return None
-        _local_only["asked"] += 1
+        task_counts[LOCAL_ONLY] += 1
     before, start = model_calls(), time.monotonic()
     _, raw = answer_offer(config.SETTINGS, query, full_ad=full_ad)
     model = next((name for name in calls_since(before) if " " not in name), "") if raw is not None else ""

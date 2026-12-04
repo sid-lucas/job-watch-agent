@@ -27,7 +27,7 @@ from job_watch.application.letter_checks import TextCheck, Written, max_tokens, 
 from job_watch.application.letter_lang import LetterLanguage, PublicExample
 from job_watch.list_agent.tools import _untrusted
 from job_watch.llm import LocalCallFailed, attempts_logged, calls_since, cloud_models, local_call, model_calls, \
-    only_local_left, structured_llm
+    local_takes_over, only_local_left, structured_llm
 
 COMPANY, GROWTH = "COMPANY_PARAGRAPH", "GROWTH_SENTENCE"
 NAMES = {COMPANY: "company_paragraph", GROWTH: "growth_sentence"}
@@ -146,6 +146,7 @@ def ask(messages: list, number: int, log: Callable[[str], None]) -> tuple[dict, 
     local = _local_entries(chain)
     if not any(enabled for _, _, enabled in local):
         raise LocalCallFailed("no local fallback in LETTER_PUBLIC_CHAIN")
+    local_takes_over(next(model for _, model, enabled in local if enabled), chain)
     log("local call (public texts) started")
     # Without reasoning; the same context and cap as the other local call of the letter
     text, model = local_call(messages, max_tokens=max_tokens(False), timeout=config.LETTER_TIMEOUT,

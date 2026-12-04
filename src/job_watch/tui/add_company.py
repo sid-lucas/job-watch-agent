@@ -18,7 +18,7 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, Static
 
-from job_watch import report
+from job_watch import llm, report
 from job_watch.registry.add_company import AddRequest, CheckResult, check
 from job_watch.registry.careers import CareersPage, Plan, find_careers_page, plan, write
 from job_watch.registry.identify import Identified, Proposal, identify
@@ -187,6 +187,8 @@ class AddCompanyScreen(ModalScreen[str | None]):
 
     def search_web(self, registry: dict | None = None) -> None:
         registry = load_registry() if registry is None else registry
+        if not self.app.task:
+            llm.new_task()                      # the Gemini models skipped in the last task are tried again
         self.busy("Interpreting the name…")
         request = self.request
         self.run_worker(lambda: self.identify_worker(request, registry), thread=True, exclusive=True)

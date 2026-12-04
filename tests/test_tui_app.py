@@ -718,3 +718,34 @@ def test_the_tab_bar_writes_each_number_as_a_key_and_underlines_the_active_tab(d
             assert str(active.render()) == "[2] Offers" and active.has_class("-active")
             assert active.styles.text_style.underline
     asyncio.run(run())
+
+
+def test_the_app_says_when_the_local_model_answers_in_place_of_gemini(databases):
+    from job_watch import llm, quota
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            badge, bar = app.screen.query_one("#gemini-badge"), app.screen.query_one("#task-bar")
+            app.set_task("collect", 3)
+            llm.gemini_off("key")
+            llm.local_takes_over("gemma4:12b")
+            for _ in range(2):
+                app.tell_local()
+            await pilot.pause()
+            badge.draw()
+            bar.draw()
+            assert str(badge.render()) == "Local, no Gemini" and has_color(app, badge, "warning")
+            assert "Collecting… 0/3  local model (Gemini key refused), slow" in str(bar.render())
+            assert [n.message for n in app._notifications] == \
+                ["Gemini key refused: the local model gemma4:12b answers instead, slower."]      # once
+            quota.gemini_answered()
+            badge.draw()
+            assert str(badge.render()).startswith("Gemini ")
+            app.set_task(None)
+            app.setup["gemini"] = app.setup["gemini"].model_copy(update={"ok": False})
+            badge.draw()
+            assert str(badge.render()) == "Local, no Gemini"                     # the check of the key failed
+    asyncio.run(run())

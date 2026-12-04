@@ -8,17 +8,19 @@ runs as soon as what it needs is there. A missing Gemini key only warns (the cha
 model); the Serper key is optional: without it only adding a company is off (no other way to search the web).
 
 Nothing here starts a browser or calls a model: Playwright gives the path of its Chromium, Ollama the list
-of its models, the PATH the Typst CLI, the environment the keys (the .env of the job-watch folder).
+of its models, the PATH the Typst CLI, the environment the keys (the .env of the job-watch folder). The
+Gemini key is tested for real: Google lists its models with it (no generation, nothing spent on the quota).
 """
 import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
 from pydantic import BaseModel
 
 from job_watch import config, paths
-from job_watch.llm import runs_in_the_cloud
+from job_watch.llm import CAUSES, gemini_off, runs_in_the_cloud
 
 
 class Check(BaseModel):
@@ -26,6 +28,7 @@ class Check(BaseModel):
     ok: bool
     detail: str                 # what was found
     fix: str = ""               # how to fix it, when not ok
+    cause: str = ""             # Gemini only: why it cannot answer (a key of llm.CAUSES)
     optional: bool = False      # job-watch is complete without it: a warning only, never a failure of doctor
 
 
@@ -95,6 +98,52 @@ def key(which: str) -> Check:
                  fix=f"add {variable}=... to {paths.shown(paths.ENV_FILE)}", optional=which == "serper")
 
 
+GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+KEY_TEST_TIMEOUT = 5            # seconds
+
+
+def gemini() -> Check:
+    """The Gemini key is set and accepted: Google lists its models with it. An answer that says nothing
+    about the key (busy, slow) counts as ok. The key goes in a header, never in an address or a message."""
+    check = key("gemini")
+    if not check.ok:
+        return check.model_copy(update={"cause": "no key"})
+    only = os.environ.get("LLM_ONLY")
+    if only and only != "gemini":
+        return Check(name=check.name, ok=False, detail=f"not used: LLM_ONLY={only} is set in the environment",
+                     fix="run: unset LLM_ONLY")
+    try:
+        answer = httpx.get(GEMINI_MODELS_URL, timeout=KEY_TEST_TIMEOUT,
+                           headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()})
+    except httpx.ConnectError:
+        return Check(name=check.name, ok=False, detail="not tested: Google is not reachable", cause="network",
+                     fix="check the network, the proxy or the firewall")
+    except (httpx.HTTPError, ValueError) as error:      # too slow, or a key no header can hold
+        if isinstance(error, httpx.HTTPError):
+            return Check(name=check.name, ok=True, detail=f"set, not tested ({type(error).__name__})")
+        return _key_refused(check.name)
+    if "location is not supported" in answer.text:
+        return Check(name=check.name, ok=False, detail=CAUSES["region"], cause="region",
+                     fix="see https://ai.google.dev/gemini-api/docs/available-regions")
+    if answer.status_code in (400, 401, 403):
+        return _key_refused(check.name)
+    if answer.status_code != 200:
+        return Check(name=check.name, ok=True, detail=f"set, not tested (Google answered {answer.status_code})")
+    return Check(name=check.name, ok=True, detail="accepted by Google")
+
+
+def _key_refused(name: str) -> Check:
+    return Check(name=name, ok=False, detail="refused by Google", cause="key",
+                 fix=f"check GEMINI_API_KEY in {paths.shown(paths.ENV_FILE)} (https://aistudio.google.com/apikey)")
+
+
+def skip_gemini(found: dict[str, Check]) -> None:
+    """A collection starts with Gemini already known not to answer: its models are not even tried."""
+    check = found.get("gemini")
+    if check is not None and not check.ok and check.cause:
+        gemini_off(check.cause)
+
+
 def local_names(*chains: list) -> list[str]:
     """The enabled local models of chains, each once, in order."""
     names = []
@@ -151,7 +200,7 @@ def probe(names: list[str]) -> dict[str, Check]:
         found["ollama"] = server
         found.update({f"model:{c.name}": c for c in each})
     single: dict[str, Callable[[], Check]] = {"chromium": chromium, "typst": typst,
-                                              "gemini": lambda: key("gemini"), "serper": lambda: key("serper")}
+                                              "gemini": gemini, "serper": lambda: key("serper")}
     for name in names:
         if name in single:
             found[name] = single[name]()
@@ -194,8 +243,9 @@ def reason(step: str, found: dict[str, Check] | None, short: bool = False, **opt
     return f"{first.name}: {first.detail}. {first.fix[0].upper() + first.fix[1:]}{more}"
 
 
-def require(step: str, **options) -> None:
-    """Before a command-line step: a blocking problem stops it with every fix; a warning is printed."""
+def require(step: str, **options) -> dict[str, Check]:
+    """Before a command-line step: a blocking problem stops it with every fix; a warning is printed.
+    Returns the checks made."""
     blocking, warning = needs(step, **options)
     found = run(blocking + warning)
     failed, warnings = problems(step, found, **options)
@@ -204,3 +254,4 @@ def require(step: str, **options) -> None:
     if failed:
         lines = "\n".join(f"- {c.name}: {c.detail}. {c.fix}" for c in failed)
         raise SystemExit(f"Cannot start: missing for this step:\n{lines}\n(job-watch doctor shows every check)")
+    return found

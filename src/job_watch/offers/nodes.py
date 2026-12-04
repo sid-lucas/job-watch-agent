@@ -6,6 +6,7 @@ import feedparser
 from bs4 import BeautifulSoup
 
 from job_watch import config
+from job_watch.llm import stop_cause
 from job_watch.offers.criteria import Verdict
 from job_watch.offers.scoring import ask, domain_kept, offer_query, offer_verdict
 from job_watch.offers.state import JobState, Offer
@@ -162,7 +163,7 @@ def score_offers(state: JobState) -> dict:
         f"{deferred} deferred to the next run")
     step(state, "score", "Criteria", "done", f"{kept} kept, {len(scored) - kept} rejected"
          + (f", {deferred} deferred to the next run" if deferred else ""))
-    return {"offers": offers}
+    return {"offers": offers, "stopped": state.get("stopped") or (stop_cause() if deferred else "")}
 
 
 def check_links(state: JobState) -> dict:
@@ -183,7 +184,7 @@ def check_links(state: JobState) -> dict:
 def fetch_missing_ads(state: JobState) -> dict:
     """Node: the pages of MISSING_DETAILS_PER_RUN offers without ad text opened again (offers/ad_text.py;
     the closed and dismissed ones left out). Never on a collection stopped by the user."""
-    if state.get("stop") and state["stop"]():
+    if (state.get("stop") and state["stop"]()) or stop_cause():        # the criteria of a page need an LLM
         say("fetch_missing_ads: skipped (collection stopped)")
         return {}
     from job_watch.matching.links import inactive_offers     # statuses: data/personal/matching.db

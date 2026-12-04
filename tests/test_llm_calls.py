@@ -217,3 +217,100 @@ def test_a_local_call_says_what_to_run_when_ollama_or_its_model_is_missing(monke
     with pytest.raises(llm.LocalCallFailed) as raised:
         llm.local_call([("user", "x")], 10, 5, chain=[("ollama", "qwen3:8b", True)])
     assert raised.value.reason == reason
+
+
+# ---------- Gemini that cannot answer at all: key, region, network ----------
+
+def google_400(message: str, code: int = 400):
+    """What langchain_google_genai raises for a refused request: the google-genai ClientError as cause."""
+    cause = ClientError(code, {"error": {"code": code, "message": message, "status": "INVALID_ARGUMENT"}})
+    error = RuntimeError("Error calling model 'gemini-x'")
+    error.__cause__ = cause
+    return error
+
+
+INVALID_KEY = "API key not valid. Please pass a valid API key."
+
+
+@pytest.fixture
+def gemini_chain(policy, monkeypatch):
+    """Two Gemini models (the first raises the given errors) then the local one, as PUBLIC_CHAIN."""
+    monkeypatch.setattr(llm.config, "PUBLIC_CHAIN", [("gemini", "a", True), ("gemini", "b", True), ("ollama", "q", True)])
+
+    def build(errors_a, errors_b=()):
+        def model(name, errors):
+            return name, Failing(responses=[name] * 9, errors=list(errors), callbacks=[llm._CallCounter(name)])
+        return llm._chain([model("gemini:a", errors_a), model("gemini:b", errors_b), model("ollama:q", ())])
+    return build
+
+
+@pytest.mark.parametrize("error, expected", [
+    (google_400(INVALID_KEY), "key"),
+    (google_400("Your API key was reported as leaked.", 403), "key"),
+    (http_error(HttpAuthenticationError, 401, "Unauthorized"), "key"),
+    (google_400("User location is not supported for the API use."), "region"),
+    (httpx.ConnectError("connection refused"), "network"),
+    (google_400("Invalid JSON schema"), ""),
+    (ValueError(f"could not parse the answer: {INVALID_KEY}"), ""),        # words of a web page, not of Google
+    (google_429("RequestsPerDay"), ""), (TimeoutError("read timed out"), "")])
+def test_a_failure_of_every_gemini_model_is_told_from_the_others(error, expected):
+    assert llm.gemini_down(error) == expected
+
+
+def test_a_refused_key_skips_every_gemini_model_at_the_first_answer(gemini_chain, capsys):
+    from job_watch import quota
+    chain, before, counted = gemini_chain([google_400(INVALID_KEY)]), llm.model_calls(), quota.today()
+    assert [chain.invoke(v).content for v in "xy"] == ["ollama:q"] * 2
+    assert llm.calls_since(before) == {"gemini:a failed": 1, "gemini:a skipped": 1, "gemini:b skipped": 2, "ollama:q": 2}
+    assert llm.calls_line(before) == \
+        "LLM calls: gemini:a 0 (1 failed, 1 skipped), gemini:b 0 (2 skipped), ollama:q 2"
+    assert quota.today() == counted                                          # nothing spent on the quota
+    assert llm.only_local_left() and llm.stop_cause() == "Gemini key refused"
+    assert quota.local_now() == ("q", "Gemini key refused")
+    assert capsys.readouterr().out == "  Local model q used instead of Gemini, slower: Gemini key refused\n"   # once
+    llm.allow_local()
+    assert llm.stop_cause() == "" and llm.local_only_cause() == "Gemini key refused"
+
+
+def test_the_network_gets_one_new_attempt_then_every_gemini_model_is_skipped(gemini_chain, policy):
+    chain = gemini_chain([httpx.ConnectError("refused")])
+    assert chain.invoke("x").content == "gemini:a" and policy == [llm.NETWORK_WAIT]      # back after the wait
+    chain = gemini_chain([httpx.ConnectError("refused")] * 2)
+    assert chain.invoke("x").content == "ollama:q"
+    assert llm.local_only_cause() == "Gemini not reachable (network)"
+
+
+def test_a_new_task_tries_the_skipped_models_again(gemini_chain):
+    from job_watch import quota
+    chain = gemini_chain([google_429("RequestsPerDay")], [google_429("RequestsPerDay")])
+    assert chain.invoke("x").content == "ollama:q" and llm.stop_cause() == "Gemini daily quota spent"
+    llm.allow_local()
+    llm.new_task()
+    assert not llm.only_local_left() and not llm.local_allowed()
+    assert chain.invoke("x").content == "gemini:a" and quota.local_now() is None
+
+
+@pytest.mark.parametrize("key", [None, "", " "])
+def test_without_a_key_the_chain_is_built_and_the_local_model_answers(monkeypatch, policy, key):
+    from langchain_core.runnables import RunnableLambda
+    from types import SimpleNamespace
+    if key is None:
+        monkeypatch.delenv("GEMINI_API_KEY")
+    else:
+        monkeypatch.setenv("GEMINI_API_KEY", key)
+    answer = RunnableLambda(lambda value: "local")
+
+    def client(provider, model, **options):
+        assert provider == "ollama"                                          # no Gemini client without a key
+        return SimpleNamespace(with_structured_output=lambda schema: answer, bind_tools=lambda tools: answer)
+    monkeypatch.setattr(llm, "_client", client)
+    assert llm.structured_llm(dict).invoke("x") == "local" and llm.tool_llm(()).invoke("x") == "local"
+    assert llm.stop_cause() == "no Gemini key"
+
+
+def test_llm_only_is_said_but_a_chain_of_local_models_is_a_choice(monkeypatch):
+    monkeypatch.setenv("LLM_ONLY", "ollama")
+    assert llm.stop_cause() == "LLM_ONLY=ollama is set"
+    monkeypatch.delenv("LLM_ONLY")
+    monkeypatch.setattr(llm.config, "PUBLIC_CHAIN", [("gemini", "a", False), ("ollama", "q", True)])
+    assert llm.stop_cause() == ""

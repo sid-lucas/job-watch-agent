@@ -4,13 +4,17 @@ command line (the same as main.py before the terminal app).
     job-watch collect                                                  # RSS and every career site of the registry
     job-watch collect --sources rss                                    # RSS only
     job-watch collect --sources career_sites --companies "Lombard Odier,ICRC"
+    job-watch collect --continue-local                                 # go on with the local model without Gemini
     job-watch collect --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
+
+When Gemini cannot answer (key missing or refused, quota spent, network), the collection stops after the
+current company and says why; what was collected is saved. With --continue-local it goes on, much slower.
 """
 import argparse
 from collections import Counter
 from pathlib import Path
 
-from job_watch import checks, config
+from job_watch import checks, config, llm
 from job_watch.offers.display import print_offer
 from job_watch.offers.graph import build_graph
 from job_watch.report import note, open_log, say
@@ -24,6 +28,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sources", default=",".join(SOURCES),
                         help="comma-separated: rss, career_sites (default: both)")
     parser.add_argument("--companies", help="comma-separated registry companies (default: every 'ok' entry)")
+    parser.add_argument("--continue-local", action="store_true",
+                        help="go on with the local model (slow) when Gemini cannot answer, instead of stopping")
     parser.add_argument("--db", type=Path, help=f"database file (default: {config.DB_PATH})")
     parser.add_argument("--registry", type=Path, help=f"career sites registry (default: {config.REGISTRY_PATH})")
     args = parser.parse_args(argv)
@@ -101,9 +107,13 @@ def main(argv: list[str] | None = None) -> dict:
         config.DB_PATH = args.db
     if args.registry:
         config.REGISTRY_PATH = args.registry
-    checks.require("collect", career_sites="career_sites" in args.sources)   # Chromium for career sites
+    found = checks.require("collect", career_sites="career_sites" in args.sources)   # Chromium for career sites
     open_log()
     note(f"run: job-watch collect {' '.join(argv or [])}".rstrip())
+    checks.skip_gemini(found)
+    if args.continue_local:
+        llm.allow_local()
+    before = llm.model_calls()
     state = {"offers": [], "sources": args.sources}
     if args.companies:
         state["companies"] = args.companies
@@ -111,5 +121,9 @@ def main(argv: list[str] | None = None) -> dict:
     show(result)
     show_set_aside_at_listing(result)
     show_rejected_after_detail(result)
+    say(f"\n{llm.calls_line(before)}")
+    if result.get("stopped"):
+        say(f"Stopped: {result['stopped']}. The offers and companies left wait for the next run; "
+            f"job-watch collect --continue-local goes on with the local model (slow)")
     return result
 
