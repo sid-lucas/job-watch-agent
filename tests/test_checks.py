@@ -202,6 +202,7 @@ def test_the_gemini_key_is_tested_without_any_generation(monkeypatch, status, bo
     monkeypatch.setattr(checks.httpx, "get", get)
     check = checks.gemini()
     assert (check.ok, check.detail, check.cause) == (ok, detail, cause)
+    assert cause != "key" or check.fix.startswith("check GEMINI_API_KEY (environment or .env)")   # its source is not known
     (url, headers), = asked
     assert url == checks.GEMINI_MODELS_URL and "generate" not in url.replace("generativelanguage", "")
     assert headers == {"x-goog-api-key": "key-of-the-tests"} and "key-of-the-tests" not in url + str(check)

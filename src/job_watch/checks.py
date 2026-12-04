@@ -134,7 +134,7 @@ def gemini() -> Check:
 
 def _key_refused(name: str) -> Check:
     return Check(name=name, ok=False, detail="refused by Google", cause="key",
-                 fix=f"check GEMINI_API_KEY in {paths.shown(paths.ENV_FILE)} (https://aistudio.google.com/apikey)")
+                 fix="check GEMINI_API_KEY (environment or .env), https://aistudio.google.com/apikey")
 
 
 def skip_gemini(found: dict[str, Check]) -> None:
