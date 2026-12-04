@@ -125,6 +125,7 @@ Known limitations:
 
 - One shared cloud client (`job_watch/llm.py`, Gemini), created on first use so that importing a module never requires the API key.
 - Allowed because it only sees public data (web pages, search results, public offers). Personal documents never go to a cloud model.
+- What leaves the computer, exactly: to Gemini, the public pages and ads, the questions of the criteria and the short `profile` text of `user_config.toml` (context of the criteria; the file says to keep it short), and the name and context typed in Add a company; to Serper, the search made from that name. The files of `data/personal/` and the answers of the matching never do. With no Gemini model left, the local model answers.
 - Web content is untrusted (prompt injection): placed between tags, the model is told never to follow instructions found there.
 - "The prompt guides, the code constrains": links proposed by the model must come from the page or the search results, otherwise they are dropped.
 - Structured output with Pydantic schemas: answers are typed and checked in code.

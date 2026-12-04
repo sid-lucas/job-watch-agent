@@ -17,18 +17,18 @@ career sites + RSS -> collect -> score -> match -> CV and letter -> human review
 - **Collect**: an agent walks each job list (pagination, "load more", cookie banners). The code extracts the offers and stores them in SQLite.
 - **Score**: an LLM answers the criteria for each ad, with a quote from the ad. The code checks the quote and computes the score.
 - **Match**: a local model compares the ad's requirements with the profile.
-- **Generate**: a local model picks entries from the user's catalog; the code inserts their exact text into Typst templates.
+- **Generate**: a local model picks entries from the user's catalog; the code inserts their exact text into Typst templates. An LLM also writes a few short sentences of the letter, checked by the code.
 
 ## Security
 
 - The LLM only acts through tools, and the limits are in the code: allowed domains, robots.txt, step budgets, no clicks on apply or login buttons, every output validated.
 - Web pages are treated as data, never as instructions. A local trap site tests this.
-- Personal data (profile, CV, letters) is only read by local models (Ollama). Only public data (ads, job lists) goes to Gemini.
+- Personal files (profile, catalog, CV, letters) are only read by local models (Ollama). Gemini gets public data (ads, job lists), plus the criteria and the short `profile` text of `user_config.toml`.
 - No keys or personal files in the repository: they live in `~/job-watch/`.
 
 ## Install
 
-Requirements: Python 3.14, [Ollama](https://ollama.com), [Typst](https://typst.app), a Gemini API key, and optionally a Serper API key (to add companies from the app).
+Requirements: Python 3.14, pipx, [Ollama](https://ollama.com), [Typst](https://typst.app), a Gemini API key, and optionally a Serper API key (to add companies from the app).
 
 ```bash
 pipx install git+https://github.com/sid-lucas/job-watch-agent@v3.2
@@ -46,7 +46,7 @@ To use another model, download it with `ollama pull` and change one setting in `
 
 ```toml
 [local_models]
-default = "qwen3:8b"       # lighter: 5 GB download, faster, a little less accurate
+default = "qwen3:8b"       # lighter: 5 GB download, faster, less accurate
 # letter = "gemma4:12b"    # optional: another model for one task (match, letter)
 ```
 
@@ -68,6 +68,7 @@ cd job-watch-agent
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.lock
 pip install -e . --no-deps
+job-watch setup-browser
 python -m pytest
 ```
 
