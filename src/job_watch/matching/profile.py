@@ -8,14 +8,15 @@ a cloud model could receive it. Also read here by the code, never by the LLM:
   "(ancien)": practised years ago, "(léger)": used only a little);
 - the level of a language (CEFR, and the usual words);
 - the total experience stated in the summary section ("0. Résumé").
-Format of the profile: sections "## N. Title" (see tests/fixtures/profile_example.md).
+Format of the profile: sections "## N. Title" (see examples/profile_example.md of the package,
+copied by job-watch init to data/personal/profile.md of the job-watch folder).
 """
 import hashlib
 import re
 
 from pydantic import BaseModel
 
-from job_watch import config
+from job_watch import config, paths
 from job_watch.llm import local_models
 from job_watch.offers.criteria import _normal
 from job_watch.text import fold
@@ -45,7 +46,8 @@ def read_profile() -> str:
     """Text of the profile; stops the program if MATCH_CHAIN holds a cloud model or the file is missing."""
     local_models(config.MATCH_CHAIN)
     if not config.PROFILE_PATH.is_file():
-        raise SystemExit(f"Missing profile: {config.PROFILE_PATH} (see tests/fixtures/profile_example.md)")
+        raise SystemExit(f"Missing profile: {paths.shown(config.PROFILE_PATH)}. Run `job-watch init` to get an example "
+                         f"to fill in (it never overwrites a file).")
     return config.PROFILE_PATH.read_text(encoding="utf-8")
 
 

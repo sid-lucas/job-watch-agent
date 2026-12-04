@@ -1,7 +1,8 @@
 """The catalog (config.CATALOG_PATH, Markdown: CV and letter) and the Typst templates: personal data, read
 only at run time and only while MATCH_CHAIN holds local models only.
 
-Format of the catalog (see tests/fixtures/catalog_example.md):
+Format of the catalog (see examples/catalog_example.md of the package, copied by job-watch init to
+data/personal/catalog.md of the job-watch folder):
 
     ## Projets
     ### detection-lab
@@ -34,7 +35,7 @@ import re
 
 from pydantic import BaseModel
 
-from job_watch import config
+from job_watch import config, paths
 from job_watch.application.letter_lang import letter_language, letter_template_path
 from job_watch.llm import local_models
 from job_watch.text import fold
@@ -149,7 +150,8 @@ def parse_catalog(text: str) -> Catalog:
 def _read(path: Path, what: str) -> str:
     local_models(config.MATCH_CHAIN)            # stops here if the chain holds a cloud model
     if not path.is_file():
-        raise SystemExit(f"Missing {what}: {path}")
+        raise SystemExit(f"Missing {what}: {paths.shown(path)}. Run `job-watch init` to get an example to fill in "
+                         f"(it never overwrites a file).")
     return path.read_text(encoding="utf-8")
 
 
@@ -158,7 +160,7 @@ def read_catalog() -> Catalog:
         if not config.CATALOG_PATH.is_file() and config.OLD_CATALOG_PATH.is_file():
             raise SystemExit(f"The catalog is now {config.CATALOG_PATH.name} (CV and letter): rename "
                              f"{config.OLD_CATALOG_PATH} to {config.CATALOG_PATH.name}")
-        return parse_catalog(_read(config.CATALOG_PATH, "catalog (see tests/fixtures/catalog_example.md)"))
+        return parse_catalog(_read(config.CATALOG_PATH, "catalog"))
     except CatalogError as error:
         raise SystemExit(f"Catalog {config.CATALOG_PATH}: {error}") from None
 

@@ -206,7 +206,7 @@ def test_too_few_letter_sentences_in_the_catalog_stops_and_says_what_to_fill(mon
     small = parse_catalog("## Projets\n### a\n- ligne: - *A*\n- lettre: Une seule phrase.\n")
     fake_public(monkeypatch, public_answer())
     monkeypatch.setattr(letter_texts, "local_call", lambda *a, **k: pytest.fail("a model was called"))
-    with pytest.raises(letter_texts.LetterNotReady, match="at least 2 sentences in data/personal/catalog.md, "
+    with pytest.raises(letter_texts.LetterNotReady, match="at least 2 sentences in .*catalog.*md, "
                                                           "found 1: add '- lettre: <one sentence>' under projects"):
         write_texts(OFFER, RESULTS, small, FR)
 

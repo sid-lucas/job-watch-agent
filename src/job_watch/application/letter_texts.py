@@ -24,7 +24,7 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from job_watch import config
+from job_watch import config, paths
 from job_watch.application import letter_checks as checks
 from job_watch.application.catalog import Catalog, LetterEntry
 from job_watch.application.cv import matches, offer_words
@@ -67,9 +67,9 @@ def check_catalog(catalog: Catalog) -> None:
     found = len(catalog.letter_entries())
     if found < config.LETTER_MIN_SENTENCES:
         raise LetterNotReady(
-            f"The letter needs at least {config.LETTER_MIN_SENTENCES} sentences in data/personal/catalog.md, "
+            f"The letter needs at least {config.LETTER_MIN_SENTENCES} sentences in {paths.shown(config.CATALOG_PATH)}, "
             f"found {found}: add '- lettre: <one sentence>' under projects, or entries in a '## Lettre' section "
-            f"('### id', '- lettre: ...', '- mots-clés: ...') for a job or a degree (see tests/fixtures/catalog_example.md)")
+            f"('### id', '- lettre: ...', '- mots-clés: ...') for a job or a degree")
 
 
 def shown_requirements(results: list[Matched]) -> dict[str, Matched]:

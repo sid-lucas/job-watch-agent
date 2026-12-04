@@ -32,31 +32,37 @@ Requirements: Python 3.14, pipx, [Ollama](https://ollama.com), [Typst](https://t
 
 ```bash
 pipx install git+https://github.com/sid-lucas/job-watch-agent@v3.2
-ollama pull gemma4:12b
 job-watch init
 job-watch setup-browser
-job-watch doctor
 ```
 
-`init` creates `~/job-watch/` with example files to fill in: settings and criteria, keys, profile, catalog, templates. `doctor` lists what is still missing.
+`init` creates `~/job-watch/` with example files to fill in. API keys go in `~/job-watch/.env`.
 
-**Local model.** Ollama is a separate program: install it from [ollama.com/download](https://ollama.com/download) and keep it running. One model, `gemma4:12b`, does all the local work (matching, CV, letter). It is an 8 GB download and uses about 9 GB of video memory: a graphics card with 11 GB or more is recommended. With less, Ollama runs part of the model on the processor, which is much slower, and long calls can reach their time limit.
-
-To use another model, download it with `ollama pull` and change one setting in `~/job-watch/user_config.toml`:
+Choose a local model with reasoning ("thinking") that fits the memory of the graphics card, download it with `ollama pull`, and set it in `~/job-watch/user_config.toml`:
 
 ```toml
 [local_models]
-default = "qwen3:8b"       # lighter: 5 GB download, faster, less accurate
-# letter = "gemma4:12b"    # optional: another model for one task (match, letter)
+default = "gemma4:12b"    # about 9 GB of video memory
 ```
 
+If Ollama does not run at its default address, set `OLLAMA_HOST` in `~/job-watch/.env`.
+
+`job-watch doctor` lists what is still missing.
+
 ## Usage
+
+Files to fill in, all in `~/job-watch/`:
+
+- `user_config.toml`: general settings, criteria, RSS feeds, local model.
+- `data/personal/profile.md`: the profile, used for the match. The more precise it is, the better the match. Keep the sections of the example.
+- `data/personal/catalog.md`: projects, skills and sentences, used to generate the CV and the letter.
+- `data/personal/templates/`: the CV and letter templates, in Typst. Keep the format of the examples, including the `{{...}}` tags.
 
 ```bash
 job-watch
 ```
 
-A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown on screen; `[CTRL+P]` opens the settings.
+A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown on screen; `[CTRL+P]` opens the settings. Companies to follow are added in Collect with `[a]`.
 
 Every step is also available from the command line: `job-watch --help`.
 

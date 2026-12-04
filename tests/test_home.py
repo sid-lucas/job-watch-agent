@@ -42,3 +42,17 @@ def test_init_reads_no_setting(tmp_path, monkeypatch):
     imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
     imported |= {a.name for node in ast.walk(tree) if isinstance(node, ast.Import) for a in node.names}
     assert not any("config" in name for name in imported) and imported >= {"job_watch"}
+
+
+def test_a_missing_personal_file_says_where_it_goes_and_to_run_init(tmp_path, monkeypatch):
+    """Never a path of the checkout: a user who installed the package only has the job-watch folder."""
+    import pytest
+    from job_watch import config
+    from job_watch.application.catalog import read_catalog, read_cv_template
+    from job_watch.matching.profile import read_profile
+    for setting, read in (("PROFILE_PATH", read_profile), ("CATALOG_PATH", read_catalog),
+                          ("CV_TEMPLATE_PATH", read_cv_template)):
+        monkeypatch.setattr(config, setting, tmp_path / "missing.md")
+        with pytest.raises(SystemExit, match="Missing .*missing.md. Run `job-watch init` to get an example") as raised:
+            read()
+        assert "tests/" not in str(raised.value)
