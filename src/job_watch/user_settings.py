@@ -28,10 +28,16 @@ class ToolSettings(BaseModel):
 
 
 class LocalModelSettings(BaseModel):
-    """The Ollama models that run on this computer. The defaults are the tested ones (checks.untested_models)."""
+    """The Ollama models that run on this computer: one for every local task (default), and optionally
+    another one for a task. The recommended ones per task: checks.RECOMMENDED_MODELS."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    match: str = Field(default="qwen3:8b", min_length=1)        # matching, CV, local fallback on public data
-    letter: str = Field(default="gemma4:12b", min_length=1)     # contribution of the cover letter
+    default: str = Field(default="gemma4:12b", min_length=1)
+    match: str | None = Field(default=None, min_length=1)       # matching, CV, local fallback on public data
+    letter: str | None = Field(default=None, min_length=1)      # contribution of the cover letter
+
+    def model(self, task: str) -> str:
+        """The model of a task ("match", "letter"): its own when set, else the default one."""
+        return getattr(self, task) or self.default
 
 
 class UserConfig(BaseModel):

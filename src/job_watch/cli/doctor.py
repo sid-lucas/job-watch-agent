@@ -3,7 +3,8 @@ Typst, the API keys; then which steps can run. Starts no browser and calls no mo
 
     job-watch doctor
 
-Exit status 1 when a step cannot run.
+Exit status 1 when a step cannot run; a missing Serper key only warns (it is optional: it only serves
+to add a company from the app).
 """
 import argparse
 
@@ -14,8 +15,8 @@ STEPS = (("collect", "Collect (RSS and career sites)", {}), ("match", "Match", {
          ("generate", "Generate CV and letter", {}), ("add_company", "Add a company", {}))
 
 
-def line(ok: bool, name: str, detail: str, fix: str = "", indent: str = "") -> str:
-    text = f"  {'✓' if ok else '✗'} {indent}{name:<{18 - len(indent)}}{detail}"
+def line(ok: bool, name: str, detail: str, fix: str = "", indent: str = "", optional: bool = False) -> str:
+    text = f"  {'✓' if ok else '!' if optional else '✗'} {indent}{name:<{18 - len(indent)}}{detail}"
     return text + (f"\n      → {fix}" if fix else "")
 
 
@@ -31,16 +32,19 @@ def main(argv: list[str] | None = None) -> None:
     print(line(True, "Settings", paths.shown(paths.USER_CONFIG_PATH)))
     found = checks.run(checks.all_names())
     for name, check in found.items():
-        print(line(check.ok, check.name, check.detail, check.fix, indent="  " if name.startswith("model:") else ""))
+        print(line(check.ok, check.name, check.detail, check.fix, indent="  " if name.startswith("model:") else "",
+                   optional=check.optional))
     for warning in checks.untested_models():
         print(f"  ! {warning}")
     print("\nSteps:")
     blocked = False
     for step, label, options in STEPS:
         failed, warnings = checks.problems(step, found, **options)
-        blocked |= bool(failed)
-        state = ("blocked: " + ", ".join(c.name for c in failed) if failed
+        needed = [c for c in failed if not c.optional]
+        blocked |= bool(needed)
+        state = ("blocked: " + ", ".join(c.name for c in needed) if needed
+                 else "off without " + ", ".join(c.name for c in failed) + " (optional)" if failed
                  else "ready" + (f" (without {', '.join(c.name for c in warnings)})" if warnings else ""))
-        print(f"  {'✓' if not failed else '✗'} {label:<32}{state}")
+        print(f"  {'✗' if needed else '!' if failed else '✓'} {label:<32}{state}")
     if blocked:
         raise SystemExit(1)

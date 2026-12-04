@@ -21,6 +21,11 @@ FILES = (
     ("data/personal/templates/CV.typ", "templates/CV.typ", "your Typst CV"),
     ("data/personal/templates/LETTER.typ", "templates/LETTER.typ", "your Typst cover letter"),
 )
+NEXT_STEPS = """
+Next steps:
+  1. job-watch setup-browser    install the browser that reads the career sites
+  2. job-watch doctor           what is ready, what is missing (Ollama, its model...) and the command to run
+  3. job-watch                  open the app"""
 FOLDERS = ("data/personal/applications", "logs")
 
 
@@ -55,6 +60,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"  {'created' if created else 'kept   '}  {name:<{width}}{purpose}")
     if any(created for _, created, _ in done):
         print("\nThe files created are fictitious examples. Fill in .env and user_config.toml, replace the "
-              "profile, the catalog and the templates with your own, then run: job-watch")
+              "profile, the catalog and the templates with your own.")
     else:
         print("\nNothing to add: every file is there (none was changed).")
+    print(NEXT_STEPS)

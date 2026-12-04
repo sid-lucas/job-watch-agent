@@ -199,3 +199,21 @@ def test_each_attempt_gets_a_line(policy):
     with llm.attempts_logged(lines.append):
         chain.invoke("z")
     assert lines[4] == "big skipped (overloaded for this run)"
+
+
+@pytest.mark.parametrize("cause, reason", [
+    (httpx.ConnectError("[Errno 111] Connection refused"), "Ollama is not running, run: ollama serve"),
+    (ConnectionError("Failed to connect to Ollama"), "Ollama is not running, run: ollama serve"),
+    (__import__("ollama").ResponseError("model 'qwen3:8b' not found", 404), "qwen3:8b is not installed, run: ollama pull qwen3:8b"),
+    (__import__("ollama").ResponseError("out of memory", 500), "error (ResponseError)"),
+    (ValueError("a bug"), "error (ValueError)"),
+])
+def test_a_local_call_says_what_to_run_when_ollama_or_its_model_is_missing(monkeypatch, cause, reason):
+    class Client:
+        def stream(self, messages, **options):
+            raise cause
+            yield
+    monkeypatch.setattr(llm, "_client", lambda *a, **k: Client())
+    with pytest.raises(llm.LocalCallFailed) as raised:
+        llm.local_call([("user", "x")], 10, 5, chain=[("ollama", "qwen3:8b", True)])
+    assert raised.value.reason == reason

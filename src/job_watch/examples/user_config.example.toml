@@ -44,15 +44,17 @@ experience_years = ["resume", "experience professionnelle"]
 [tools]
 typst = "typst"
 
-# Local models (Ollama), the only ones that read your personal data. These are the defaults, and the
-# tested ones: job-watch doctor warns about another one, without blocking, and gives the "ollama pull"
-# command of a model not installed. Cloud models of Ollama ("...-cloud") are refused.
-#   match: the matching and the CV, and the local fallback when no Gemini model answers. It must
-#     support reasoning ("thinking" on its Ollama page) and a context of 24576 tokens;
-#   letter: the contribution of the cover letter.
+# Local model (Ollama): the only one that reads your personal data. One model does every local task (the
+# matching, the CV, the letter, and public data when no Gemini model answers). Change it to fit your
+# computer: any model you downloaded with "ollama pull", for example default = "qwen3:8b" (lighter, a
+# little less accurate). It must support reasoning ("thinking" on its Ollama page) and a context of 24576
+# tokens. Cloud models of Ollama ("...-cloud") are refused. job-watch doctor says if it is not installed
+# or not a recommended one.
 [local_models]
-match = "qwen3:8b"
-letter = "gemma4:12b"
+default = "gemma4:12b"
+# Optional, another model for one task only:
+# match = "qwen3:8b"         # the matching and the CV, and public data when no Gemini model answers
+# letter = "gemma4:12b"      # the contribution of the cover letter
 
 # RSS feeds of job offers. triage: the domain triage runs on their new offers (one cheap LLM call per
 # batch); false for a feed that only lists jobs of the kept domains (an IT job board): the criteria decide.

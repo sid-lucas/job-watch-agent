@@ -2,33 +2,33 @@
 
 ![Tests](https://github.com/sid-lucas/job-watch-agent/actions/workflows/tests.yml/badge.svg)
 
-An LLM agent that watches IT job offers in Switzerland and helps me apply.
+An LLM agent that collects job offers, sorts them by the user's preferences, and helps prepare applications.
 
-It reads the career pages of companies I follow, scores each offer against my criteria, compares the best ones with my profile, and drafts a CV and a cover letter that I review myself. It never applies or sends anything.
+The user defines the target companies, the criteria and a profile. job-watch reads the career pages, scores each offer against the criteria, computes a match with the profile, and drafts a CV and a cover letter adapted to each offer. Everything is left for human review: nothing is ever applied for or sent.
 
-The idea behind it: use agents for security, and secure agents.
+Core idea: use agents for security, and secure agents.
 
 ## How it works
 
 ```
-career sites + RSS -> collect -> score -> match -> CV and letter -> my review
+career sites + RSS -> collect -> score -> match -> CV and letter -> human review
 ```
 
 - **Collect**: an agent walks each job list (pagination, "load more", cookie banners). The code extracts the offers and stores them in SQLite.
-- **Score**: an LLM answers my criteria for each ad, with a quote from the ad. The code checks the quote and computes the score.
-- **Match**: a local model compares the ad's requirements with my profile.
-- **Generate**: a local model picks entries from my own catalog; the code inserts their exact text into Typst templates.
+- **Score**: an LLM answers the criteria for each ad, with a quote from the ad. The code checks the quote and computes the score.
+- **Match**: a local model compares the ad's requirements with the profile.
+- **Generate**: a local model picks entries from the user's catalog; the code inserts their exact text into Typst templates.
 
 ## Security
 
 - The LLM only acts through tools, and the limits are in the code: allowed domains, robots.txt, step budgets, no clicks on apply or login buttons, every output validated.
 - Web pages are treated as data, never as instructions. A local trap site tests this.
-- My personal data (profile, CV, letters) is only read by local models (Ollama). Only public data (ads, job lists) goes to Gemini.
+- Personal data (profile, CV, letters) is only read by local models (Ollama). Only public data (ads, job lists) goes to Gemini.
 - No keys or personal files in the repository: they live in `~/job-watch/`.
 
 ## Install
 
-You need Python 3.14, [Ollama](https://ollama.com), [Typst](https://typst.app), a Gemini API key, and optionally a Serper API key (to add companies from the app).
+Requirements: Python 3.14, [Ollama](https://ollama.com), [Typst](https://typst.app), a Gemini API key, and optionally a Serper API key (to add companies from the app).
 
 ```bash
 pipx install git+https://github.com/sid-lucas/job-watch-agent@v3.2
@@ -38,11 +38,19 @@ job-watch setup-browser
 job-watch doctor
 ```
 
-`init` creates `~/job-watch/` with example files to fill in (settings, keys, profile, catalog, templates). `doctor` tells you what is still missing.
+`init` creates `~/job-watch/` with example files to fill in: settings and criteria, keys, profile, catalog, templates. `doctor` lists what is still missing.
 
-The local model can be changed in `user_config.toml`, depending on your machine.
+**Local model.** Ollama is a separate program: install it from [ollama.com/download](https://ollama.com/download) and keep it running. One model, `gemma4:12b`, does all the local work (matching, CV, letter). It is an 8 GB download and uses about 9 GB of video memory: a graphics card with 11 GB or more is recommended. With less, Ollama runs part of the model on the processor, which is much slower, and long calls can reach their time limit.
 
-## Use
+To use another model, download it with `ollama pull` and change one setting in `~/job-watch/user_config.toml`:
+
+```toml
+[local_models]
+default = "qwen3:8b"       # lighter: 5 GB download, faster, a little less accurate
+# letter = "gemma4:12b"    # optional: another model for one task (match, letter)
+```
+
+## Usage
 
 ```bash
 job-watch
@@ -50,7 +58,7 @@ job-watch
 
 A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown on screen; `[CTRL+P]` opens the settings.
 
-Everything also works from the command line: `job-watch --help`.
+Every step is also available from the command line: `job-watch --help`.
 
 ## Development
 

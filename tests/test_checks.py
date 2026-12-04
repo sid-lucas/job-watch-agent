@@ -11,7 +11,8 @@ def fake(failing: dict[str, tuple[str, str]]):
     """A probe: every check ok, except the failing ones (name -> (detail, fix))."""
     def probe(names):
         return {n: checks.Check(name=n.removeprefix("model:"), ok=n not in failing,
-                                detail=failing.get(n, ("found", ""))[0], fix=failing.get(n, ("", ""))[1])
+                                detail=failing.get(n, ("found", ""))[0], fix=failing.get(n, ("", ""))[1],
+                                optional=n == "serper")
                 for n in names}
     return probe
 
@@ -42,10 +43,16 @@ def test_ollama_typst_and_keys_are_read_without_using_them(chains, monkeypatch, 
     def down():
         raise ConnectionError("refused")
     monkeypatch.setattr(checks, "_installed_models", down)
+    monkeypatch.setattr(checks.shutil, "which", lambda name: f"/usr/bin/{name}")
     found = checks.probe(["ollama", "model:qwen3:8b"])
-    assert not found["ollama"].ok and "ollama serve" in found["ollama"].fix and not found["model:qwen3:8b"].ok
+    assert (found["ollama"].detail, found["ollama"].fix) == ("not running", "run: ollama serve")
+    assert not found["model:qwen3:8b"].ok and checks.missing(found) == [found["ollama"]]       # one cause, said once
+    assert checks.reason("match", found) == "Ollama: not running. Run: ollama serve"
+    assert checks.reason("match", found, short=True) == "Ollama not running, run: ollama serve"
 
     monkeypatch.setattr(checks.shutil, "which", lambda name: None)
+    absent = checks.probe(["ollama", "model:qwen3:8b"])["ollama"]
+    assert absent.detail == "not installed" and absent.fix.endswith("then run: ollama pull qwen3:8b")
     monkeypatch.setenv("GEMINI_API_KEY", " ")
     monkeypatch.delenv("SERPER_API_KEY", raising=False)
     found = checks.probe(["typst", "gemini", "serper"])
@@ -70,24 +77,34 @@ def test_a_step_stops_on_what_blocks_it_and_warns_for_the_rest(chains, monkeypat
 
 def test_doctor_shows_every_check_then_the_steps(chains, monkeypatch, capsys):
     from job_watch.cli import doctor
-    monkeypatch.setattr(checks, "_probe", fake({"serper": ("missing", "add SERPER_API_KEY=...")}))
+    monkeypatch.setattr(checks, "_probe", fake({"chromium": ("not installed", "run: job-watch setup-browser"),
+                                                "serper": ("missing", "add SERPER_API_KEY=...")}))
     with pytest.raises(SystemExit) as raised:
         doctor.main([])
     out = capsys.readouterr().out
-    assert raised.value.code == 1 and "✓ job-watch folder" in out and "✗ serper" in out
-    assert "→ add SERPER_API_KEY=..." in out and "✓   qwen3:8b" in out
+    assert raised.value.code == 1 and "✓ job-watch folder" in out and "✗ chromium" in out
+    assert "→ run: job-watch setup-browser" in out and "✓   qwen3:8b" in out
     assert "✓ Match                           ready" in out
-    assert "✗ Add a company                   blocked: serper" in out
+    assert "✗ Add a company                   blocked: chromium" in out
 
 
-def test_doctor_warns_about_a_model_not_tested_without_blocking(chains, monkeypatch, capsys):
+def test_doctor_only_warns_when_the_serper_key_alone_is_missing(chains, monkeypatch, capsys):
+    from job_watch.cli import doctor
+    monkeypatch.setattr(checks, "_probe", fake({"serper": ("missing", "add SERPER_API_KEY=...")}))
+    doctor.main([])                                                             # no SystemExit: exit status 0
+    out = capsys.readouterr().out
+    assert "! serper" in out and "→ add SERPER_API_KEY=..." in out and "✗" not in out
+    assert "! Add a company                   off without serper (optional)" in out
+
+
+def test_doctor_warns_about_a_model_not_recommended_without_blocking(chains, monkeypatch, capsys):
     from job_watch.cli import doctor
     assert checks.untested_models() == []
     monkeypatch.setattr(config, "MATCH_CHAIN", [("ollama", "mistral:7b", True)])
     doctor.main([])                                                             # no SystemExit
     out = capsys.readouterr().out
-    assert "! mistral:7b: not tested for the matching and the CV (tested: qwen3:8b)" in out
-    assert "gemma4:12b: not tested" not in out and "✓ Match                           ready" in out
+    assert "! mistral:7b: not recommended for the matching and the CV (recommended: gemma4:12b or qwen3:8b)" in out
+    assert "gemma4:12b: not recommended" not in out and "✓ Match                           ready" in out
 
 
 def test_the_app_says_what_is_missing_and_greys_only_the_keys_that_need_it(databases, chains, monkeypatch):
@@ -101,7 +118,10 @@ def test_the_app_says_what_is_missing_and_greys_only_the_keys_that_need_it(datab
         async with app.run_test(size=(160, 40)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert "missing: chromium, gemma4:12b (job-watch doctor)" in str(app.screen.query_one("#numbers").render())
+            home = str(app.screen.query_one("#numbers").render())
+            assert "something is missing: fix it, then restart job-watch" in home
+            assert "chromium: not installed → run: job-watch setup-browser" in home
+            assert "gemma4:12b: not installed → run: ollama pull gemma4:12b" in home
             await pilot.press("3")                                              # Collect: career sites ticked
             await pilot.pause()
             collect = app.screen
@@ -118,9 +138,9 @@ def test_the_app_says_what_is_missing_and_greys_only_the_keys_that_need_it(datab
             assert app.screen.setup_reason() == ""
             await pilot.press("2", "enter")                                     # the detail of the best offer
             await pilot.pause()
-            assert "[a] Fetch ad text (chromium not installed, see job-watch doctor)" in _actions(app.screen)
+            assert "[a] Fetch ad text (chromium not installed, run: job-watch setup-browser)" in _actions(app.screen)
             assert "[t] Letter (Match first)" in _actions(app.screen)          # the step before, said first
-            assert app.screen.setup_reason("letter") == "gemma4:12b not installed, see job-watch doctor"
+            assert app.screen.setup_reason("letter") == "gemma4:12b not installed, run: ollama pull gemma4:12b"
             assert app.screen.setup_reason("cv") == ""                          # the CV needs no letter model
             await pilot.press("escape", "5")                                    # Generate: t and b only
             await pilot.pause()
@@ -148,3 +168,18 @@ def test_setup_browser_installs_in_its_own_environment_then_starts_chromium(monk
     monkeypatch.setattr(playwright.sync_api, "sync_playwright", broken)
     with pytest.raises(SystemExit, match="does not start .*playwright install-deps chromium"):
         setup_browser.main([])
+
+
+def test_home_is_ready_without_the_optional_serper_key_and_says_what_it_is_for(databases, monkeypatch):
+    from job_watch.tui.app import JobWatchApp
+    monkeypatch.setattr(checks, "_probe", fake({"serper": ("missing: used for adding a company", "add SERPER_API_KEY=...")}))
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            home = str(app.screen.query_one("#numbers").render())
+            assert "Setup                           ready" in home and "something is missing" not in home
+            assert "serper: missing: used for adding a company → add SERPER_API_KEY=..." in home
+    asyncio.run(run())

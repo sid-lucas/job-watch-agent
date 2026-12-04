@@ -5,7 +5,7 @@ ad pages, adding a company), the local Ollama server and its models (matching, C
 `job-watch doctor` shows every check; each step checks what it needs before it starts: on the command
 line it stops with the fix, in the app its key is greyed with the reason. Never one global stop: a step
 runs as soon as what it needs is there. A missing Gemini key only warns (the chains end with a local
-model); a missing Serper key blocks adding a company (no other way to search the web).
+model); the Serper key is optional: without it only adding a company is off (no other way to search the web).
 
 Nothing here starts a browser or calls a model: Playwright gives the path of its Chromium, Ollama the list
 of its models, the PATH the Typst CLI, the environment the keys (the .env of the job-watch folder).
@@ -19,7 +19,6 @@ from pydantic import BaseModel
 
 from job_watch import config, paths
 from job_watch.llm import runs_in_the_cloud
-from job_watch.user_settings import LocalModelSettings
 
 
 class Check(BaseModel):
@@ -27,6 +26,7 @@ class Check(BaseModel):
     ok: bool
     detail: str                 # what was found
     fix: str = ""               # how to fix it, when not ok
+    optional: bool = False      # job-watch is complete without it: a warning only, never a failure of doctor
 
 
 KEYS = {"gemini": ("GEMINI_API_KEY", "Gemini key",
@@ -54,15 +54,18 @@ def _installed_models() -> list[str]:
     return [m.model for m in ollama.list().models if m.size and not runs_in_the_cloud("ollama", m.model)]
 
 
+UNKNOWN_MODEL = "unknown until Ollama answers"
+
+
 def ollama_checks(names: list[str]) -> list[Check]:
     """The server answers, then each model is installed ("qwen3" also matches "qwen3:latest")."""
     try:
         installed = _installed_models()
-    except Exception as error:              # server down, connection refused
-        server = Check(name="Ollama", ok=False, detail=f"not reachable ({type(error).__name__})",
-                       fix="start it: ollama serve (or the Ollama service)")
-        return [server, *(Check(name=n, ok=False, detail="unknown (Ollama not reachable)", fix=server.fix)
-                          for n in names)]
+    except Exception:                       # server down, connection refused
+        server = (Check(name="Ollama", ok=False, detail="not running", fix="run: ollama serve") if shutil.which("ollama")
+                  else Check(name="Ollama", ok=False, detail="not installed",
+                             fix=f"install it (https://ollama.com/download), then run: ollama pull {' '.join(names[:1])}"))
+        return [server, *(Check(name=n, ok=False, detail=UNKNOWN_MODEL, fix=server.fix) for n in names)]
     checks = [Check(name="Ollama", ok=True, detail=f"running, {len(installed)} local models")]
     for name in names:
         if runs_in_the_cloud("ollama", name):       # pulling it would not help: it is refused
@@ -89,7 +92,7 @@ def key(which: str) -> Check:
     if os.environ.get(variable, "").strip():
         return Check(name=name, ok=True, detail="set")
     return Check(name=name, ok=False, detail=f"missing: used for {used_for}",
-                 fix=f"add {variable}=... to {paths.shown(paths.ENV_FILE)}")
+                 fix=f"add {variable}=... to {paths.shown(paths.ENV_FILE)}", optional=which == "serper")
 
 
 def local_names(*chains: list) -> list[str]:
@@ -101,13 +104,16 @@ def local_names(*chains: list) -> list[str]:
     return names
 
 
+# Models measured for each local task and good enough, the best first (docs/design-notes.md, Local models)
+RECOMMENDED_MODELS = {"matching and the CV": ("gemma4:12b", "qwen3:8b"), "letter": ("gemma4:12b",)}
+
+
 def untested_models() -> list[str]:
-    """One warning per local model chosen that is not the tested one for its task; it never blocks."""
-    tested = LocalModelSettings()
-    return [f"{name}: not tested for the {task} (tested: {default}), check its results"
-            for task, chain, default in (("matching and the CV", config.MATCH_CHAIN, tested.match),
-                                         ("letter", config.LETTER_LOCAL_CHAIN, tested.letter))
-            for name in local_names(chain) if name != default]
+    """One warning per local model chosen that is not a recommended one for its task; it never blocks."""
+    return [f"{name}: not recommended for the {task} (recommended: {' or '.join(RECOMMENDED_MODELS[task])}), "
+            f"check its results"
+            for task, chain in (("matching and the CV", config.MATCH_CHAIN), ("letter", config.LETTER_LOCAL_CHAIN))
+            for name in local_names(chain) if name not in RECOMMENDED_MODELS[task]]
 
 
 def all_names() -> list[str]:
@@ -159,16 +165,22 @@ def run(names: list[str]) -> dict[str, Check]:
     return _probe(list(dict.fromkeys(names)))
 
 
+def missing(found: dict[str, Check]) -> list[Check]:
+    """The checks that failed, each cause once: with Ollama down, its models are unknown, not missing."""
+    return [check for check in found.values() if not check.ok and check.detail != UNKNOWN_MODEL]
+
+
 def problems(step: str, found: dict[str, Check], **options) -> tuple[list[Check], list[Check]]:
     """(blocking, warnings) of a step among checks already made (a name not checked yet counts as ok)."""
     blocking, warning = needs(step, **options)
-    failed = [found[name] for name in blocking if name in found and not found[name].ok]
+    failed = missing({name: found[name] for name in blocking if name in found})
     return failed, [found[name] for name in warning if name in found and not found[name].ok]
 
 
 def reason(step: str, found: dict[str, Check] | None, short: bool = False, **options) -> str:
     """Why a step cannot start, in one line for the app ("" when it can, or before the checks are done);
-    short: what is missing only, for a line of actions ("Typst 'typst' not found, see job-watch doctor")."""
+    short: for a line of actions, with the command when there is one ("gemma4:12b not installed, run: ollama
+    pull gemma4:12b"), else "see job-watch doctor"."""
     if not found:
         return ""
     failed, _warnings = problems(step, found, **options)
@@ -176,7 +188,8 @@ def reason(step: str, found: dict[str, Check] | None, short: bool = False, **opt
         return ""
     first = failed[0]
     if short:
-        return f"{first.name} {first.detail.split(' (')[0]}, see job-watch doctor"
+        fix = first.fix if first.fix.startswith("run: ") else "see job-watch doctor"
+        return f"{first.name} {first.detail.split(' (')[0]}, {fix}"
     more = f" (and {len(failed) - 1} more: job-watch doctor)" if len(failed) > 1 else ""
     return f"{first.name}: {first.detail}. {first.fix[0].upper() + first.fix[1:]}{more}"
 

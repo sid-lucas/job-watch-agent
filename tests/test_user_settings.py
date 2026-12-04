@@ -13,17 +13,22 @@ def test_the_example_is_valid_and_shipped_with_the_package():
     assert user_settings.EXAMPLE_PATH.is_relative_to(paths.EXAMPLES_DIR)
 
 
-def test_the_local_models_are_optional_and_the_example_shows_the_defaults():
-    section = '[local_models]\nmatch = "qwen3:8b"\nletter = "gemma4:12b"\n'
-    assert section in EXAMPLE
-    default = parse(EXAMPLE.replace(section, ""))[0].local_models
-    assert default == parse(EXAMPLE)[0].local_models == user_settings.LocalModelSettings()
-    changed = parse(EXAMPLE.replace('match = "qwen3:8b"', 'match = "qwen3:14b"'))[0].local_models
-    assert (changed.match, changed.letter) == ("qwen3:14b", "gemma4:12b")
+SECTION = '[local_models]\ndefault = "gemma4:12b"\n'
+
+
+def test_one_local_model_does_every_task_unless_a_task_has_its_own():
+    def models(section):
+        found = parse(EXAMPLE.replace(SECTION, section))[0].local_models
+        return found.model("match"), found.model("letter")
+    assert SECTION in EXAMPLE
+    assert models(SECTION) == models("") == ("gemma4:12b", "gemma4:12b")                # optional, the same default
+    assert models('[local_models]\ndefault = "qwen3:8b"\n') == ("qwen3:8b", "qwen3:8b")     # one setting is enough
+    assert models('[local_models]\ndefault = "a:1b"\nletter = "b:1b"\n') == ("a:1b", "b:1b")
+    assert models('[local_models]\nmatch = "qwen3:8b"\nletter = "gemma4:12b"\n') == ("qwen3:8b", "gemma4:12b")
 
 
 @pytest.mark.parametrize("change, expected", [
-    (lambda t: t.replace('match = "qwen3:8b"', 'match = ""'), "- local_models.match: "),
+    (lambda t: t.replace(SECTION, '[local_models]\ndefault = ""\n'), "- local_models.default: "),
     (lambda t: t.replace("min_score = 20", "min_scor = 20"), "- min_score: missing key"),
     (lambda t: t.replace('language = "fr"', 'langage = "fr"'), "- letter.langage: unknown key (typo?)"),
     (lambda t: t.replace("min_score = 20", "min_score = "), "Invalid user_config.toml: "),

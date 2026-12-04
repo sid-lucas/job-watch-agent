@@ -12,9 +12,9 @@ USER, SETTINGS = load_user_config()
 # in the environment wins
 load_dotenv(ENV_FILE)
 MIN_SCORE, MAX_DISPLAY = USER.min_score, USER.max_display
-# Local models (user_config.toml, [local_models]): the matching, the CV and the local fallback of the
-# chains on public data; the contribution of the letter
-LOCAL_MODEL, LETTER_LOCAL_MODEL = USER.local_models.match, USER.local_models.letter
+# Local models (user_config.toml, [local_models]: one default model, optionally another one per task):
+# the matching, the CV and the local fallback of the chains on public data; the contribution of the letter
+LOCAL_MODEL, LETTER_LOCAL_MODEL = USER.local_models.model("match"), USER.local_models.model("letter")
 
 # Paths: every data file under DATA_DIR (HOME/data); personal data under PERSONAL_DIR, read and
 # written by matching/ and application/ only

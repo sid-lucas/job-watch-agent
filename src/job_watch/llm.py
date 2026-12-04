@@ -386,11 +386,22 @@ def installed_local_model(name: str) -> str:
 
 
 class LocalCallFailed(Exception):
-    """A local call that gave no usable answer: reason "timeout", "too long" or "error (...)"."""
+    """A local call that gave no usable answer: reason "timeout", "too long", "error (...)", or what to
+    run when Ollama is down or the model is not installed."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+def _ollama_problem(error: Exception, model: str) -> str:
+    """What to do when Ollama is not running or the model is not installed, "" for any other error."""
+    chain = list(_error_chain(error))
+    if any(isinstance(e, ConnectionError) or type(e).__name__ == "ConnectError" for e in chain):
+        return "Ollama is not running, run: ollama serve"
+    if any(type(e).__name__ == "ResponseError" and getattr(e, "status_code", None) == 404 for e in chain):
+        return f"{model} is not installed, run: ollama pull {model}"
+    return ""
 
 
 _monotonic = time.monotonic     # replaced in tests
@@ -432,7 +443,7 @@ def local_call(messages: list, max_tokens: int, timeout: float, think: bool = Fa
         except LocalCallFailed:
             raise
         except Exception as error:      # any provider error; the type is kept so bugs stay visible
-            failure = LocalCallFailed(f"error ({type(error).__name__})")
+            failure = LocalCallFailed(_ollama_problem(error, model) or f"error ({type(error).__name__})")
             continue
         finally:
             if stream is not None and hasattr(stream, "close"):

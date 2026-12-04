@@ -5,7 +5,7 @@ from textual.app import App, ComposeResult
 from textual.containers import VerticalScroll
 from textual.widgets import Static
 
-from job_watch import config
+from job_watch import checks, config
 from job_watch.tui.data import HomeNumbers, home_numbers
 from job_watch.tui.format import when
 from job_watch.tui.table import match_tone, tone
@@ -36,13 +36,17 @@ def home_text(app: App, numbers: HomeNumbers) -> Text:
         text.append("-", style="bold")
     text.append(f"\n{'Setup':<32}", style=muted)
     setup = getattr(app, "setup", None)
-    failed = [check.name for check in (setup or {}).values() if not check.ok]
+    failed = checks.missing(setup or {})
+    needed = [check for check in failed if not check.optional]
     if setup is None:
         text.append("checking…", style=muted)
-    elif not failed:
+    elif not needed:
         text.append("ready", style=f"bold {tone(app, 'success')}")
     else:
-        text.append(f"missing: {', '.join(failed)} (job-watch doctor)", style=f"bold {tone(app, 'warning')}")
+        text.append("something is missing: fix it, then restart job-watch", style=f"bold {tone(app, 'warning')}")
+    for check in failed:                        # one line each, with what to do
+        text.append(f"\n  {check.name}: {check.detail}", style="" if not check.optional else muted)
+        text.append(f" → {check.fix}", style=muted if check.optional else f"bold {tone(app, 'accent')}")
     return text
 
 
