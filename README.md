@@ -65,12 +65,16 @@ Every step is also available from the command line: `job-watch --help`.
 ```bash
 git clone https://github.com/sid-lucas/job-watch-agent.git
 cd job-watch-agent
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+echo 'export JOB_WATCH_HOME="$HOME/job-watch-dev"' >> .venv/bin/activate
+source .venv/bin/activate
 pip install -r requirements.lock
 pip install -e . --no-deps
 job-watch setup-browser
 python -m pytest
 ```
+
+With the virtual environment active, the development version uses `~/job-watch-dev/`; the version installed with pipx keeps `~/job-watch/`.
 
 Evaluations with a real LLM are in `evals/`. Design details: [docs/design-notes.md](docs/design-notes.md).
 
