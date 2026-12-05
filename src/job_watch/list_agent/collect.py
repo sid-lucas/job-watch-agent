@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from job_watch.list_agent import run as agent_run
 from job_watch.list_agent.detail import DetailPage, Skipped, open_details, plan_details
 from job_watch.list_agent.extraction import CheckedOffer, extract_observations
-from job_watch.llm import calls_since, model_calls
+from job_watch.llm import calls_since, local_answered, model_calls
 from job_watch.offers.listed import save_reading, known_keys, now_iso, save_listed_offers
 from job_watch.offers.ask_criteria import OfferInput
 from job_watch.offers.scoring import Asked, ask, domain_kept, screen_listed
@@ -36,6 +36,7 @@ class CompanyCollection(BaseModel):
     failed_chunks: int
     model_calls: dict[str, int]
     seconds: float
+    read_model: str = ""            # local model that read the list, even in part (provisional), "" for Gemini
 
 
 def collect_company(company: str, url: str, conn: sqlite3.Connection,
@@ -50,6 +51,7 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
     else:
         run = agent_run.run_list_agent(url, company)
     extraction = extract_observations(company, run.observations, log=log)
+    read_model = local_answered(before)
     known = known_keys(conn, company)
     new_keys = [o.key for o in extraction.offers if o.key not in known]
     new = set(new_keys)
@@ -58,11 +60,12 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
     verdicts = triage_offers([TriageInput(title=o.title, location=o.location, company=company) for o in to_triage],
                              log=log)
     for offer, verdict in zip(to_triage, verdicts):
-        offer.domain, offer.triage_reason = verdict.domain, verdict.reason
+        offer.domain, offer.triage_reason, offer.domain_model = verdict.domain, verdict.reason, verdict.model
     # Domain, then the criteria on the listing data (one LLM call per offer whose domain is kept)
-    total = sum(domain_kept(o.domain) for o in to_triage)
-    deferred, number = [], 0
-    for offer in to_triage:
+    deferred, number = [o.key for o, verdict in zip(to_triage, verdicts) if verdict.deferred], 0
+    to_screen = [o for o in to_triage if o.key not in deferred]
+    total = sum(domain_kept(o.domain) for o in to_screen)
+    for offer in to_screen:
         if domain_kept(offer.domain):
             number += 1
         if not screen_listed(offer, company, log=log, progress=f"{number}/{total}"):
@@ -76,7 +79,7 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
         offers=extraction.offers, new_keys=new_keys, seen=now_iso(), deferred=deferred,
         new_kept=[o for o in extraction.offers if o.key in new_keys and keep(o)],
         failed_chunks=extraction.failed_chunks, model_calls=calls_since(before), seconds=run.seconds,
-        stated_total=extraction.stated,
+        stated_total=extraction.stated, read_model=read_model,
     )
 
 
@@ -85,7 +88,7 @@ def save_collection(conn: sqlite3.Connection, collection: CompanyCollection, com
     Deferred offers are left out: they stay new for the next run."""
     offers = [o for o in collection.offers if o.key not in collection.deferred]
     save_reading(conn, collection.company, collection.seen, collection.stop, collection.stated_total,
-                 len(collection.offers), collection.failed_chunks)
+                 len(collection.offers), collection.failed_chunks, collection.read_model)
     return save_listed_offers(conn, collection.company, offers, collection.seen, keep=keep, commit=commit)
 
 
@@ -105,7 +108,7 @@ class DetailCollection(BaseModel):
     texts: dict[str, str]               # offer key -> raw page text (cut), kept as the offer description
     refused_pages: list[DetailPage]     # not allowed, redirected, title not found
     failed_extractions: list[str]       # keys of accepted pages for which every model failed (listing answers kept)
-    deferred: list[str] = []            # accepted pages whose criteria wait for the next run (only local models left)
+    deferred: list[str] = []            # accepted pages whose criteria wait for the next run (no answer of Gemini)
     skipped: list[Skipped]              # offers not opened, with the reason
     model_calls: dict[str, int]
 

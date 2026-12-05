@@ -85,9 +85,12 @@ REQUIREMENTS_CHAIN = [
 REQUIREMENTS_FOCUS = True
 REQUIREMENTS_UNION = False
 REQUIREMENTS_MISSED_PASS = False
-# When only local models are left (every cloud model skipped for the run), at most this many offers
-# are still answered by the criteria during the run; the others wait for the next run (they stay new)
-LOCAL_ONLY_MAX_CRITERIA = 5
+# Local models measured good enough to replace Gemini for a time on the decisions about public data (list
+# agent, extraction, triage, criteria), when the user allows it (llm.decision_models). Any other one is
+# never used for them: a user may have a weak model. Their results stay provisional (offers/provisional.py)
+MEASURED_LOCAL_MODELS = ("gemma4:12b",)
+# Offers judged by a local model that a collection gives to Gemini again, at most
+LOCAL_REDO_PER_RUN = 50
 # Offers per triage call, by model ("provider:model"), else by provider, of the model that answers
 # (a batch passed to the next model of the chain is split again with that model's size)
 TRIAGE_BATCH_SIZE = {"gemini": 25, "ollama": 10, "default": 10}

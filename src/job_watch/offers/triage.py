@@ -6,7 +6,8 @@ never gives a score: the rules of the code decide what to keep. Offers are sent 
 size depends on the model asked (TRIAGE_BATCH_SIZE, by model, else by provider); what a model leaves without a
 valid answer goes to the next model of the chain, split with that model's size. Every answer is checked in
 code: unknown ids are ignored, the first answer per id wins. An offer without a valid answer has
-no domain: it is kept (never set aside on a fact that is not known).
+no domain: it is kept (never set aside on a fact that is not known). When no local model may answer in
+place of Gemini (llm.decision_models), an offer left without an answer is deferred: it stays new.
 """
 from collections.abc import Callable
 from typing import Literal
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from job_watch import config
 from job_watch.offers.criteria import DOMAINS
 from job_watch.list_agent.tools import _untrusted
-from job_watch.llm import call_with_retry, llm_chain, structured_llm
+from job_watch.llm import call_with_retry, decision_models, is_local, local_decides, structured_llm
 
 # Domains: closed list of offers/criteria.py (kept_domains in user_config.toml chooses among them)
 Domain = Literal[*DOMAINS]
@@ -37,6 +38,8 @@ class Triage(BaseModel):
     domain: str | None = None       # None: no valid answer (kept)
     reason: str = ""
     answered: bool = False
+    model: str = ""                 # model that answered ("provider:model")
+    deferred: bool = False          # no model that may decide answered: wait for the next run
 
 
 class TriageInput(BaseModel):
@@ -99,7 +102,8 @@ def _triage_with(models: list[tuple[str, str]], items: list[tuple[int, TriageInp
         batch = items[start:start + model_size]
         answer = call_with_retry(llm.invoke, [("system", SYSTEM), ("user", _prompt(batch))])
         valid = check_batch(answer, {index for index, _ in batch})
-        results.update(valid)
+        results.update({index: found.model_copy(update={"model": f"{model[0]}:{model[1]}"})
+                        for index, found in valid.items()})
         left += [(index, offer) for index, offer in batch if index not in valid]
         if log and (model_size > 1 or number % 10 == 0 or number == batches):
             missing = len(batch) - len(valid)
@@ -110,7 +114,11 @@ def _triage_with(models: list[tuple[str, str]], items: list[tuple[int, TriageInp
 
 def triage_offers(offers: list[TriageInput], log: Callable[[str], None] | None = None,
                   models: tuple[tuple[str, str], ...] | None = None, size: int | None = None) -> list[Triage]:
-    """One Triage per offer, in the same order. models: a fixed chain instead of config.PUBLIC_CHAIN;
-    size: offers per call for every model instead of TRIAGE_BATCH_SIZE."""
-    valid = _triage_with(list(models or llm_chain()), list(enumerate(offers)), size, log)
-    return [valid.get(index, Triage(reason="no valid answer")) for index in range(len(offers))]
+    """One Triage per offer, in the same order. models: a fixed chain instead of the models that may
+    decide (llm.decision_models); size: offers per call for every model instead of TRIAGE_BATCH_SIZE."""
+    chain = decision_models() if models is None else models
+    valid = _triage_with(list(chain), list(enumerate(offers)), size, log)
+    # No answer even from the local model in place of Gemini: kept, and given to Gemini later like its answers
+    last = next((f"{p}:{m}" for p, m in chain if is_local(f"{p}:{m}")), "")
+    missing = Triage(reason="no valid answer", model=last, deferred=models is None and not local_decides())
+    return [valid.get(index, missing) for index in range(len(offers))]

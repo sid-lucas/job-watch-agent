@@ -13,7 +13,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from job_watch import config
 from job_watch.list_agent.state import ListAgentState
 from job_watch.list_agent.tools import SCHEMAS
-from job_watch.llm import call_with_retry, tool_llm
+from job_watch.llm import call_with_retry, decision_models, tool_llm
 
 SYSTEM = """You read a company job list page by page, so that every offer can be collected.
 Tools: observe the page, click a numbered element, back_to_list, finish.
@@ -82,7 +82,9 @@ def agent(state: ListAgentState) -> dict:
     summaries = summarise_old_observations(state["messages"])
     by_id = {m.id: m for m in summaries}
     view = [by_id.get(m.id, m) for m in state["messages"]]
-    answer = call_with_retry(tool_llm(SCHEMAS).invoke, [SystemMessage(content=SYSTEM), *view])
+    models = decision_models()                  # a local model only when it is measured and allowed
+    answer = (call_with_retry(tool_llm(SCHEMAS, models).invoke, [SystemMessage(content=SYSTEM), *view])
+              if models else None)
     calls = state["llm_calls"] + 1
     if answer is None:
         return {"messages": summaries, "llm_calls": calls, "stop_reason": "error",

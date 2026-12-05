@@ -196,7 +196,7 @@ def test_collect_collect_through_the_real_graph_without_network(databases, monke
             assert str(screen.query_one("#run-summary").render()) == \
                 "Done: 0 listed, 0 new stored: 0 scored, 0 rejected (0 already known)"
             progress = screen.query_one("#run-progress")
-            assert progress.progress == progress.total == len(feeds) + 4         # links and ad texts
+            assert progress.progress == progress.total == len(feeds) + 5         # local results, links, ad texts
     asyncio.run(run())
 
 

@@ -4,8 +4,8 @@ from job_watch import config
 from job_watch.registry.store import load_registry
 
 from job_watch.offers.career_sites import fetch_career_sites, registry_companies
-from job_watch.offers.nodes import (check_links, deduplicate, fetch_missing_ads, fetch_rss, save_results, score_offers,
-                                    triage_rss)
+from job_watch.offers.nodes import (check_links, deduplicate, fetch_missing_ads, fetch_rss, redo_local, save_results,
+                                    score_offers, triage_rss)
 from job_watch.offers.state import JobState
 
 
@@ -20,6 +20,7 @@ def build_graph():
     builder.add_node("deduplicate", deduplicate)
     builder.add_node("score_offers", score_offers)
     builder.add_node("save_results", save_results)
+    builder.add_node("redo_local", redo_local)
     builder.add_node("check_links", check_links)
     builder.add_node("fetch_missing_ads", fetch_missing_ads)
 
@@ -30,7 +31,8 @@ def build_graph():
     builder.add_edge("fetch_career_sites", "deduplicate")
     builder.add_edge("deduplicate", "score_offers")
     builder.add_edge("score_offers", "save_results")
-    builder.add_edge("save_results", "check_links")
+    builder.add_edge("save_results", "redo_local")
+    builder.add_edge("redo_local", "check_links")
     builder.add_edge("check_links", "fetch_missing_ads")
     builder.add_edge("fetch_missing_ads", END)
 
@@ -40,7 +42,7 @@ def build_graph():
 def planned_steps(sources: list[str], companies: list[str] | None = None) -> int:
     """Steps of a run that end with "done" or "failed" whatever happens (progress of the terminal app):
     each RSS feed, each career site collected (companies: only these), the criteria, the save, the
-    link checks and the missing ad texts."""
+    local results judged again, the link checks and the missing ad texts."""
     feeds = len(config.SETTINGS.rss_feeds) if "rss" in sources else 0
     sites = len(registry_companies(load_registry(), companies)) if "career_sites" in sources else 0
-    return feeds + sites + 4
+    return feeds + sites + 5

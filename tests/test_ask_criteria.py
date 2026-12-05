@@ -39,7 +39,7 @@ def fake(monkeypatch):
             fields = {f"c{i + 1}": {"answer": "unknown", "quote": ""} for i in range(len(SETTINGS.criteria))}
             fields.update({k: {"answer": a, "quote": q} for k, (a, q) in replies.items()})
             model = FakeModel(schema(**fields))
-        monkeypatch.setattr(ask_criteria, "structured_llm", lambda schema: model)
+        monkeypatch.setattr(ask_criteria, "structured_llm", lambda schema, models: model)
         monkeypatch.setattr("job_watch.llm.time.sleep", lambda seconds: None)
         return model
     return install

@@ -10,10 +10,10 @@ answers with the offer, check them and score in code (again at any time, without
 An offer whose domain is not kept is never asked (no LLM call). The stored answers carry the
 fingerprint of the questions: they are used only while the questions are the same.
 
-When only local models are left for the run (every cloud model skipped: daily quota spent, key
-refused), at most config.LOCAL_ONLY_MAX_CRITERIA offers are still asked; the others are deferred:
-they are not stored, so they stay new and are asked on the next run. No limit when the user chose to
-go on with the local model (llm.allow_local).
+Without an answer of Gemini, and without a local model measured and allowed to replace it
+(llm.decision_models), an offer is deferred: not stored, so it stays new and is asked on the next run.
+What a local model decided is provisional (offers/provisional.py): an offer it sets aside is deferred
+too, one it keeps is stored and given to Gemini again later.
 """
 import time
 from collections.abc import Callable
@@ -22,7 +22,7 @@ from datetime import date, datetime
 from pydantic import BaseModel
 
 from job_watch import config
-from job_watch.llm import calls_since, local_allowed, model_calls, only_local_left, task_counts
+from job_watch.llm import calls_since, is_local, local_decides, model_calls
 from job_watch.offers.ask_criteria import OfferInput, answer_offer, check_offer
 from job_watch.offers.criteria import Answer, Verdict, judge
 from job_watch.offers.dates import posted_in_text
@@ -48,25 +48,20 @@ def domain_rejection(domain: str | None) -> Verdict | None:
     return Verdict(status="rejected", score=0, reasons=[f"rejected: domain not kept | {domain!r}"])
 
 
-LOCAL_ONLY = "criteria, local only"     # llm.task_counts: offers asked while only local models were left
-
-
 def ask(query: OfferInput, full_ad: bool, log: Callable[[str], None] | None = None,
         progress: str = "") -> Asked | None:
     """One LLM call: the criteria answered for this offer, with the model that answered.
 
-    None: deferred (only local models left, and LOCAL_ONLY_MAX_CRITERIA offers already asked).
+    None: deferred (Gemini gave no answer, and no local model may replace it).
     log: optional, receives one line: progress, title, model and duration.
     """
     label = f"criteria{' ' + progress if progress else ''}: {query.title[:60]!r}"
-    if only_local_left() and not local_allowed():
-        if task_counts[LOCAL_ONLY] >= config.LOCAL_ONLY_MAX_CRITERIA:
-            if log:
-                log(f"{label} deferred to the next run (only local models left)")
-            return None
-        task_counts[LOCAL_ONLY] += 1
     before, start = model_calls(), time.monotonic()
     _, raw = answer_offer(config.SETTINGS, query, full_ad=full_ad)
+    if raw is None and not local_decides():
+        if log:
+            log(f"{label} deferred to the next run (no answer of Gemini)")
+        return None
     model = next((name for name in calls_since(before) if " " not in name), "") if raw is not None else ""
     if log:
         answered = "every model failed" if raw is None else model or "answered (model not recorded)"
@@ -113,18 +108,19 @@ def verdict(query: OfferInput, asked: Asked | None, domain: str | None, posted: 
 def screen_listed(offer, company: str, log: Callable[[str], None] | None = None, progress: str = "") -> bool:
     """A new offer of a career-site list (list_agent.extraction.CheckedOffer): domain, then the
     criteria on the listing data. Sets offer.asked and offer.rejected_by (empty: kept for the detail).
-    Returns False when the criteria were deferred to the next run (the offer must stay new)."""
+    Returns False when the offer must stay new: criteria deferred to the next run, or set aside by a
+    local model (Gemini judges it later)."""
     rejected = domain_rejection(offer.domain)
     if rejected:
         offer.rejected_by = rejected.reasons
-        return True
+        return not is_local(offer.domain_model)
     query = OfferInput(company=company, title=offer.title, location=offer.location)
     offer.asked = ask(query, full_ad=False, log=log, progress=progress)
     if offer.asked is None:
         return False
     found = verdict(query, offer.asked, offer.domain)
     offer.rejected_by = found.reasons if found and found.status == "rejected" else []
-    return True
+    return not (offer.rejected_by and is_local(offer.asked.criteria_model))
 
 
 # ---------- offers of the pipeline (dicts, as stored) ----------

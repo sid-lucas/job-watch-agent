@@ -8,7 +8,8 @@ command line (the same as main.py before the terminal app).
     job-watch collect --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
 
 When Gemini cannot answer (key missing or refused, quota spent, network), the collection stops after the
-current company and says why; what was collected is saved. With --continue-local it goes on, much slower.
+current company and says why; what was collected is saved. With --continue-local it goes on, much slower, with a measured local model only (config.MEASURED_LOCAL_MODELS);
+what it decides is provisional: the offers it keeps are marked "local", and Gemini judges all of them later.
 """
 import argparse
 from collections import Counter
@@ -123,7 +124,8 @@ def main(argv: list[str] | None = None) -> dict:
     show_rejected_after_detail(result)
     say(f"\n{llm.calls_line(before)}")
     if result.get("stopped"):
-        say(f"Stopped: {result['stopped']}. The offers and companies left wait for the next run; "
-            f"job-watch collect --continue-local goes on with the local model (slow)")
+        go_on = ("; job-watch collect --continue-local goes on with the local model (slow, provisional results)"
+                 if llm.measured_local_models() else "")
+        say(f"Stopped: {result['stopped']}. The offers and companies left wait for the next run{go_on}")
     return result
 

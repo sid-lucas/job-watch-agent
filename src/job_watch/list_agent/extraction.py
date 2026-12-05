@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pydantic import BaseModel, Field
 
 from job_watch.list_agent.tools import _untrusted
-from job_watch.llm import call_with_retry, structured_llm
+from job_watch.llm import call_with_retry, decision_models, structured_llm
 from job_watch.offers.scoring import Asked
 from job_watch.web.click_rules import normalise, site_domain
 from job_watch.web.session import Element, Observation
@@ -118,7 +118,9 @@ def extract_chunk(company: str, chunk: str, elements: list[Element], expected: i
     if expected is not None:
         prompt += (f"\n\nThe page states {expected} offers in total: list every offer whose title is in <text>, "
                    f"from the first one, none left out.")
-    return call_with_retry(structured_llm(ChunkOffers).invoke, [("system", SYSTEM), ("user", prompt)])
+    models = decision_models()                  # a local model only when it is measured and allowed
+    return (call_with_retry(structured_llm(ChunkOffers, models).invoke, [("system", SYSTEM), ("user", prompt)])
+            if models else None)
 
 
 # ---------- checks in code ----------
@@ -132,6 +134,7 @@ class CheckedOffer(BaseModel):
     key: str = ""       # set by deduplicate(): stable across runs, from page data only
     # Set by the triage of new offers (offers.triage); domain None: not triaged, or no valid answer
     domain: str | None = None
+    domain_model: str = ""                  # model that gave the domain ("provider:model")
     triage_reason: str = ""                 # a few words of the triage: why this domain
     asked: Asked | None = None              # criteria answered on the listing data (offers.scoring)
     rejected_by: list[str] = []             # domain not kept, or reject criteria on the listing; empty: kept

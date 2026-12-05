@@ -19,7 +19,7 @@ from job_watch import checks, report
 
 from job_watch.tui.ad_clean import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
-                                few_requirements, few_words, mark_seen, no_ad_words, match_offer, offer_detail,
+                                few_requirements, few_words, local_words, mark_seen, no_ad_words, match_offer, offer_detail,
                                 offer_steps, read_ad_again, score_offer, toggle_dismissed)
 from job_watch.tui.format import key_label, when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
@@ -304,6 +304,8 @@ class DetailScreen(TabScreen):
         text = Text("Score ", style="bold")
         text.append(f"{offer.score if offer.score is not None else '-'}", style="bold")
         text.append(f"  ({'rejected' if detail.status == 'rejected' else 'kept'})\n", style=muted)
+        if offer.local:
+            text.append(f"  {local_words(offer.local)}\n", style=tone(self.app, "warning"))
         for reason in detail.reasons:
             text.append(f"  {reason}\n", style=tone(self.app, "error") if reason.startswith("rejected:") else "")
         text.append("Match ", style="bold")

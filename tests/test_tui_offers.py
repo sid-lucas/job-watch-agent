@@ -2,6 +2,8 @@
 and the offer detail with its actions."""
 import asyncio
 
+import pytest
+
 from job_watch import config
 from job_watch.matching import store
 from job_watch.offers import storage
@@ -735,4 +737,28 @@ def test_an_offer_rejected_by_the_criteria_is_never_matched_or_written(databases
                     for i in range(2)]
             assert ("Job [r]", "Rejected by the criteria") in rows
             assert str(screen.query_one("#run-now").render()).endswith(", 1 rejected.")
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("size", [(80, 24), (160, 40)])
+def test_an_offer_judged_by_a_local_model_is_marked_in_the_list_and_the_detail(databases, monkeypatch, size):
+    from job_watch.offers import storage
+    storage.save_offers([{**_offer("loc", "Lab", 95, "2026-11-20"), "domain": "Technology/IT",
+                          "domain_model": "gemini:a", "criteria_model": "ollama:gemma4:12b"}])
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            scores = {row.company: str(app.screen.cells(row, False)[2]) for row in app.screen.rows.values()}
+            assert scores["Lab"] == "local 95" and not scores["Bank"].startswith("local")
+            row = next(i for i, key in enumerate(table.keys) if app.screen.rows[int(key)].company == "Lab")
+            assert any("local 95" in str(cell) for cell in table.get_row_at(row))
+            table.move_cursor(row=row)
+            await pilot.press("enter")
+            await pilot.pause()
+            assert "local: judged by gemma4:12b, provisional until Gemini judges it again" in \
+                str(app.screen.query_one("#detail-scores").render())
     asyncio.run(run())

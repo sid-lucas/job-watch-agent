@@ -33,5 +33,5 @@ def fake_criteria(monkeypatch, settings: Settings, answer) -> FakeCriteriaModel:
     from job_watch import config
     monkeypatch.setattr(config, "SETTINGS", settings)
     model = FakeCriteriaModel(settings, answer)
-    monkeypatch.setattr(ask_criteria, "structured_llm", lambda schema: model)
+    monkeypatch.setattr(ask_criteria, "structured_llm", lambda schema, models: model)
     return model

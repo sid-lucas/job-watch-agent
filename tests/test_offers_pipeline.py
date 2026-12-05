@@ -406,39 +406,162 @@ def test_one_progress_line_per_offer_asked(criteria, capsys):
     assert "criteria 1/2: 'SOC Analyst'" in out and "criteria 2/2: 'Developer'" in out and " s\n" in out
 
 
+LOCAL = "ollama:gemma4:12b"
+
+
 @pytest.fixture
-def only_local(monkeypatch):
-    """Every cloud model skipped for the run: LOCAL_ONLY_MAX_CRITERIA offers are still asked."""
-    from job_watch.offers import scoring
-    monkeypatch.setattr(scoring, "only_local_left", lambda: True)
-    monkeypatch.setattr(config, "LOCAL_ONLY_MAX_CRITERIA", 1)
+def no_gemini(criteria, monkeypatch):
+    """Gemini cannot answer; the fake model of the criteria stands for the local one, called only when a
+    local model may decide, as in the real chain."""
+    from job_watch import llm
+    from job_watch.offers import ask_criteria
+    llm.gemini_off("key")
+
+    def models(schema, chain):
+        class Model:
+            def invoke(self, messages):
+                if not any(provider == "ollama" for provider, _ in chain):
+                    raise llm.ModelSkipped("no Gemini")
+                with llm._calls_lock:
+                    llm._calls[LOCAL] += 1
+                return criteria.invoke(messages)
+        return Model()
+    monkeypatch.setattr(ask_criteria, "structured_llm", models)
+    monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)
+    return criteria
 
 
-def test_rss_offers_are_deferred_when_only_local_models_are_left(criteria, only_local, capsys):
+def test_without_gemini_no_offer_is_judged_and_all_stay_new(no_gemini, capsys):
     from job_watch.offers.nodes import save_results, score_offers
-    offers = [{**rss_offer(f"https://rss.example/{n}", title), "domain": "Technology/IT"}
-              for n, title in enumerate(["SOC Analyst", "Developer", "Tester"])]
-    scored = score_offers({"offers": offers})["offers"]
-    assert [o["title"] for o in scored] == ["SOC Analyst"] and len(criteria.prompts) == 1
-    assert "score_offers: 3 new offers: 1 asked, 1 kept, 0 rejected, 2 deferred to the next run" in \
-        capsys.readouterr().out
-    save_results({"offers": scored})
-    assert storage.known_offers() == {("Bank", "url:https://rss.example/0")}         # the others stay new
-
-
-def test_listed_offers_deferred_are_not_saved(criteria, only_local):
-    from job_watch.list_agent.collect import save_collection
-    from job_watch.offers.listed import connect as connect_listed, known_keys
     from job_watch.offers.scoring import screen_listed
-    first, second = listed("a", "SOC Analyst"), listed("b", "Developer")
-    first.domain = second.domain = "Technology/IT"
-    assert screen_listed(first, "Bank") and not screen_listed(second, "Bank")        # second: deferred
-    found = collection("Bank", [first, second])
-    found.deferred = ["b"]
-    conn = connect_listed()
-    save_collection(conn, found)
-    assert known_keys(conn, "Bank") == {"a"}
+    offers = [{**rss_offer(f"https://rss.example/{n}", title), "domain": "Technology/IT"}
+              for n, title in enumerate(["SOC Analyst", "Developer"])]
+    result = score_offers({"offers": offers})
+    assert result["offers"] == [] and result["stopped"] == "Gemini key refused" and no_gemini.prompts == []
+    assert "score_offers: 2 new offers: 0 asked, 0 kept, 0 rejected, 2 deferred" in capsys.readouterr().out
+    save_results(result)
+    assert storage.known_offers() == set()
+    first = listed("a", "SOC Analyst")
+    first.domain = "Technology/IT"
+    assert not screen_listed(first, "Bank")
+
+
+def test_without_gemini_the_triage_waits(criteria, monkeypatch):
+    from job_watch import llm
+    from job_watch.offers import nodes, triage
+    llm.gemini_off("key")
+    monkeypatch.setattr(config.SETTINGS.rss_feeds[0], "triage", True)
+    monkeypatch.setattr(triage, "structured_llm", lambda schema, models: pytest.fail("a local model was asked")
+                        if models[0][0] == "ollama" else llm.RunnableLambda(lambda value: 1 / 0))
+    monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)
+    offer = {**rss_offer("https://rss.example/1"), "source": config.SETTINGS.rss_feeds[0].name}
+    result = nodes.triage_rss({"offers": [offer]})
+    assert result == {"offers": [], "stopped": "Gemini key refused"}             # not stored: still new
+
+
+def test_what_the_local_model_sets_aside_stays_new_and_what_it_keeps_is_marked(no_gemini, capsys):
+    from job_watch.offers.listed import connect as connect_listed
+    connect_listed().close()                                   # tables created, as fetch_career_sites does
+    from job_watch import llm
+    from job_watch.offers.display import print_offer
+    from job_watch.offers.nodes import save_results, score_offers
+    from job_watch.offers.listed import known_keys
+    from job_watch.offers.provisional import local_model
+    from job_watch.offers.scoring import screen_listed
+    llm.allow_local()
+    career = [{**rss_offer("https://bank.example/k", "SOC Analyst"), "key": "k", "source": "career_site",
+               "domain": "Technology/IT", **asked([("c1", "yes", "SOC Analyst")], full_ad=True).model_dump(),
+               "criteria_model": LOCAL}]                                         # rejected on its page
+    offers = career + [{**rss_offer(f"https://rss.example/{n}", title), "domain": domain, "domain_model": model}
+                       for n, (title, domain, model) in enumerate([
+                           ("SOC Engineer", "Technology/IT", "gemini:a"), ("Senior Engineer", "Technology/IT", "gemini:a"),
+                           ("Cook", "HR, legal & administration", LOCAL), ("Clerk", "HR, legal & administration", "gemini:a")])]
+    read = collection("Bank", [listed("k", "SOC Analyst"), listed("z", "Other")])
+    result = score_offers({"offers": offers, "collections": [read]})
+    assert [(o["title"], o["status"]) for o in result["offers"]] == [("SOC Engineer", "new"), ("Clerk", "rejected")]
+    save_results(result)                                                         # Clerk: Gemini decided, final
+    assert len(storage.known_offers()) == 2
+    conn = storage.connect()
+    assert known_keys(conn, "Bank") == {"z"}                                     # k: not recorded as seen
     conn.close()
+    kept = storage.kept_offers()[0]
+    assert local_model(kept) == "gemma4:12b"
+    capsys.readouterr()
+    print_offer(kept)
+    assert "[local: gemma4:12b, Gemini judges it again later]" in capsys.readouterr().out
+    cook = listed("c", "Cook")
+    cook.domain, cook.domain_model = "HR, legal & administration", LOCAL
+    assert not screen_listed(cook, "Bank")
+    cook.domain_model = "gemini:a"
+    assert screen_listed(cook, "Bank") and cook.rejected_by
+
+
+def local_offer(key, title, **more):
+    return {**rss_offer(f"https://rss.example/{key}", title), "domain": "Technology/IT", "domain_model": LOCAL,
+            **asked([("c2", "yes", "SOC")]).model_dump(), "criteria_model": LOCAL, **more}
+
+
+def test_gemini_judges_again_what_a_local_model_kept(criteria, monkeypatch):
+    from job_watch import llm
+    from job_watch.offers import nodes, provisional
+    from job_watch.offers.triage import Triage
+    storage.save_offers([local_offer("a", "SOC Analyst"), local_offer("b", "Senior SOC Analyst"),
+                         local_offer("c", "SOC Cook"), local_offer("d", "SOC Clerk"), local_offer("x", "SOC Closed"),
+                         rss_offer("https://rss.example/g", "Judged by Gemini")])
+    domains = {"SOC Cook": "Healthcare & humanitarian", "SOC Clerk": None}
+    models_asked = []
+
+    def triage(offers, models=None, log=None):
+        models_asked.append(models)
+        return [Triage(domain=domains.get(o.title, "Technology/IT"), answered=o.title != "SOC Clerk",
+                       model="gemini:a") for o in offers]
+    monkeypatch.setattr(provisional, "triage_offers", triage)
+    closed = {("Bank", "url:https://rss.example/x")}
+    monkeypatch.setattr("job_watch.matching.links.inactive_offers", lambda: closed)
+    nodes.redo_local({"offers": []})
+    assert all(provider == "gemini" for models in models_asked for provider, _ in models)
+    stored = {o["title"]: o for o in (storage.offer_by_key("Bank", f"url:https://rss.example/{k}") for k in "abcdx")}
+    assert {t: (o["status"], provisional.local_model(o)) for t, o in stored.items()} == {
+        "SOC Analyst": ("new", ""), "Senior SOC Analyst": ("rejected", ""), "SOC Cook": ("rejected", ""),
+        "SOC Clerk": ("new", "gemma4:12b"), "SOC Closed": ("new", "gemma4:12b")}    # no answer; closed: left
+    assert [o["title"] for o in provisional.to_redo(closed)] == ["SOC Clerk"]
+    llm.gemini_off("key")
+    assert nodes.redo_local({"offers": []}) == {}                                # not without Gemini
+
+
+def test_an_older_listed_offer_set_aside_by_a_local_model_is_judged_again(criteria):
+    from job_watch.list_agent.collect import keep
+    from job_watch.offers.listed import connect as connect_listed, known_keys, save_listed_offers
+    old, final = listed("a", "Senior A"), listed("b", "Senior B")
+    for offer, model in ((old, LOCAL), (final, "gemini:a")):
+        offer.asked = asked([("c1", "yes", "Senior")])
+        offer.asked.criteria_model, offer.rejected_by = model, ["rejected: senior"]
+    conn = connect_listed()
+    save_listed_offers(conn, "Bank", [old, final], "2026-11-01", keep=keep)
+    assert known_keys(conn, "Bank") == {"b"}
+    old.asked.criteria_model = "gemini:a"
+    assert save_listed_offers(conn, "Bank", [old], "2026-12-01", keep=keep) == ["a"]      # replaced
+    assert known_keys(conn, "Bank") == {"a", "b"}
+    conn.close()
+
+
+def test_a_list_read_by_the_local_model_is_replaced_when_gemini_reads_it(criteria):
+    from job_watch.offers.listed import connect as connect_listed
+    connect_listed().close()                                   # tables created, as fetch_career_sites does
+    from job_watch.offers.nodes import save_results
+    from job_watch.offers.provisional import local_model
+    offer = {**rss_offer(""), "key": "a", "source": "career_site", "domain": "Technology/IT", "read_model": LOCAL}
+    local = collection("Bank", [listed("a", "Security Engineer")]).model_copy(update={"read_model": LOCAL})
+    save_results({"offers": [offer], "collections": [local]})
+    assert local_model(storage.kept_offers()[0]) == "gemma4:12b" and storage.kept_offers()[0]["location"] == "unknown"
+    conn = storage.connect()
+    assert conn.execute("SELECT complete, why_not FROM list_readings").fetchone() == (0, "read by the local model gemma4:12b")
+    conn.close()
+    gemini = collection("Bank", [listed("a", "Security Engineer", "https://bank.example/a")])
+    gemini.seen = "2026-12-05"
+    save_results({"offers": [], "collections": [gemini]})
+    kept = storage.kept_offers()[0]
+    assert (kept["location"], kept["link"], local_model(kept)) == ("Geneva", "https://bank.example/a", "")
 
 
 def test_listed_offers_kept_again_later_get_their_page_opened_and_stored(criteria, monkeypatch):
@@ -613,17 +736,16 @@ def test_a_collection_stops_after_the_current_company_without_gemini(three_sites
     assert "fetch_missing_ads: skipped" in capsys.readouterr().out
 
 
-def test_a_collection_goes_on_with_the_local_model_when_allowed(three_sites, criteria, monkeypatch):
+def test_a_collection_goes_on_with_the_local_model_when_allowed_and_measured(three_sites, monkeypatch):
     from job_watch import llm
     from job_watch.offers import career_sites
-    from job_watch.offers.nodes import score_offers
     llm.allow_local()
     result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})
     assert three_sites == ["Bank", "Watch", "Lab"] and (result["stopped"], result["companies_left"]) == ("", [])
-    monkeypatch.setattr(config, "LOCAL_ONLY_MAX_CRITERIA", 1)
-    offers = [{**rss_offer(f"https://rss.example/{n}", f"Analyst {n}"), "domain": "Technology/IT"} for n in range(3)]
-    scored = score_offers({"offers": offers})
-    assert len(scored["offers"]) == 3 and scored["stopped"] == ""                 # no offer deferred
+    three_sites.clear()
+    monkeypatch.setattr(config, "MEASURED_LOCAL_MODELS", ())
+    result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})
+    assert three_sites == [] and "local model not measured" in result["stopped"]
 
 
 def test_the_command_says_why_it_stopped_and_how_to_go_on(three_sites, capsys):

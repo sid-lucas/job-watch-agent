@@ -114,30 +114,54 @@ class ModelSkipped(Exception):
     """Raised instead of calling a model already unavailable; the fallback takes the call."""
 
 
-task_counts: Counter[str] = Counter()       # what a module limits per task (offers/scoring.py)
-_local_allowed = False                      # the user lets a collection go on with the local model only
+_local_allowed = False                      # the user lets a collection go on with the local model
+_unmeasured_allowed = False                 # an evaluation measures any local model
 
 
 def new_task() -> None:
     """A task of the app starts (a collection, a match, one action): the models skipped are tried again.
     A command is one task: nothing to reset."""
-    global _local_allowed
+    global _local_allowed, _unmeasured_allowed
     with _calls_lock:
         _unavailable.clear()
         _overloaded.clear()
         _told.clear()
-        task_counts.clear()
-        _local_allowed = False
+        _local_allowed = _unmeasured_allowed = False
 
 
-def allow_local() -> None:
-    """The collection of this task goes on when only local models are left (--continue-local, [l] in the app)."""
-    global _local_allowed
-    _local_allowed = True
+def allow_local(unmeasured: bool = False) -> None:
+    """The collection of this task goes on when only local models are left (--continue-local, [l] in the
+    app), with a measured model (config.MEASURED_LOCAL_MODELS); unmeasured: any one, for the evaluations."""
+    global _local_allowed, _unmeasured_allowed
+    _local_allowed, _unmeasured_allowed = True, unmeasured
 
 
 def local_allowed() -> bool:
     return _local_allowed
+
+
+def is_local(name: str | None) -> bool:
+    """Whether a model name stored or counted ("ollama:gemma4:12b") is the one of a local model."""
+    return (name or "").partition(":")[0] in config.LOCAL_PROVIDERS
+
+
+def measured_local_models() -> tuple[tuple[str, str], ...]:
+    """The local models of config.PUBLIC_CHAIN that may take decisions in place of Gemini."""
+    return tuple((p, m) for p, m, enabled in config.PUBLIC_CHAIN if enabled and p in config.LOCAL_PROVIDERS
+                 and (m in config.MEASURED_LOCAL_MODELS or _unmeasured_allowed))
+
+
+def local_decides() -> bool:
+    """Whether a local model may take decisions in this task: allowed by the user, and measured."""
+    return _local_allowed and bool(measured_local_models())
+
+
+def decision_models() -> tuple[tuple[str, str], ...]:
+    """The models of config.PUBLIC_CHAIN for the decisions about public data (list agent, extraction,
+    triage, criteria): the cloud ones, and a local one only when local_decides(). Empty when none may
+    answer: the caller leaves its offers for the next run. A local answer stays provisional."""
+    local = [m for m in llm_chain() if m[0] in config.LOCAL_PROVIDERS and m in measured_local_models()]
+    return cloud_models() + (tuple(local) if _local_allowed else ())
 
 
 def gemini_off(cause: str) -> None:
@@ -345,6 +369,11 @@ def model_calls() -> dict[str, int]:
         return dict(_calls)
 
 
+def local_answered(before: dict[str, int]) -> str:
+    """The local model that answered a call since an earlier model_calls() snapshot, "" when none did."""
+    return next((name for name in calls_since(before) if " " not in name and is_local(name)), "")
+
+
 def calls_line(before: dict[str, int]) -> str:
     """The calls of a run per model, for its log: "LLM calls: gemini:a 40 (2 failed), ollama:b 3"."""
     calls = calls_since(before)
@@ -420,9 +449,9 @@ def _local_by_choice(chain: list[tuple[str, str, bool]] | None) -> bool:
 
 def local_only_cause(chain: list[tuple[str, str, bool]] | None = None) -> str:
     """Why only local models are left, as said to the user ("Gemini key refused"), "" while a cloud
-    model can still answer, or when the chain holds local models only."""
+    model can still answer."""
     if _local_by_choice(chain):
-        return ""
+        return "no Gemini model enabled"
     with _calls_lock:
         causes = [_skip_cause(f"{p}:{m}") for p, m in cloud_models(chain)]
     if not causes:
@@ -431,8 +460,13 @@ def local_only_cause(chain: list[tuple[str, str, bool]] | None = None) -> str:
 
 
 def stop_cause() -> str:
-    """Why a collection stops here: only local models are left and the user did not allow them ("" to go on)."""
-    return "" if _local_allowed else local_only_cause()
+    """Why a collection stops here: only local models are left, and none may decide ("" to go on)."""
+    cause = local_only_cause()
+    if not cause or local_decides():
+        return ""
+    if _local_allowed:
+        cause += "; local model not measured, not used"
+    return cause
 
 
 _told: set[str] = set()         # causes of the local model already written in the log of this task
@@ -458,7 +492,7 @@ def structured_llm(schema, models: tuple[tuple[str, str], ...] | None = None, ti
     temperature: None for the default of each provider."""
     options = {k: v for k, v in (("timeout", timeout), ("temperature", temperature)) if v is not None}
     return _chain([(f"{provider}:{model}", _built(provider, model, options, lambda c: c.with_structured_output(schema)))
-                   for provider, model in (models or llm_chain())])
+                   for provider, model in (llm_chain() if models is None else models)])
 
 
 def _built(provider: str, model: str, options: dict, use: Callable) -> Runnable:
@@ -479,7 +513,7 @@ def tool_llm(tools: tuple, models: tuple[tuple[str, str], ...] | None = None):
     the same tool schemas. The answer is an AIMessage; its tool_calls are requests only.
     """
     return _chain([(f"{provider}:{model}", _built(provider, model, {}, lambda c: c.bind_tools(list(tools))))
-                   for provider, model in (models or llm_chain())])
+                   for provider, model in (llm_chain() if models is None else models)])
 
 
 # ---------- local models only (personal data) ----------

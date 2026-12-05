@@ -103,7 +103,7 @@ def fetch_ad(offer: dict, log: Callable[[str], None] | None = None, again: bool 
                        ad=page.text)
     asked = ask(query, full_ad=not page.truncated, log=log)
     if asked is None:                       # as the detail phase: nothing stored, tried again later
-        return AdFetch(result="deferred", note="criteria deferred: only local models left (try again later)")
+        return AdFetch(result="deferred", note="criteria deferred: Gemini gave no answer (try again later)")
     posted = posted_in_text(page.text, datetime.now(timezone.utc).date())
     found = dict(offer, description=page.text) | ({"published": posted.isoformat()} if posted else {})
     if asked.criteria_answers is not None:

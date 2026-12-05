@@ -16,6 +16,8 @@ class Offer(TypedDict):
 
     # Triage (offers.triage): RSS and career-site offers
     domain: NotRequired[str | None]
+    domain_model: NotRequired[str]                  # model that gave it ("provider:model")
+    read_model: NotRequired[str]                    # local model that read the list (offers/provisional.py)
 
     # Career-site offers only: list URL; why the ad text is missing (offers/ad_text.py)
     list_url: NotRequired[str]

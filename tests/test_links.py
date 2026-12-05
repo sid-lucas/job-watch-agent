@@ -186,8 +186,8 @@ def offers(tmp_path, monkeypatch):
                           "status": "new", "reasons": []} for key in ("a", "b")])
 
 
-def _reading(*keys, stop="finish: last_page_reached", stated=None):
-    return SimpleNamespace(company="Bank", url="https://bank.ch/careers", stop=stop, stated_total=stated,
+def _reading(*keys, stop="finish: last_page_reached", stated=None, read_model=""):
+    return SimpleNamespace(read_model=read_model, company="Bank", url="https://bank.ch/careers", stop=stop, stated_total=stated,
                            failed_chunks=0, offers=[SimpleNamespace(key=key) for key in keys])
 
 
@@ -313,3 +313,13 @@ def test_page_renderer_launches_once_at_the_first_page_and_closes(monkeypatch):
         assert renderer.render("https://bank.ch/jobs/2")[0]["text"] == "text"
     assert log == ["start", "launch", "close page", "close page", "close browser", "stop"]
     assert renderer.launches == 1
+
+
+def test_a_list_read_by_a_local_model_closes_nothing():
+    from job_watch.offers.listed import complete_reading
+    assert complete_reading("finish: last_page_reached", None, 9, 0) == ""
+    assert complete_reading("finish: last_page_reached", None, 9, 0, "ollama:gemma4:12b") == \
+        "read by the local model gemma4:12b"
+    lines = []
+    assert links.close_missing([_reading("a", read_model="ollama:gemma4:12b")], lines.append) == 0
+    assert "not read completely (read by the local model gemma4:12b): no offer closed" in lines[0]

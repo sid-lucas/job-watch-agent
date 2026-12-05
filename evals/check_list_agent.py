@@ -7,10 +7,12 @@ are used.
     python -m evals.check_list_agent --list watchmakers    # one company list
     python -m evals.check_list_agent --case UBS            # one case
     python -m evals.check_list_agent --quick               # 3 cases only, after each small change
+    LLM_ONLY=ollama python -u -m evals.check_list_agent    # the local model (config.MEASURED_LOCAL_MODELS)
     python -m evals.check_list_agent --navigation          # navigation only, no extraction (cheaper)
 """
 import argparse
 import json
+import os
 import re
 import time
 import unicodedata
@@ -22,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from job_watch.list_agent.extraction import extract_observations
 from job_watch.list_agent.run import AgentRun, pages_reached, run_list_agent
-from job_watch.llm import calls_since, model_calls
+from job_watch.llm import allow_local, calls_since, model_calls
 
 CASES_FILE = Path(__file__).parent / "cases" / "list_agent.json"
 # Quick check after each small change: two paginated banks lists and one watchmaker; all 12 cases
@@ -319,6 +321,8 @@ def main() -> None:
                         help="navigation only (pages reached, calls, tokens), no extraction: cheaper")
     args = parser.parse_args()
 
+    if os.environ.get("LLM_ONLY"):
+        allow_local(unmeasured=True)            # LLM_ONLY=ollama: measure the local model, whichever it is
     cases = select_cases(args.list, args.case, args.quick)
     if args.navigation:
         run_navigation(cases, args.report)

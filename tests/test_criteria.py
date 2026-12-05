@@ -306,7 +306,6 @@ def test_the_code_change_is_noted_in_the_run_journal(monkeypatch):
     quote = "including 3 years in software quality assurance."
     monkeypatch.setattr(scoring, "answer_offer",
                         lambda settings, query, full_ad: (None, [Answer(id="c1", answer="yes", quote=quote)]))
-    monkeypatch.setattr(scoring, "only_local_left", lambda: False)
     lines = []
     offer = OfferInput(company="Ivy", title="Software Quality Engineer", location="Fribourg",
                        ad=f"You have several years of experience {quote}")

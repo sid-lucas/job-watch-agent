@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from job_watch import config
 from job_watch.list_agent.tools import _untrusted
-from job_watch.llm import call_with_retry, structured_llm
+from job_watch.llm import call_with_retry, decision_models, structured_llm
 from job_watch.offers.criteria import MAX_QUOTE_CHARS, Answer, CheckedAnswer, Settings, check_answers, criterion_id
 
 MAX_AD_CHARS = config.DETAIL_MAX_CHARS      # a longer ad is cut, so it does not count as read in full
@@ -102,9 +102,12 @@ def user_prompt(settings: Settings, offer: OfferInput) -> str:
 
 
 def ask_criteria(settings: Settings, offer: OfferInput) -> list[Answer] | None:
-    """Raw answers of the LLM (untrusted), or None when every model of the chain failed."""
-    schema = answer_schema(len(settings.criteria))
-    reply = call_with_retry(structured_llm(schema).invoke,
+    """Raw answers of the LLM (untrusted), or None when every model that may answer failed (a local
+    model only when it is measured and allowed: llm.decision_models)."""
+    schema, models = answer_schema(len(settings.criteria)), decision_models()
+    if not models:
+        return None
+    reply = call_with_retry(structured_llm(schema, models).invoke,
                             [("system", SYSTEM), ("user", user_prompt(settings, offer))])
     if reply is None:
         return None

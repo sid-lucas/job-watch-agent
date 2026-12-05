@@ -15,6 +15,7 @@ from pathlib import Path
 
 from job_watch import config
 from job_watch.list_agent.extraction import CheckedOffer
+from job_watch.llm import is_local
 from job_watch.offers.scoring import Asked
 
 SCHEMA = """
@@ -59,9 +60,12 @@ CREATE TABLE IF NOT EXISTS list_readings (
 COMPLETE_STOPS = ("finish: last_page_reached", "finish: no_pagination")
 
 
-def complete_reading(stop: str, stated_total: int | None, found: int, failed_chunks: int) -> str:
-    """Why a reading of a list is not complete ("" when it is): the list agent stopped at the last page
-    or on a list without pagination, no chunk failed, and at least the total the page states."""
+def complete_reading(stop: str, stated_total: int | None, found: int, failed_chunks: int, read_model: str = "") -> str:
+    """Why a reading of a list is not complete ("" when it is): read by Gemini only, the list agent stopped
+    at the last page or on a list without pagination, no chunk failed, and at least the total the page
+    states. read_model: the local model that read it, even in part: never complete."""
+    if read_model:
+        return f"read by the local model {read_model.partition(':')[2]}"
     if stop not in COMPLETE_STOPS:
         return f"the list agent stopped before the end ({stop})"
     if failed_chunks:
@@ -72,10 +76,10 @@ def complete_reading(stop: str, stated_total: int | None, found: int, failed_chu
 
 
 def save_reading(conn: sqlite3.Connection, company: str, read_at: str, stop: str, stated_total: int | None,
-                 found: int, failed_chunks: int) -> None:
+                 found: int, failed_chunks: int, read_model: str = "") -> None:
     """Record one reading of a company list (written with the listed offers, in the same transaction)."""
     conn.execute(READINGS_SCHEMA)
-    why = complete_reading(stop, stated_total, found, failed_chunks)
+    why = complete_reading(stop, stated_total, found, failed_chunks, read_model)
     conn.execute("INSERT OR REPLACE INTO list_readings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                  (company, read_at, stop, stated_total, found, failed_chunks, int(not why), why))
 
@@ -98,8 +102,10 @@ def now_iso() -> str:
 
 
 def known_keys(conn: sqlite3.Connection, company: str) -> set[str]:
-    """Keys of the offers of this company already in listed_offers (read only)."""
-    return {row[0] for row in conn.execute("SELECT key FROM listed_offers WHERE company = ?", (company,))}
+    """Keys of the offers of this company already in listed_offers (read only), without those a local
+    model set aside by the criteria (older versions stored them): they are judged again."""
+    return {row[0] for row in conn.execute("SELECT key, kept, criteria_model FROM listed_offers WHERE company = ?",
+                                           (company,)) if row[1] != 0 or not is_local(row[2])}
 
 
 def stored_asked(row: sqlite3.Row) -> Asked | None:
@@ -136,7 +142,7 @@ def save_listed_offers(conn: sqlite3.Connection, company: str, offers: list[Chec
     new = [o for o in offers if o.key not in known]
     conn.executemany(
         """
-        INSERT INTO listed_offers (company, key, title, location, link, verified, first_seen, last_seen, kept,
+        INSERT OR REPLACE INTO listed_offers (company, key, title, location, link, verified, first_seen, last_seen, kept,
                                    domain, triage_reason, reject_reason,
                                    criteria_questions, criteria_answers, criteria_model)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

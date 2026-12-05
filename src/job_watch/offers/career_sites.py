@@ -74,7 +74,8 @@ def to_offers(collection: CompanyCollection, details: DetailCollection, fetched:
         offer = Offer(key=listed.key, title=listed.title, company=collection.company, location=listed.location,
                       description=text, source=SOURCE, link=listed.link,
                       published=posted.isoformat() if posted else "",
-                      fetched=fetched, list_url=collection.url, domain=listed.domain)
+                      fetched=fetched, list_url=collection.url, domain=listed.domain,
+                      domain_model=listed.domain_model, read_model=collection.read_model)
         if not text and listed.key in why_no_text:
             offer["detail_note"] = why_no_text[listed.key]
             offer["detail_tries"] = int(listed.key in {p.key for p in details.refused_pages})
@@ -94,7 +95,7 @@ class MissingDetails(BaseModel):
                                         # "budget": left for the next --open-details
     not_in_registry: list[str]          # companies whose job list is not in the registry ("ok"): left as they are
     stored: int = 0                     # offers written to offers
-    deferred: int = 0                   # criteria waiting for the next run (only local models left)
+    deferred: int = 0                   # criteria waiting for the next run (no answer of Gemini)
 
 
 def _missing_by_company() -> dict[str, list[CheckedOffer]]:
@@ -218,7 +219,8 @@ def fetch_career_sites(state: JobState) -> dict:
                      source_counts(collection, len(found)))
                 offers += found
                 collections.append(collection)
-                if collection.deferred:
+                # Offers left for later, or Gemini lost while its list was read: read again on the next run
+                if collection.deferred or (stop_cause() and (collection.stop == "error" or collection.failed_chunks)):
                     left.append(company)
             except Exception as error:      # one company must not stop the others
                 failure(f"  [{number}/{len(companies)}] {company}: FAILED {type(error).__name__}: {error}")

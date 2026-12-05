@@ -6,13 +6,14 @@ import feedparser
 from bs4 import BeautifulSoup
 
 from job_watch import config
-from job_watch.llm import stop_cause
+from job_watch.llm import only_local_left, stop_cause
 from job_watch.offers.criteria import Verdict
 from job_watch.offers.scoring import ask, domain_kept, offer_query, offer_verdict
 from job_watch.offers.state import JobState, Offer
 from job_watch.offers.triage import TriageInput, triage_offers
 
 from job_watch.offers import storage
+from job_watch.offers.provisional import local_judge, redo, refresh_listed
 from job_watch.report import say
 
 
@@ -114,11 +115,15 @@ def triage_rss(state: JobState) -> dict:
     step(state, "triage", "Triage (RSS)", "running", f"domain of {len(todo)} new offers...")
     verdicts = triage_offers([TriageInput(title=o["title"], location=o["location"], company=o["company"])
                               for o in todo], log=lambda line: say(f"  {line}"))
+    deferred = []                               # no model may decide: not stored, still new on the next run
     for offer, verdict in zip(todo, verdicts):
-        offer.update(domain=verdict.domain)
-    say(f"triage_rss: {len(todo)} new RSS offers triaged")
-    step(state, "triage", "Triage (RSS)", "done", f"{len(todo)} new offers triaged")
-    return {"offers": offers}
+        offer.update(domain=verdict.domain, domain_model=verdict.model)
+        if verdict.deferred:
+            deferred.append(id(offer))
+    left = f", {len(deferred)} deferred to the next run" if deferred else ""
+    say(f"triage_rss: {len(todo) - len(deferred)} new RSS offers triaged{left}")
+    step(state, "triage", "Triage (RSS)", "done", f"{len(todo) - len(deferred)} new offers triaged{left}")
+    return {"offers": [o for o in offers if id(o) not in deferred], "stopped": stop_cause() if deferred else ""}
 
 
 NOT_SCORED = Verdict(status="new", score=0, reasons=["not scored: no answers to the current questions"])
@@ -130,6 +135,7 @@ def score_offers(state: JobState) -> dict:
     New RSS offers whose domain is kept are asked now (one LLM call each, on the feed description);
     career-site offers come with their answers (listing or detail page). Only new offers get a
     verdict: the offers already stored are passed on as they are (never asked, scored or stored again).
+    An offer rejected by a local model is left out, and out of its listed offers: it stays new for Gemini.
     """
     known = storage.known_offers()
 
@@ -139,7 +145,8 @@ def score_offers(state: JobState) -> dict:
 
     total = sum(to_ask(o) for o in state["offers"])
     step(state, "score", "Criteria", "running", f"criteria of {total} new RSS offers..." if total else "scores...")
-    offers, asked, deferred, new = [], 0, 0, 0
+    offers, asked, deferred, new, set_aside = [], 0, 0, 0, 0
+    collections = {c.company: c for c in state.get("collections", [])}
     for original in state["offers"]:
         offer = dict(original)  # work on a copy, never modify the input state
         if (offer["company"], offer["key"]) in known:
@@ -156,14 +163,37 @@ def score_offers(state: JobState) -> dict:
             offer.update(answers.model_dump())
         verdict = offer_verdict(offer) or NOT_SCORED
         offer.update(status=verdict.status, score=verdict.score, reasons=verdict.reasons)
+        if verdict.status == "rejected" and local_judge(offer):
+            set_aside += 1
+            if offer["source"] == "career_site" and offer["company"] in collections:
+                collections[offer["company"]].deferred.append(offer["key"])
+            continue
         offers.append(offer)
+    if set_aside:
+        say(f"score_offers: {set_aside} offers set aside by the local model only, left for Gemini on the next run")
+    deferred += set_aside
     scored = [o for o in offers if (o["company"], o["key"]) not in known]
     kept = sum(1 for o in scored if o["status"] == "new")
-    say(f"score_offers: {new} new offers: {asked - deferred} asked, {kept} kept, {len(scored) - kept} rejected, "
+    answered = asked - (deferred - set_aside)
+    say(f"score_offers: {new} new offers: {answered} asked, {kept} kept, {len(scored) - kept} rejected, "
         f"{deferred} deferred to the next run")
     step(state, "score", "Criteria", "done", f"{kept} kept, {len(scored) - kept} rejected"
          + (f", {deferred} deferred to the next run" if deferred else ""))
-    return {"offers": offers, "stopped": state.get("stopped") or (stop_cause() if deferred else "")}
+    return {"offers": offers, "collections": list(collections.values()),
+            "stopped": state.get("stopped") or (stop_cause() if deferred else "")}
+
+
+def redo_local(state: JobState) -> dict:
+    """Node: the stored offers judged by a local model given to Gemini again (offers/provisional.py; the
+    closed and dismissed ones left out). Not without Gemini, never on a collection stopped by the user."""
+    if (state.get("stop") and state["stop"]()) or only_local_left():
+        return {}
+    from job_watch.matching.links import inactive_offers     # statuses: data/personal/matching.db
+    step(state, "redo", "Local results", "running", "judging again with Gemini what a local model judged...")
+    summary = redo(inactive_offers(), log=lambda line: say(line), stop=state.get("stop"))
+    say(f"redo_local: {summary}")
+    step(state, "redo", "Local results", "done", summary)
+    return {}
 
 
 def check_links(state: JobState) -> dict:
@@ -184,7 +214,7 @@ def check_links(state: JobState) -> dict:
 def fetch_missing_ads(state: JobState) -> dict:
     """Node: the pages of MISSING_DETAILS_PER_RUN offers without ad text opened again (offers/ad_text.py;
     the closed and dismissed ones left out). Never on a collection stopped by the user."""
-    if (state.get("stop") and state["stop"]()) or stop_cause():        # the criteria of a page need an LLM
+    if (state.get("stop") and state["stop"]()) or only_local_left():   # the criteria of a page need Gemini
         say("fetch_missing_ads: skipped (collection stopped)")
         return {}
     from job_watch.matching.links import inactive_offers     # statuses: data/personal/matching.db
@@ -231,6 +261,7 @@ def save_results(state: JobState) -> dict:
         from job_watch.list_agent.collect import save_collection     # career sites only
         for collection in collections:
             save_collection(conn, collection, commit=False)
+            refresh_listed(conn, collection)
 
     step(state, "save", "Save", "running", "storing the offers...")
     new_offers = storage.save_offers(state["offers"], before_commit=write_listed if collections else None)

@@ -51,7 +51,7 @@ class ScriptedLLM:
 
 
 def run(tools, llm, monkeypatch):
-    monkeypatch.setattr(graph, "tool_llm", lambda schemas: llm)
+    monkeypatch.setattr(graph, "tool_llm", lambda schemas, models: llm)
     state = initial_state("Example", "https://jobs.example.com")
     state["messages"] = [HumanMessage(content="Company: Example. Read its job list.")]
     return graph.build_graph(tools).invoke(state, {"recursion_limit": 500})
@@ -118,7 +118,7 @@ def test_run_list_agent_streams_through_the_budgets_node(monkeypatch):
         "trail": [], "observations": []})()))
     monkeypatch.setattr(agent_run, "make_tools", lambda session: fake_tools([40, 25, 0]))
     llm = ScriptedLLM()                                  # one instance for every turn
-    monkeypatch.setattr(graph, "tool_llm", lambda schemas: llm)
+    monkeypatch.setattr(graph, "tool_llm", lambda schemas, models: llm)
     lines = []
     result = agent_run.run_list_agent("https://jobs.example.com", "Example",
                                       on_update=agent_run.progress_printer(lines.append))

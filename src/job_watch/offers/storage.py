@@ -14,7 +14,8 @@ from job_watch import config
 # so that they are never extracted twice. JSON columns hold lists (criteria_answers: null when every
 # model failed; ad_requirements: null when not extracted).
 FACT_COLUMNS = {
-    "domain": "TEXT",                                                           # triage
+    "domain": "TEXT", "domain_model": "TEXT",                                   # triage, and who answered it
+    "read_model": "TEXT",                       # local model that read the list of the offer (offers/provisional.py)
     "criteria_questions": "TEXT", "criteria_answers": "TEXT", "criteria_model": "TEXT", "full_ad": "INTEGER",
     "ad_requirements": "TEXT", "ad_requirements_model": "TEXT", "ad_requirements_prompt": "TEXT",
     "detail_note": "TEXT", "detail_tries": "INTEGER", "detail_tried": "TEXT",  # why no ad text (offers/ad_text.py)

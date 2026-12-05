@@ -26,7 +26,7 @@ COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), 
                    Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]
 # Steps of a collection after the sources: no row in the table, said on the progress line
 AFTER_SOURCES = {"triage": "Triaging new RSS offers…", "score": "Scoring new offers…", "save": "Saving…",
-                 "links": "Checking offer links…", "ads": "Fetching missing ad texts…"}
+                 "redo": "Judging local results again…", "links": "Checking offer links…", "ads": "Fetching missing ad texts…"}
 
 
 def where_offers_go(counts: dict, stored: tuple[int, int] | None = None) -> str:
@@ -333,11 +333,13 @@ class CollectScreen(RunScreen):
         no_gemini = result.get("stopped", "") if result is not None else ""
         if no_gemini:
             companies = result.get("companies_left", [])
-            self.left = ([s for s in sources if s != "career_sites" or companies], companies)
+            if llm.measured_local_models():     # never a local model that was not measured
+                self.left = ([s for s in sources if s != "career_sites" or companies], companies)
         if error:
             self.end(f"Stopped: {error}")
         elif no_gemini:
-            self.end(f"Stopped: {no_gemini}. [l] Continue with the local model (slow)")
+            self.end(f"Stopped: {no_gemini}."
+                     + (" [l] Continue with the local model (slow)" if self.left else " What is left waits."))
         elif self.stop_requested.is_set():
             self.end("Stopped after the current company: the companies left wait for the next run.")
         else:

@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> None:
     print(line(ready, "job-watch folder", paths.shown(paths.HOME), "" if ready else "run: job-watch init"))
     if not ready:
         raise SystemExit(1)
+    from job_watch.llm import measured_local_models
     from job_watch import checks                # reads and checks the settings (a problem stops here)
     print(line(True, "Settings", paths.shown(paths.USER_CONFIG_PATH)))
     found = checks.run(checks.all_names())
@@ -45,7 +46,8 @@ def main(argv: list[str] | None = None) -> None:
         blocked |= bool(needed)
         state = ("blocked: " + ", ".join(c.name for c in needed) if needed
                  else "off without " + ", ".join(c.name for c in failed) + " (optional)" if failed
-                 else "stops without Gemini (--continue-local: local model, slow)" if warnings and step == "collect"
+                 else "stops without Gemini" + (" (--continue-local: local model, slow)" if measured_local_models() else "")
+                 if warnings and step == "collect"
                  else "ready" + (f" (without {', '.join(c.name for c in warnings)})" if warnings else ""))
         print(f"  {'✗' if needed else '!' if failed else '✓'} {label:<32}{state}")
     if blocked:

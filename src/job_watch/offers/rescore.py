@@ -85,7 +85,7 @@ def rescore(write: bool = True, ask_missing: bool = False, log: Callable[[str], 
 
     ask_missing (with write): offers without answers to the current questions are asked again; each
     answer is committed at once, so a run stopped halfway keeps what was asked. An offer deferred
-    (only local models left) stays not rescored. unrecorded: offers whose answers carry no model
+    (no answer of Gemini) stays not rescored. unrecorded: offers whose answers carry no model
     are asked again too.
     """
     if ask_missing and not write:
@@ -177,7 +177,7 @@ def score_one(offer_id: int, log: Callable[[str], None] | None = None) -> str:
         return "already scored"
     asked = ask(offer_query(offer), full_ad=full_ad_of(offer), log=log)
     if asked is None:
-        return "deferred: only local models left (try again later)"
+        return "deferred: Gemini gave no answer (try again later)"
     offer.update(asked.model_dump())
     found = offer_verdict(offer)
     conn = storage.connect()

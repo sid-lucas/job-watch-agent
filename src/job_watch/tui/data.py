@@ -13,6 +13,7 @@ from job_watch.application.run import Generation, What, generate
 from job_watch.matching.requirements import stored_requirements
 from job_watch.matching.run import match_with_profile, stored_matching
 from job_watch.offers.ad_text import AdFetch, fetch_ad
+from job_watch.offers.provisional import local_model
 from job_watch.offers.rescore import score_one
 from job_watch.offers.scoring import offer_verdict
 from job_watch.matching.links import LinkCheck, active_offers, check_all, check_one
@@ -33,6 +34,7 @@ class OfferRow(BaseModel):
     musts: int | None = None        # must requirements kept, when matched (few: the percent is no score)
     status: str = "new"             # new (never opened), seen, dismissed, closed
     docs: str = ""                  # documents already generated: "CV · L", "CV", "L", ""
+    local: str = ""                 # local model it was judged by, until Gemini does (offers/provisional.py)
 
 
 class HomeNumbers(BaseModel):
@@ -79,7 +81,8 @@ def _row(offer: dict, matched: dict, done: dict, generated: Generated) -> OfferR
     musts = must_count(offer) if match is not None else None
     return OfferRow(id=offer["id"], title=offer["title"], company=offer["company"], source=offer.get("source") or "",
                     score=offer["score"], fetched=(offer.get("fetched") or "")[:10], match=match, blocking=blocking,
-                    musts=musts, status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated))
+                    musts=musts, status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated),
+                    local=local_model(offer))
 
 
 def offer_row(offer_id: int) -> OfferRow | None:
@@ -186,6 +189,7 @@ class Preview(BaseModel):
     missing: list[str] = []                     # must requirements missing (labels)
     why_no_details: str = ""                    # why the requirements are not shown
     has_ad: bool = True                         # the text of its ad is stored
+    local: str = ""                             # local model it was judged by, until Gemini does
     ad_note: str = ""                           # why not ("title not found in the page, 2 tries")
 
 
@@ -193,6 +197,11 @@ def ad_note(offer: dict) -> str:
     """Why an offer has no ad text, with its tries ("" when unknown: stored before the reasons were)."""
     note, tries = offer.get("detail_note") or "", offer.get("detail_tries") or 0
     return f"{note}, {tries} {'try' if tries == 1 else 'tries'}" if note and tries > 1 else note
+
+
+def local_words(model: str) -> str:
+    """What the mark "local" means, the same words in the preview and the detail."""
+    return f"local: judged by {model}, provisional until Gemini judges it again (next collection)"
 
 
 def no_ad_words(found: "Preview") -> str:
@@ -232,7 +241,7 @@ def preview(offer_id: int) -> Preview | None:
                     status=statuses().get((offer["company"], offer["key"]), "new"),
                     check_note=link_states().get((offer["company"], offer["key"]), {}).get("note", ""),
                     generated=generated_for([offer])[0], has_ad=bool(offer.get("description")),
-                    ad_note=ad_note(offer))
+                    ad_note=ad_note(offer), local=local_model(offer))
     results, why = stored_matching(offer)
     if results is None:
         return found.model_copy(update={"why_no_details": why})

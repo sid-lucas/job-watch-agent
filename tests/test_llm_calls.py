@@ -236,6 +236,7 @@ INVALID_KEY = "API key not valid. Please pass a valid API key."
 def gemini_chain(policy, monkeypatch):
     """Two Gemini models (the first raises the given errors) then the local one, as PUBLIC_CHAIN."""
     monkeypatch.setattr(llm.config, "PUBLIC_CHAIN", [("gemini", "a", True), ("gemini", "b", True), ("ollama", "q", True)])
+    monkeypatch.setattr(llm.config, "MEASURED_LOCAL_MODELS", ("q",))
 
     def build(errors_a, errors_b=()):
         def model(name, errors):
@@ -308,9 +309,28 @@ def test_without_a_key_the_chain_is_built_and_the_local_model_answers(monkeypatc
     assert llm.stop_cause() == "no Gemini key"
 
 
-def test_llm_only_is_said_but_a_chain_of_local_models_is_a_choice(monkeypatch):
+def test_llm_only_and_a_chain_of_local_models_never_decide_by_themselves(monkeypatch, capsys):
     monkeypatch.setenv("LLM_ONLY", "ollama")
     assert llm.stop_cause() == "LLM_ONLY=ollama is set"
     monkeypatch.delenv("LLM_ONLY")
     monkeypatch.setattr(llm.config, "PUBLIC_CHAIN", [("gemini", "a", False), ("ollama", "q", True)])
-    assert llm.stop_cause() == ""
+    assert llm.stop_cause() == "no Gemini model enabled" and llm.decision_models() == ()
+    llm.local_takes_over("q")
+    assert capsys.readouterr().out == ""                                     # it replaces nothing: no line
+
+
+def test_a_local_model_decides_only_when_allowed_and_measured(monkeypatch):
+    monkeypatch.setattr(llm.config, "PUBLIC_CHAIN", [("gemini", "a", True), ("ollama", "weak:1b", True)])
+    cloud, weak = (("gemini", "a"),), (("ollama", "weak:1b"),)
+    assert llm.decision_models() == cloud                                    # not allowed by the user
+    llm.allow_local()
+    assert llm.decision_models() == cloud and not llm.local_decides()        # allowed, not measured
+    llm.gemini_off("key")
+    assert llm.stop_cause() == "Gemini key refused; local model not measured, not used"
+    llm.allow_local(unmeasured=True)                                         # an evaluation measures it
+    assert llm.decision_models() == cloud + weak
+    monkeypatch.setattr(llm.config, "MEASURED_LOCAL_MODELS", ("weak:1b",))
+    llm.new_task()
+    assert llm.decision_models() == cloud
+    llm.allow_local()
+    assert llm.decision_models() == cloud + weak and llm.stop_cause() == ""

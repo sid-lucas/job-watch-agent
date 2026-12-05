@@ -7,7 +7,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import DataTable, Static
 
 from job_watch import config
-from job_watch.tui.data import (VIEWS, OfferRow, Preview, docs_words, few_requirements, few_words, in_view,
+from job_watch.tui.data import (VIEWS, OfferRow, Preview, docs_words, few_requirements, few_words, in_view, local_words,
                                 no_ad_words, offer_row, offer_rows, preview, showing_line, toggle_dismissed)
 from job_watch.tui.detail import DetailScreen
 from job_watch.tui.format import when
@@ -52,6 +52,8 @@ def preview_text(app: App, found: Preview | None, selected: bool = False, workin
     text.append("   Match ")
     text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking, found.musts))
     text.append("\n")
+    if found.local:
+        text.append(local_words(found.local) + "\n", style=tone(app, "warning"))
     for gap in found.blocking:
         text.append(f"! {gap}\n", style=tone(app, "error"))
     if found.match is not None and few_requirements(found.musts):
@@ -233,12 +235,14 @@ class OffersScreen(TabScreen):
         return mark
 
     def cells(self, row: OfferRow, relative_only: bool) -> tuple:
-        """The cells of one row; a dismissed or closed offer greyed (shown by the filter)."""
+        """The cells of one row ("local 35": the score comes from a local model, provisional); a dismissed or closed offer greyed (shown by the filter)."""
         muted = tone(self.app, "foreground-muted", "dim")
         grey = muted if row.status in ("dismissed", "closed") else ""
         match = (Text("-", style=muted, justify="right") if grey
                  else match_cell(self.app, row.match, row.blocking, row.musts))
-        return (self.mark(row), match, Text(str(row.score), style=grey, justify="right"), Text(row.company, style=grey),
+        score = Text("local " if row.local else "", style=grey or tone(self.app, "warning"), justify="right")
+        score.append(str(row.score), style=grey or tone(self.app, "foreground"))
+        return (self.mark(row), match, score, Text(row.company, style=grey),
                 Text(row.title, style=grey), Text(row.docs, style=grey or tone(self.app, "success")),
                 Text(row.source, style=grey), Text(when(row.fetched, relative_only=relative_only), style=grey))
 

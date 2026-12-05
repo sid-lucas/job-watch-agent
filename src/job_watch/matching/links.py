@@ -43,7 +43,7 @@ def close_missing(collections: list, log: Callable[[str], None] = lambda line: N
     states = store.link_states()
     for collection in collections:
         why = complete_reading(collection.stop, collection.stated_total, len(collection.offers),
-                               collection.failed_chunks)
+                               collection.failed_chunks, collection.read_model)
         if why:
             log(f"  {collection.company}: not read completely ({why}): no offer closed")
             continue
