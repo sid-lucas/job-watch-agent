@@ -20,7 +20,7 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
 
-from job_watch import config, quota
+from job_watch import config, quota, stopping
 from job_watch import config as settings      # inside _guarded, "config" is the one of the runnable
 from job_watch.report import say
 
@@ -64,7 +64,14 @@ class _CallCounter(BaseCallbackHandler):
             _calls[self.name] += 1
         self._gemini_request()
 
+    def on_llm_new_token(self, token, **kwargs) -> None:
+        """Each piece of an answer read as a stream (ChatOllama always reads it so): a request to stop
+        now ends the call there, and the stream closed stops the local model."""
+        stopping.check()
+
     def on_llm_error(self, error, **kwargs) -> None:
+        if isinstance(error, stopping.Cancelled):   # stopped by the user: not a failure of the model
+            return
         with _calls_lock:
             _calls[f"{self.name} failed"] += 1
         if not gemini_down(error):              # a refused key or no network: nothing spent on the quota
@@ -87,7 +94,7 @@ NETWORK_WAIT = 10               # seconds before the one new attempt after a net
 CAUSES = {"no key": "no Gemini key", "key": "Gemini key refused", "region": "Gemini not available in this region",
           "network": "Gemini not reachable (network)", "daily": "Gemini daily quota spent",
           "unknown_quota": "Gemini quota reached", "auth": "Gemini model refused", "overloaded": "Gemini overloaded"}
-_sleep = time.sleep             # replaced in tests
+_sleep = stopping.sleep         # replaced in tests
 
 FailureKind = Literal["per_minute", "daily", "unknown_quota", "auth", "overloaded", "other"]
 
@@ -294,6 +301,7 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
         attempts = 0
         log = _attempt_log.get()
         while True:
+            stopping.check()                        # stop now: no new request
             with _calls_lock:
                 cause = _skip_cause(name)
                 if cause:
@@ -620,6 +628,7 @@ def local_call(messages: list, max_tokens: int, timeout: float, think: bool = Fa
                         if v is not None}
             stream = _client(provider, model, think, max_tokens, **sampling).stream(messages, **options)
             for chunk in stream:
+                stopping.check()            # stop now: the stream closed below stops Ollama
                 if isinstance(chunk.content, str):
                     parts.append(chunk.content)
                 done_reason = (chunk.response_metadata or {}).get("done_reason") or done_reason
@@ -649,5 +658,5 @@ def call_with_retry(func, *args, attempts: int = 2, wait_seconds: int = 5):
             say(f"          LLM error (all models), attempt {attempt}/{attempts}: "
                 f"{type(error).__name__}: {str(error)[:80]}")
             if attempt < attempts:
-                time.sleep(wait_seconds)
+                stopping.sleep(wait_seconds)
     return None

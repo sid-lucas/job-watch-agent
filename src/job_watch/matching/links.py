@@ -16,7 +16,7 @@ answer is ambiguous (web/link_check.py): launched only if one needs it, closed a
 from collections.abc import Callable
 from datetime import date
 
-from job_watch import config
+from job_watch import config, stopping
 from job_watch.matching import store
 from job_watch.offers import storage
 from job_watch.offers.listed import complete_reading
@@ -114,15 +114,19 @@ def check_all(on_start: Callable[[int, dict], None] | None = None,
               on_done: Callable[[dict, LinkCheck], None] | None = None,
               stop: Callable[[], bool] | None = None) -> tuple[int, bool]:
     """Check every active offer, the longest ago first; (offers checked, every one was checked). The date
-    of the full check is kept only when it was not stopped."""
+    of the full check is kept only when it was not stopped. Stopped now: the link in progress is left
+    unchecked (each check is written alone)."""
     offers = active_offers()
     with PageRenderer() as renderer:
         for index, offer in enumerate(offers):
-            if stop and stop():
+            if (stop and stop()) or stopping.stop_requested():
                 return index, False
             if on_start:
                 on_start(index, offer)
-            check = check_link(offer["link"], renderer=renderer)
+            try:
+                check = check_link(offer["link"], renderer=renderer)
+            except stopping.Cancelled:
+                return index, False
             _record(offer, check)
             if on_done:
                 on_done(offer, check)

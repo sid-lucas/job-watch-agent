@@ -9,7 +9,9 @@ title, company and location.
 A company that fails is logged and skipped: the others are still collected. Nothing is
 written here: save_results stores the offers and listed_offers together, at the end.
 When only the local model is left (Gemini key refused, quota spent...), the run stops after the
-current company, unless the user allowed the local model (llm.stop_cause).
+current company, unless the user allowed the local model (llm.stop_cause). Stopped now by the user
+(stopping.py): the company in progress is dropped (nothing of it stored or recorded as seen, read
+again on the next run), the companies finished before are kept.
 """
 import difflib
 import sqlite3
@@ -21,6 +23,7 @@ from job_watch.list_agent.collect import CompanyCollection, DetailCollection, co
 from job_watch.list_agent.detail import plan_details
 from job_watch.list_agent.extraction import CheckedOffer
 from job_watch.offers.ad_text import SKIPPED_WORDS, page_note
+from job_watch import stopping
 from job_watch.llm import stop_cause
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
@@ -174,6 +177,13 @@ def log(line: str) -> None:
     say(f"    {line}")
 
 
+def dropped(state: JobState, key: str, company: str, after: int) -> None:
+    """The company in progress when the user stopped now: nothing of it kept, read again on the next run."""
+    say(f"  {company}: stopped now, nothing of it kept (read again on the next run)"
+        + (f"; {after} companies left for the next run" if after else ""))
+    step(state, key, company, "stopped", "stopped now: read again on the next run")
+
+
 def fetch_career_sites(state: JobState) -> dict:
     """Node: collect each company of the registry, then add its new kept offers to the state."""
     offers = list(state.get("offers", []))
@@ -195,7 +205,7 @@ def fetch_career_sites(state: JobState) -> dict:
                 say(f"  stopped, only the local model is left ({cause}): "
                     f"{len(companies) - number + 1} companies left for the next run")
                 break
-            if state.get("stop") and state["stop"]():
+            if (state.get("stop") and state["stop"]()) or stopping.stop_requested():
                 say(f"  stopped: {len(companies) - number + 1} companies left for the next run")
                 break
             say(f"  [{number}/{len(companies)}] {company}: {url}")
@@ -222,7 +232,13 @@ def fetch_career_sites(state: JobState) -> dict:
                 # Offers left for later, or Gemini lost while its list was read: read again on the next run
                 if collection.deferred or (stop_cause() and (collection.stop == "error" or collection.failed_chunks)):
                     left.append(company)
+            except stopping.Cancelled:
+                dropped(state, key, company, len(companies) - number)
+                break
             except Exception as error:      # one company must not stop the others
+                if stopping.cancelled():    # its browser stopped by Ctrl+C, or a page cut by the stop
+                    dropped(state, key, company, len(companies) - number)
+                    break
                 failure(f"  [{number}/{len(companies)}] {company}: FAILED {type(error).__name__}: {error}")
                 step(state, key, company, "failed", f"{type(error).__name__}: {error}")
     finally:

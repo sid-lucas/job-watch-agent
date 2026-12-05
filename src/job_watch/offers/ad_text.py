@@ -17,14 +17,13 @@ offer with its text is read again the same way. The same text: nothing changes. 
 as above, and its stored requirements are cleared, so that the next match extracts them again.
 """
 import json
-import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel
 
-from job_watch import config
+from job_watch import config, stopping
 from job_watch.list_agent.detail import DetailPage, open_detail
 from job_watch.list_agent.extraction import CheckedOffer
 from job_watch.offers import storage
@@ -156,7 +155,7 @@ def retry_missing(count: int, skip: set[tuple[str, str]] = frozenset(), log: Cal
         if stop and stop():
             break
         if number:
-            (sleep or time.sleep)(pause)
+            (sleep or stopping.sleep)(pause)
         done = fetch_ad(offer, log=log)
         fetched += done.result == "fetched"
         refused += done.result == "refused"

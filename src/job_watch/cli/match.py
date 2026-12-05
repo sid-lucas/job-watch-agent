@@ -15,7 +15,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from job_watch import checks, config
+from job_watch import checks, config, stopping
 from job_watch.llm import llm_chain
 from job_watch.matching.compare import Matched, Matching, rescore_all
 from job_watch.matching.profile import read_profile
@@ -109,9 +109,15 @@ def main(argv: list[str] | None = None) -> None:
     def on_start(index: int, offer: dict) -> None:
         print(f"\n#{offer['id']}  {offer['score']}  {offer['title']} @ {offer['company']}  [{offer['source']}]")
 
-    match_offers(offers, profile, refresh=args.refresh, log=log, on_start=on_start,
-                 on_requirements=lambda index, run: show_requirements(run, every_one=profile is None),
-                 on_done=lambda index, run: show_result(run, args.details))
+    with stopping.ctrl_c() as stopped:
+        runs = match_offers(offers, profile, refresh=args.refresh, log=log, on_start=on_start,
+                            on_requirements=lambda index, run: show_requirements(run, every_one=profile is None),
+                            on_done=lambda index, run: show_result(run, args.details))
+    if stopped.is_set():
+        print(f"\nStopped now (Ctrl+C): {len(runs)} of {len(offers)} offers finished and kept; "
+              + ("the offer in progress is matched again on the next run (its requirements are kept once read)."
+                 if len(runs) < len(offers) else "nothing was left to do."))
+        raise SystemExit(130)
 
 
 def show_requirements(run: OfferRun, every_one: bool) -> None:

@@ -1,5 +1,6 @@
 """The Match tab: the offers waiting to be matched (score of at least MIN_SCORE, not matched yet), best
-score first, compared with the profile (local models only); stopped after the current offer on request.
+score first, compared with the profile (local models only); stopped after the current offer on request,
+or at once (the match in progress not written; its requirements are kept once read).
 Its lines and results hold personal data: shown here only, never written to the run journal.
 """
 import time
@@ -48,7 +49,8 @@ class MatchScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "match", "match", MATCH_COLUMNS, "offer"
     GEMINI_CHAIN = "REQUIREMENTS_CHAIN"         # the requirements of the ads (the comparison is local)
     START_ACTIONS = ("match",)
-    BINDINGS = [Binding("m", "match", "Match"), Binding("s", "stop", "Stop after this offer")]
+    BINDINGS = [Binding("m", "match", "Match"), Binding("s", "stop", "Stop after this offer"),
+                Binding("s", "stop_now", "Stop now")]
 
     def __init__(self):
         super().__init__()
@@ -121,6 +123,9 @@ class MatchScreen(RunScreen):
         matched = sum(run.status == "matched" for run in runs)
         if error:
             self.end(f"Stopped: {error}")
+        elif len(runs) < total and self.stopped_now():
+            self.end(f"Stopped now after {len(runs)} of {total} offers: {matched} matched. The offer in progress "
+                     "is matched again on the next run (its requirements are kept once read).")
         elif len(runs) < total:
             self.end(f"Stopped after {len(runs)} of {total} offers: {matched} matched.")
         else:

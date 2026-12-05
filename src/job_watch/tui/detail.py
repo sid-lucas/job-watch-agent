@@ -5,8 +5,11 @@ verdict and its proof in the profile (personal data, shown locally only), and th
 Actions, in the order of their steps: score (the criteria, for an offer not scored) -> match -> CV,
 letter or both; an action whose step before is missing stays shown, greyed, with the reason ("Score
 first", "Match first"), and a key pressed anyway says it. One long task at a time in the app: an action
-runs in a worker thread as the task of the app (task bar), with its result shown here at its end."""
+runs in a worker thread as the task of the app (task bar), with its result shown here at its end; c
+cancels it at the next safe point (stopping.py): the step in progress is not written, the steps finished
+before are kept (an ad text read again stays when its match is cancelled)."""
 import subprocess
+import threading
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -15,7 +18,7 @@ from textual.containers import VerticalScroll
 from textual.events import Key
 from textual.widgets import Static
 
-from job_watch import checks, report
+from job_watch import checks, report, stopping
 
 from job_watch.tui.ad_clean import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
@@ -42,6 +45,7 @@ class DetailScreen(TabScreen):
     TAB = "offers"
     BINDINGS = [Binding("escape", "app.close", "Back"), Binding("l", "open_link", "Open link"),
                 Binding("x", "dismiss", "Dismiss/restore"), Binding("o", "open_folder", "Open folder"),
+                Binding("c", "cancel", "Cancel"),
                 *(Binding(key, f"act('{action}')", label) for action, key, label in ACTIONS)]
 
     def __init__(self, offer_id: int):
@@ -50,6 +54,7 @@ class DetailScreen(TabScreen):
         self.detail: Detail | None = None
         self.steps: Steps | None = None
         self.running = ""                           # the action running from this screen
+        self.cancel = threading.Event()             # c: stop it now
         self.stage, self.tick = "", 0
 
     def body(self) -> ComposeResult:
@@ -76,6 +81,8 @@ class DetailScreen(TabScreen):
             return True if self.detail and self.detail.preview.generated.folder else None
         if action == "act":
             return None if self.reason(parameters[0]) else True
+        if action == "cancel":                      # shown only while an action of this screen runs
+            return bool(self.running) and not self.cancel.is_set()
         return True
 
     def reason(self, action: str) -> str:
@@ -144,6 +151,7 @@ class DetailScreen(TabScreen):
                       "ad": "Opening its page"}.get(action, "Generating") + "…"
         if action != "link":                        # its row in Offers turns (a link check is short)
             self.app.working[self.offer_id] = {"score": "Score", "match": "Match", "ad": "Score"}.get(action, "Docs")
+        self.cancel.clear()
         self.app.set_task(task, 1)
         self.query_one("#detail-progress", Static).update("")
         self.run_worker(lambda: self.act_worker(action), thread=True, exclusive=True, group="detail")
@@ -155,7 +163,7 @@ class DetailScreen(TabScreen):
         def log(line: str) -> None:
             call(setattr, self, "stage", line.strip()[:100])
         try:
-            with report.echo_to(log):
+            with report.echo_to(log), stopping.watch(self.cancel):
                 if action == "score":
                     problem = score_offer(self.offer_id, log=log)
                     result = ("✓ Scored." if not problem else f"Not scored: {problem}.", not problem)
@@ -174,9 +182,19 @@ class DetailScreen(TabScreen):
                 else:
                     done = generate_documents(self.offer_id, action, log=log)
                     result = self.generation_message(action, done)
+        except stopping.Cancelled:
+            result = ("Cancelled: the step in progress was not written (the steps finished before are kept).", False)
         except (Exception, SystemExit) as error:            # SystemExit: a cloud model in a local chain...
             result = (f"Stopped: {type(error).__name__}: {error}", False)
         call(self.act_done, *result)
+
+    def action_cancel(self) -> None:
+        """c: the action running stops at the next safe point (a cloud call or a page already running ends
+        first, about 30 s at most)."""
+        if self.running:
+            self.cancel.set()
+            self.stage = "Cancelling…"
+            self.refresh_bindings()
 
     @staticmethod
     def fetch_message(done) -> tuple[str, bool]:

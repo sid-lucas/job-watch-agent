@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from job_watch import config
 from job_watch.application import document
 from job_watch.application.catalog import Catalog, Project, Skill
-from job_watch.application.document import (Compiler, DocumentError, copy_assets, fill_tags, output_folder,
+from job_watch.application.document import (Compiler, DocumentError, copy_assets, fill_tags, output_folder, staged,
                                              page_count, update_notes)
 from job_watch.list_agent.tools import _untrusted
 from job_watch.text import fold
@@ -335,11 +335,14 @@ def make_cv(offer: dict, results: list[Matched], catalog: Catalog, template: str
     try:
         render(template, selection, catalog)                # template checked before anything is written
         folder = output_folder(offer, today)
-        folder.mkdir(parents=True, exist_ok=True)
-        copy_assets(folder, config.CV_TEMPLATE_PATH)
-        kept, pages, removed = fit_one_page(template, selection, catalog, folder, compile_pdf)
     except CvError as error:
         return result.model_copy(update={"failure": str(error)})
-    result = result.model_copy(update={"selection": kept, "pages": pages, "removed": removed, "folder": folder})
-    update_notes(folder, notes(offer, result))      # its own section; kept holds the ignored ids too
+    with staged(folder) as work:                            # in place of the folder only once finished
+        try:
+            copy_assets(work, config.CV_TEMPLATE_PATH)
+            kept, pages, removed = fit_one_page(template, selection, catalog, work, compile_pdf)
+        except CvError as error:
+            return result.model_copy(update={"failure": str(error)})
+        result = result.model_copy(update={"selection": kept, "pages": pages, "removed": removed, "folder": folder})
+        update_notes(work, notes(offer, result))    # its own section; kept holds the ignored ids too
     return result

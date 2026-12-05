@@ -15,9 +15,9 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from job_watch import checks, config, llm
+from job_watch import checks, config, llm, stopping
 from job_watch.offers.display import print_offer
-from job_watch.offers.graph import build_graph
+from job_watch.offers.graph import STOPPED_NOW, build_graph
 from job_watch.report import note, open_log, say
 
 SOURCES = ("rss", "career_sites")
@@ -115,10 +115,11 @@ def main(argv: list[str] | None = None) -> dict:
     if args.continue_local:
         llm.allow_local()
     before = llm.model_calls()
-    state = {"offers": [], "sources": args.sources}
+    state = {"offers": [], "sources": args.sources, "stop": stopping.stop_requested}
     if args.companies:
         state["companies"] = args.companies
-    result = build_graph().invoke(state)
+    with stopping.ctrl_c() as stopped:
+        result = build_graph().invoke(state)
     show(result)
     show_set_aside_at_listing(result)
     show_rejected_after_detail(result)
@@ -127,5 +128,9 @@ def main(argv: list[str] | None = None) -> dict:
         go_on = ("; job-watch collect --continue-local goes on with the local model (slow, provisional results)"
                  if llm.measured_local_models() else "")
         say(f"Stopped: {result['stopped']}. The offers and companies left wait for the next run{go_on}")
+    if stopped.is_set():
+        note("stopped now by the user (Ctrl+C)")
+        say(f"Stopped now (Ctrl+C): {STOPPED_NOW}")
+        raise SystemExit(130)
     return result
 

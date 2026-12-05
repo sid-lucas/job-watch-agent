@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 import requests
 from pydantic import BaseModel
 
-from job_watch import config
+from job_watch import config, stopping
 from job_watch.web import access as web
 from job_watch.web.browser import PageRenderer
 from job_watch.text import fold
@@ -82,6 +82,7 @@ def check_link(url: str, list_url: str = "", renderer: PageRenderer | None = Non
     """The page of an offer checked once (see the module docstring); list_url: the job list of its
     company, a redirection to it means the offer is gone; renderer: the browser of a batch (else one
     is opened for this link if it needs it, and closed after)."""
+    stopping.check()                                # stop now: no new request
     if not url.startswith(("http://", "https://")):
         return LinkCheck(result="unknown", note="no link to check")
     status = web.robots_status(url)

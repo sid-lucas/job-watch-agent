@@ -1,6 +1,7 @@
 """The Collect tab: the collection of job-watch collect (RSS feeds, career sites), the sources and the
 companies ticked here (in memory only); one row per feed and company; stopped after the current company
-on request, what was collected is still saved. Written to the run journal (public run information),
+on request (s), or at once (s again: the company in progress dropped, read again on the next run); what
+was collected before is still saved. Written to the run journal (public run information),
 which is closed at its end. Stopped too when only the local model is left; l then goes on with it. Also: Add a company (a), Check all links (k).
 """
 import time
@@ -13,7 +14,7 @@ from textual.widgets import Checkbox, Static
 
 from job_watch import checks, config, llm, report
 from job_watch.offers.career_sites import registry_companies
-from job_watch.offers.graph import build_graph, planned_steps
+from job_watch.offers.graph import STOPPED_NOW, build_graph, planned_steps
 from job_watch.registry.store import load_registry
 from job_watch.tui.add_company import AddCompanyScreen
 from job_watch.tui.companies import CompaniesScreen
@@ -82,7 +83,8 @@ class CollectScreen(RunScreen):
     BINDINGS = [Binding("c", "collect", "Collect"), Binding("r", "rss", "RSS"),
                 Binding("w", "sites", "Career sites"), Binding("o", "companies", "Companies"),
                 Binding("a", "add", "Add a company"), Binding("k", "links", "Check all links"),
-                Binding("l", "local", "Continue locally"), Binding("s", "stop", "Stop after this one")]
+                Binding("l", "local", "Continue locally"), Binding("s", "stop", "Stop after this one"),
+                Binding("s", "stop_now", "Stop now")]
 
     def __init__(self):
         super().__init__()
@@ -258,6 +260,8 @@ class CollectScreen(RunScreen):
         self.STOP_AFTER = "company"
         if error:
             self.end(f"Stopped: {error}")
+        elif not every and self.stopped_now():
+            self.end("Stopped now: the link in progress was left unchecked, the others checked are kept.")
         elif not every:
             self.end("Stopped after the current link.")
         else:
@@ -337,6 +341,8 @@ class CollectScreen(RunScreen):
                 self.left = ([s for s in sources if s != "career_sites" or companies], companies)
         if error:
             self.end(f"Stopped: {error}")
+        elif self.stopped_now():
+            self.end(f"Stopped now: {STOPPED_NOW}")
         elif no_gemini:
             self.end(f"Stopped: {no_gemini}."
                      + (" [l] Continue with the local model (slow)" if self.left else " What is left waits."))
@@ -357,7 +363,7 @@ class CollectScreen(RunScreen):
             seconds = time.monotonic() - step["start"]
         else:                                   # a source done / failed; a link working / closed / unknown
             mark, color = {"done": ("✓", "success"), "ok": ("✓", "success"), "failed": ("✗", "error"),
-                           "closed": ("✗", "error")}.get(step["status"], ("?", "warning"))
+                           "closed": ("✗", "error"), "stopped": ("–", "warning")}.get(step["status"], ("?", "warning"))
             state = Text(mark, style=tone(self.app, color), justify="right")
             seconds = step["seconds"]
         return state, step["label"], duration(seconds), step["note"]

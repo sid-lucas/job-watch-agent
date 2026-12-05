@@ -655,6 +655,50 @@ def test_stop_skips_the_companies_left_and_keeps_what_was_collected(monkeypatch,
     assert "  stopped: 1 companies left for the next run" in capsys.readouterr().out
 
 
+def test_stop_now_drops_the_company_in_progress_and_keeps_the_one_finished(monkeypatch, capsys):
+    """Stopped now (the app's second s, Ctrl+C): the company in progress gives nothing (read again on the
+    next run), even when the stop shows as an error of its browser; the companies finished are kept."""
+    import threading
+    from job_watch import stopping
+    collected, events = _two_companies(monkeypatch), []
+    now = threading.Event()
+    finished = career_sites.collect_company
+
+    def collect_company(company, url, conn, log):
+        if company == "Watch":
+            now.set()
+            raise RuntimeError("Target page, context or browser has been closed")      # Ctrl+C reached Chromium
+        return finished(company, url, conn, log)
+    monkeypatch.setattr(career_sites, "collect_company", collect_company)
+    with stopping.watch(now):
+        result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"],
+                                                  "on_step": lambda *event: events.append(event)})
+    assert collected == ["Bank"] and len(result["collections"]) == 1 and result["offers"] == [{"key": "b"}]
+    assert events[-1] == ("site:Watch", "Watch", "stopped", "stopped now: read again on the next run", None)
+    assert "Watch: stopped now, nothing of it kept (read again on the next run)" in capsys.readouterr().out
+    monkeypatch.setattr(career_sites, "collect_company",
+                        lambda *a, **k: (_ for _ in ()).throw(stopping.Cancelled()))    # stopped at a safe point
+    with stopping.watch(threading.Event()):
+        result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"],
+                                                  "on_step": lambda *event: events.append(event)})
+    assert result["collections"] == [] and events[-1][2] == "stopped"
+    assert "1 companies left for the next run" in capsys.readouterr().out
+
+
+def test_stop_now_leaves_the_new_rss_offers_not_scored_for_the_next_run(criteria, capsys):
+    import threading
+    from job_watch import stopping
+    from job_watch.offers.nodes import score_offers
+    fresh = [{**rss_offer(f"https://rss.example/{n}", f"Pentester {n}"), "domain": "Technology/IT"} for n in (1, 2)]
+    now = threading.Event()
+    calls = len(criteria.prompts)
+    with stopping.watch(now):
+        now.set()
+        scored = score_offers({"offers": fresh})["offers"]
+    assert scored == [] and len(criteria.prompts) == calls                     # not asked, not stored
+    assert "0 asked, 0 kept, 0 rejected, 2 deferred to the next run" in capsys.readouterr().out
+
+
 def test_without_the_app_options_nothing_changes(monkeypatch, capsys):
     _two_companies(monkeypatch)
     career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})

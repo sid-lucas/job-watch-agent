@@ -162,7 +162,8 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
             assert screen.query_one("#source-rss").disabled                     # no change of the sources
             await pilot.press("s")
             assert str(screen.query_one("#run-now").render()) == "Stopping after the current company..."
-            assert screen.check_action("stop", ()) is None                     # asked once
+            assert screen.check_action("stop", ()) is False                    # asked once: s now stops now
+            assert screen.check_action("stop_now", ()) is True
             release.set()
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -173,6 +174,73 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
                 "Stopped: 13 listed, 11 filtered out (domain), 2 new stored: 1 scored, 1 rejected (0 already known)"
     asyncio.run(run())
     assert seen["sources"] == ["career_sites"]
+
+
+def test_collect_second_s_stops_now_and_says_what_is_kept(databases, monkeypatch):
+    """s then s again (Stop now): the task runs with both stop events (stopping.watch), the footer shows
+    the second step, and the end says what is kept and what waits for the next run."""
+    import threading
+    import time
+    from job_watch import stopping
+    holding, seen_now, release = [], [], threading.Event()
+
+    def gate(company):
+        holding.append(company)
+        deadline = time.monotonic() + 5
+        while len(holding) == 1 and not (stopping.cancelled() and release.is_set()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        seen_now.append(stopping.cancelled())
+    graph, seen = _fake_graph(gate)
+    monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 4)
+    app = JobWatchApp()
+
+    async def run():
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            await pilot.press("r", "c")
+            while not holding:
+                await pilot.pause(0.01)
+            assert screen.check_action("stop", ()) is True and screen.check_action("stop_now", ()) is False
+            assert screen.active_bindings["s"].binding.description == "Stop after this one"
+            await pilot.press("s")
+            assert screen.active_bindings["s"].binding.description == "Stop now"
+            await pilot.press("s")
+            assert str(screen.query_one("#run-now").render()) == \
+                "Stopping now: the company in progress is dropped, nothing of it written..."
+            assert screen.check_action("stop_now", ()) is False and "s" not in screen.active_bindings
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#run-now").render()) == f"Stopped now: {tui_collect.STOPPED_NOW}"
+            await pilot.press("r", "c")                                          # a new run: no stop left
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#run-now").render()) == "Done."
+    asyncio.run(run())
+    assert seen_now == [True, False, False]                                      # the second run: Bank, Watch
+    assert not stopping.cancelled()                                              # nothing watched after the task
+
+
+def test_a_stop_now_that_comes_out_of_the_task_still_ends_it(databases, monkeypatch):
+    from job_watch import stopping
+
+    def gate(company):
+        raise stopping.Cancelled()
+    graph, _seen = _fake_graph(gate)
+    monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 4)
+    app = JobWatchApp()
+
+    async def run():
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            await pilot.press("r", "c")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#run-now").render()) == "Stopped now."
+            assert app.task is None and not screen.running
+    asyncio.run(run())
 
 
 def test_collect_collect_through_the_real_graph_without_network(databases, monkeypatch):

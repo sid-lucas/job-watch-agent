@@ -3,7 +3,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from job_watch import config
+from job_watch import config, stopping
 from job_watch.web import access as web
 
 LOAD_WAIT_MS = 15000        # max wait for the "load" event; heavy pages that never fire it are used as they are
@@ -89,6 +89,7 @@ class PageRenderer:
     def render(self, url: str, max_chars: int = config.MAX_PAGE_CHARS) -> tuple[dict | None, str]:
         """One page rendered: ({url, text, links}, "") or (None, why): forbidden by robots.txt (checked
         before the browser is launched), an HTTP error status, or the browser error in plain words."""
+        stopping.check()                            # stop now: no new page
         status = web.robots_status(url)
         if status == web.DISALLOWED:
             return None, "forbidden by robots.txt or blocked domain"

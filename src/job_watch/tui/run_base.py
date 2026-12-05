@@ -4,6 +4,9 @@ table as the Offers tab): the item in progress first, with the loading indicator
 finished item.
 
 The reporter lines go to the screen while a task runs (report.echo_to), never to the terminal.
+
+s stops after the current item; pressed again ("Stop now"), the item in progress is dropped at the next
+safe point (stopping.py) and nothing of it is written.
 """
 import threading
 import time
@@ -15,6 +18,7 @@ from textual.containers import VerticalScroll
 from textual.events import Key
 from textual.widgets import ProgressBar, Static
 
+from job_watch import stopping
 from job_watch.tui.table import SPINNER_SECONDS, Column, OfferTable, spinner_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
@@ -37,7 +41,8 @@ def duration(seconds: float) -> Text:
 
 class RunScreen(TabScreen):
     """A tab that runs one long task (KIND) in a worker thread. The app runs one long task at a time
-    (app.task): while one runs, the actions of every run tab are greyed; s stops the task of this tab."""
+    (app.task): while one runs, the actions of every run tab are greyed; s stops the task of this tab after
+    its current item, s again (Stop now) at once. Each tab binds both: s "stop" then s "stop_now"."""
     KIND = ""
     COLUMNS: list[Column] = []
     STOP_AFTER = ""                             # "offer", "company": what s lets finish
@@ -45,7 +50,8 @@ class RunScreen(TabScreen):
     def __init__(self):
         super().__init__()
         self.running = False
-        self.stop_requested = threading.Event()
+        self.stop_requested = threading.Event()        # after the current item
+        self.cancel_requested = threading.Event()      # now: the item in progress dropped
         self.lines: deque[str] = deque(maxlen=3)
         self.tick = 0
         self.spinner = None
@@ -70,6 +76,7 @@ class RunScreen(TabScreen):
 
     def on_unmount(self) -> None:
         self.stop_requested.set()
+        self.cancel_requested.set()
 
     def on_screen_resume(self) -> None:
         self.task_changed()                     # a task may have started or ended in another tab
@@ -119,8 +126,10 @@ class RunScreen(TabScreen):
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         """Keys shown greyed when they do nothing now: one long task at a time in the app, no change of
         its settings while it runs, no stop without a task of this tab."""
-        if action == "stop":
-            return True if self.running and not self.stop_requested.is_set() else None
+        if action == "stop":                    # then hidden: the same key stops now
+            return None if not self.running else not self.stop_requested.is_set()
+        if action == "stop_now":
+            return self.running and self.stop_requested.is_set() and not self.cancel_requested.is_set()
         if action in self.START_ACTIONS:
             return None if self.app.task or self.reason() else True
         if action in self.SETTING_ACTIONS:
@@ -136,11 +145,23 @@ class RunScreen(TabScreen):
             self.query_one("#run-now", Static).update(Text(f"Stopping after the current {self.STOP_AFTER}..."))
             self.refresh_bindings()
 
+    def action_stop_now(self) -> None:
+        if self.running:
+            self.cancel_requested.set()
+            self.query_one("#run-now", Static).update(
+                Text(f"Stopping now: the {self.STOP_AFTER} in progress is dropped, nothing of it written..."))
+            self.refresh_bindings()
+
+    def stopped_now(self) -> bool:
+        return self.cancel_requested.is_set()
+
     def start(self, total: int, message: str, worker, kind: str = "") -> None:
-        """Common start of a task: the app lock, the zone cleared, the progress bar, the indicator."""
+        """Common start of a task: the app lock, the zone cleared, the progress bar, the indicator. The
+        worker runs with the stop events of this tab (stopping.watch)."""
         self.running = True
         self.app.set_task(kind or self.KIND, total)
         self.stop_requested.clear()
+        self.cancel_requested.clear()
         self.lines.clear()
         self.query_one("#run-lines", Static).update("")
         self.reset()
@@ -150,7 +171,16 @@ class RunScreen(TabScreen):
         self.refresh_bindings()
         self.tick = 0
         self.spinner = self.set_interval(SPINNER_SECONDS, self.spin)
-        self.run_worker(worker, thread=True, exclusive=True, group="run")
+        self.run_worker(lambda: self.watched(worker), thread=True, exclusive=True, group="run")
+
+    def watched(self, worker) -> None:
+        """The worker with the stop events of this tab. Each task catches a stop now where it can drop its
+        item in progress; one that comes out anyway still ends the task."""
+        with stopping.watch(self.cancel_requested, self.stop_requested):
+            try:
+                worker()
+            except stopping.Cancelled:
+                self.app.call_from_thread(self.end, "Stopped now.")
 
     def advance(self) -> None:
         """One more item done: the progress bar here and the task bar of every tab."""

@@ -369,6 +369,45 @@ def test_a_generation_from_the_detail_is_the_task_of_the_app(monkeypatch, tmp_pa
     asyncio.run(run())
 
 
+def test_c_cancels_the_action_of_the_detail_at_its_next_safe_point(monkeypatch, tmp_path):
+    """c is shown only while an action of the detail runs; the action stops at the next safe point
+    (stopping.check), and the detail says what that means."""
+    import time
+    from job_watch import stopping
+    from job_watch.tui import detail
+    _matched(monkeypatch, tmp_path)
+    started = []
+
+    def generate(offer_id, what, log=None):
+        started.append(what)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            stopping.check()                                # a safe point: before a model call
+            time.sleep(0.01)
+        pytest.fail("never cancelled")
+    monkeypatch.setattr(detail, "generate_documents", generate)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.press("2", "enter")
+            await pilot.pause()
+            screen = app.screen
+            assert screen.check_action("cancel", ()) is False                    # nothing runs: hidden
+            await pilot.press("b")
+            while not started:
+                await pilot.pause(0.01)
+            assert screen.check_action("cancel", ()) is True and screen.active_bindings["c"].binding.description == "Cancel"
+            await pilot.press("c")
+            assert screen.check_action("cancel", ()) is False                    # asked once
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert str(screen.query_one("#detail-progress").render()) == \
+                "Cancelled: the step in progress was not written (the steps finished before are kept)."
+            assert app.task is None and not screen.running
+    asyncio.run(run())
+
+
 def test_a_generation_for_an_offer_not_matched_writes_nothing(databases, monkeypatch, tmp_path):
     from job_watch.application.run import generate
     monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "applications")

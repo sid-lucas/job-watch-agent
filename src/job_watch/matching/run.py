@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from job_watch import config
+from job_watch import config, stopping
 from job_watch.matching.compare import Matched, Matching, match_offer, stored_results
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import Extraction, requirements_of
@@ -77,15 +77,19 @@ def match_offers(offers: list[dict], profile: str | None, refresh: bool = False,
                  stop: Callable[[], bool] | None = None) -> list[OfferRun]:
     """match_one for each offer in order. on_start / on_done: called before and after each offer (its
     index), on_requirements between its two steps; stop: asked before each offer, True ends the run
-    there (the current offer is finished)."""
+    there (the current offer is finished). Stopped now (stopping.py): the offer in progress is dropped, its
+    match not written (its requirements are kept once read), and the run ends."""
     runs = []
     for index, offer in enumerate(offers):
-        if stop and stop():
+        if (stop and stop()) or stopping.stop_requested():
             break
         if on_start:
             on_start(index, offer)
-        run = match_one(offer, profile, refresh, log,
-                        (lambda partial, i=index: on_requirements(i, partial)) if on_requirements else None)
+        try:
+            run = match_one(offer, profile, refresh, log,
+                            (lambda partial, i=index: on_requirements(i, partial)) if on_requirements else None)
+        except stopping.Cancelled:
+            break
         runs.append(run)
         if on_done:
             on_done(index, run)

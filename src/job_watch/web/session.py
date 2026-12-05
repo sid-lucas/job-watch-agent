@@ -17,7 +17,7 @@ from playwright.sync_api import Frame, Route, Request, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import BaseModel
 
-from job_watch import config
+from job_watch import config, stopping
 from job_watch.web import access
 from job_watch.web.browser import LOAD_WAIT_MS, PAGE_TIMEOUT_MS, RENDER_WAIT_MS
 from job_watch.web.click_rules import Control, Purpose, Reason, acceptance_pending, check, site_host
@@ -251,6 +251,7 @@ class BrowserSession:
     # ---------- lifecycle ----------
 
     def __enter__(self) -> "BrowserSession":
+        stopping.check()                            # stop now: no new page
         if not access.can_fetch(self.start_url):
             self._log("navigation_refused", f"start URL not allowed: {self.start_url}")
             raise SessionError(f"start URL not allowed: {self.start_url}")

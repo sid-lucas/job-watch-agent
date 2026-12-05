@@ -34,7 +34,7 @@ from pydantic import BaseModel
 from job_watch import config
 from job_watch.application import document
 from job_watch.application.document import (Compiler, DocumentError, copy_assets, fill_tags, output_folder, page_count,
-                                             typst_lines, typst_text, update_notes)
+                                             staged, typst_lines, typst_text, update_notes)
 from job_watch.application.letter_lang import LetterLanguage, letter_template_path
 from job_watch.application.catalog import Catalog
 from job_watch.text import fold
@@ -148,44 +148,47 @@ def make_letter(offer: dict, results: list[Matched], catalog: Catalog, template:
     if result.texts.failure or dry_run:
         return result.model_copy(update={"failure": result.texts.failure})
     path, shorter = letter_template_path(language), 0
-    while True:
-        try:
-            folder = output_folder(offer, today)
-            folder.mkdir(parents=True, exist_ok=True)
-            copy_assets(folder, path)
-            typ, pdf = folder / path.name, folder / path.with_suffix(".pdf").name
-            typ.write_text(render(template, offer, result.texts, language, today), encoding="utf-8")
-            compile_pdf(typ, pdf)
-            pages = page_count(pdf)
-        except DocumentError as error:
-            return result.model_copy(update={"failure": str(error)})
-        result = result.model_copy(update={"pages": pages, "folder": folder})
-        if pages <= config.LETTER_MAX_PAGES:
-            update_notes(folder, notes(offer, result, language))
-            return result
-        if len(part.chosen) > config.LETTER_MIN_SENTENCES:
-            step = f"sentence {part.chosen[-1].id} taken out ({pages} pages)"
-            before = len(part.attempts)
-            part = without_last_sentence(offer, results, part, language, log)
-            attempts += part.attempts[before:]
-        elif shorter < config.LETTER_PAGE_RETRIES:
-            shorter += 1
-            budgets = shrink(budgets)
-            step = (f"public texts asked again, shorter: " + ", ".join(f"{tag} {low}-{high}" for tag, (low, high)
-                                                                      in budgets.items()) + f" ({pages} pages)")
-            public = public_texts(ad_text(offer), research, language, budgets, log)
-            attempts += public.attempts
-        else:
-            break
-        log(step)
-        result = result.model_copy(update={"texts": combine(public, part, attempts), "steps": [*result.steps, step]})
-        if result.texts.failure:
-            return result.model_copy(update={"failure": result.texts.failure})
-    for name in (path.name, path.with_suffix(".pdf").name):
-        (folder / name).unlink(missing_ok=True)                 # never a letter longer than one page
-    result = result.model_copy(update={"failure": f"still {result.pages} pages with {len(part.chosen)} sentences "
-                                                  f"and {config.LETTER_PAGE_RETRIES} shorter versions of the public texts"})
-    update_notes(folder, notes(offer, result, language))
+    try:
+        folder = output_folder(offer, today)
+    except DocumentError as error:
+        return result.model_copy(update={"failure": str(error)})
+    with staged(folder) as work:                            # in place of the folder only once finished
+        while True:
+            try:
+                copy_assets(work, path)
+                typ, pdf = work / path.name, work / path.with_suffix(".pdf").name
+                typ.write_text(render(template, offer, result.texts, language, today), encoding="utf-8")
+                compile_pdf(typ, pdf)
+                pages = page_count(pdf)
+            except DocumentError as error:
+                return result.model_copy(update={"failure": str(error)})
+            result = result.model_copy(update={"pages": pages, "folder": folder})
+            if pages <= config.LETTER_MAX_PAGES:
+                update_notes(work, notes(offer, result, language))
+                return result
+            if len(part.chosen) > config.LETTER_MIN_SENTENCES:
+                step = f"sentence {part.chosen[-1].id} taken out ({pages} pages)"
+                before = len(part.attempts)
+                part = without_last_sentence(offer, results, part, language, log)
+                attempts += part.attempts[before:]
+            elif shorter < config.LETTER_PAGE_RETRIES:
+                shorter += 1
+                budgets = shrink(budgets)
+                step = (f"public texts asked again, shorter: " + ", ".join(f"{tag} {low}-{high}" for tag, (low, high)
+                                                                          in budgets.items()) + f" ({pages} pages)")
+                public = public_texts(ad_text(offer), research, language, budgets, log)
+                attempts += public.attempts
+            else:
+                break
+            log(step)
+            result = result.model_copy(update={"texts": combine(public, part, attempts), "steps": [*result.steps, step]})
+            if result.texts.failure:
+                return result.model_copy(update={"failure": result.texts.failure})
+        for name in (path.name, path.with_suffix(".pdf").name):
+            (work / name).unlink(missing_ok=True)                 # never a letter longer than one page
+        result = result.model_copy(update={"failure": f"still {result.pages} pages with {len(part.chosen)} sentences "
+                                                      f"and {config.LETTER_PAGE_RETRIES} shorter versions of the public texts"})
+        update_notes(work, notes(offer, result, language))
     return result
 
 

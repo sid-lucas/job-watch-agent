@@ -499,7 +499,7 @@ def test_collect_details_runs_the_three_steps(site, monkeypatch):
 
     offers[3].domain = "HR, legal & administration"                         # set aside at the listing,
     offers[3].rejected_by = ["rejected: domain not kept | 'HR, legal & administration'"]   # as collect does
-    monkeypatch.setattr(detail.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(detail.stopping, "sleep", lambda seconds: None)
     result = collect_details(collection, render_wait_ms=FAST_RENDER_MS)
 
     assert [d.key for d in result.details] == ["ok"]
@@ -550,7 +550,7 @@ def test_main_runs_the_whole_career_site_pipeline(site, tmp_path, monkeypatch, c
 
     monkeypatch.setattr(collect.agent_run, "run_list_agent", fake_agent)
     monkeypatch.setattr(extraction, "extract_chunk", fake_extract)
-    monkeypatch.setattr(detail.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(detail.stopping, "sleep", lambda seconds: None)
     monkeypatch.setattr(config, "DB_PATH", config.DB_PATH)              # restored after the test
     monkeypatch.setattr(config, "REGISTRY_PATH", config.REGISTRY_PATH)
     fake_triage(monkeypatch, {"Cloud Engineer": "Technology/IT",

@@ -9,6 +9,11 @@ from job_watch.offers.nodes import (check_links, deduplicate, fetch_missing_ads,
 from job_watch.offers.state import JobState
 
 
+# What a collection stopped now keeps, and what waits (the app and job-watch collect say it)
+STOPPED_NOW = ("the companies finished are saved; the company in progress and the new offers not scored yet "
+               "are read again on the next run.")
+
+
 def build_graph():
     """Build and compile the job-watch graph."""
     builder = StateGraph(JobState)

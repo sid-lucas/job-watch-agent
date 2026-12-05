@@ -153,3 +153,10 @@ def test_generate_one_row_per_offer_changed_in_place_for_the_whole_queue(databas
             assert [title for _, title, _ in rows] == titles and [m for m, _, _ in rows[1:]] == ["✓"] * 4
             assert len(builds) == built + 1                                  # the end only
     asyncio.run(run())
+
+
+def test_an_offer_stopped_now_says_which_document_was_not_written():
+    assert tui_generate.stopped_note("both", ["CV"]) == "Stopped now: CV not written"
+    assert tui_generate.stopped_note("both", ["CV", "letter"]) == "Stopped now: CV kept, letter not written"
+    assert tui_generate.stopped_note("letter", ["letter"]) == "Stopped now: letter not written"
+    assert tui_generate.stopped_note("cv", []) == "Stopped now: CV not written"

@@ -10,7 +10,8 @@
     job-watch registry add|show     # the registry of the companies' job lists
     job-watch <command> --help      # the options of a command
 
-Each subcommand parses its own options. Modules are imported only when their command runs: --help and
+Ctrl+C stops a command without a traceback: collect, match and generate stop at the next safe point and
+say what is kept (a second Ctrl+C quits at once). Each subcommand parses its own options. Modules are imported only when their command runs: --help and
 --version never read the settings.
 """
 import importlib
@@ -60,7 +61,15 @@ def run(commands: dict, argv: list[str], prefix: str) -> None:
         return
     if name not in commands:
         raise SystemExit(f"{prefix}: unknown command {name!r}\n\n{usage(commands, prefix)}")
-    importlib.import_module(commands[name][0]).main(rest)
+    from job_watch.stopping import Cancelled
+    try:
+        importlib.import_module(commands[name][0]).main(rest)
+    except (KeyboardInterrupt, Cancelled):
+        # Ctrl+C in a command without a stop of its own, or a second Ctrl+C: no traceback. The databases
+        # roll back what they were writing, a document is written in a copy of its folder (stopping.py).
+        print("\nStopped at once (Ctrl+C): what was saved before is kept, the step in progress was not saved "
+              "and is done again on the next run.", file=sys.stderr)
+        raise SystemExit(130) from None
 
 
 def main(argv: list[str] | None = None) -> None:

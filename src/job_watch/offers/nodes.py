@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, urlunsplit
 import feedparser
 from bs4 import BeautifulSoup
 
-from job_watch import config
+from job_watch import config, stopping
 from job_watch.llm import only_local_left, stop_cause
 from job_watch.offers.criteria import Verdict
 from job_watch.offers.scoring import ask, domain_kept, offer_query, offer_verdict
@@ -79,6 +79,9 @@ def fetch_rss(state: JobState) -> dict:
     offers: list[Offer] = []
     known = storage.known_offers() if state.get("on_step") else set()     # counts for the app only
     for feed in config.SETTINGS.rss_feeds:
+        if stopping.cancelled():
+            say("fetch_rss: stopped now, the feeds left are read on the next run")
+            break
         step(state, f"rss:{feed.name}", f"RSS {feed.name}", "running", "reading the feed...")
         entries = feedparser.parse(feed.url).entries
         for entry in entries:
@@ -113,8 +116,15 @@ def triage_rss(state: JobState) -> dict:
     if not todo:
         return {"offers": offers}
     step(state, "triage", "Triage (RSS)", "running", f"domain of {len(todo)} new offers...")
-    verdicts = triage_offers([TriageInput(title=o["title"], location=o["location"], company=o["company"])
-                              for o in todo], log=lambda line: say(f"  {line}"))
+    try:
+        stopping.check()
+        verdicts = triage_offers([TriageInput(title=o["title"], location=o["location"], company=o["company"])
+                                  for o in todo], log=lambda line: say(f"  {line}"))
+    except stopping.Cancelled:                  # stopped now: none stored, all still new on the next run
+        say(f"triage_rss: stopped now, {len(todo)} new RSS offers left for the next run")
+        step(state, "triage", "Triage (RSS)", "done", f"stopped now: {len(todo)} new offers left for the next run")
+        waiting = {id(o) for o in todo}
+        return {"offers": [o for o in offers if id(o) not in waiting]}
     deferred = []                               # no model may decide: not stored, still new on the next run
     for offer, verdict in zip(todo, verdicts):
         offer.update(domain=verdict.domain, domain_model=verdict.model)
@@ -145,7 +155,7 @@ def score_offers(state: JobState) -> dict:
 
     total = sum(to_ask(o) for o in state["offers"])
     step(state, "score", "Criteria", "running", f"criteria of {total} new RSS offers..." if total else "scores...")
-    offers, asked, deferred, new, set_aside = [], 0, 0, 0, 0
+    offers, asked, unanswered, deferred, new, set_aside = [], 0, 0, 0, 0, 0
     collections = {c.company: c for c in state.get("collections", [])}
     for original in state["offers"]:
         offer = dict(original)  # work on a copy, never modify the input state
@@ -154,10 +164,17 @@ def score_offers(state: JobState) -> dict:
             continue
         new += 1
         if to_ask(offer):
+            if stopping.cancelled():    # stopped now: not asked, still new on the next run
+                deferred += 1
+                continue
             asked += 1
-            answers = ask(offer_query(offer), full_ad=False, progress=f"{asked}/{total}",
-                          log=lambda line: say(f"  {line}"))
+            try:
+                answers = ask(offer_query(offer), full_ad=False, progress=f"{asked}/{total}",
+                              log=lambda line: say(f"  {line}"))
+            except stopping.Cancelled:
+                answers = None
             if answers is None:
+                unanswered += 1
                 deferred += 1           # not stored: still new on the next run
                 continue
             offer.update(answers.model_dump())
@@ -174,13 +191,17 @@ def score_offers(state: JobState) -> dict:
     deferred += set_aside
     scored = [o for o in offers if (o["company"], o["key"]) not in known]
     kept = sum(1 for o in scored if o["status"] == "new")
-    answered = asked - (deferred - set_aside)
+    answered = asked - unanswered
     say(f"score_offers: {new} new offers: {answered} asked, {kept} kept, {len(scored) - kept} rejected, "
         f"{deferred} deferred to the next run")
     step(state, "score", "Criteria", "done", f"{kept} kept, {len(scored) - kept} rejected"
          + (f", {deferred} deferred to the next run" if deferred else ""))
     return {"offers": offers, "collections": list(collections.values()),
             "stopped": state.get("stopped") or (stop_cause() if deferred else "")}
+
+
+# The steps after the save write offer by offer: stopped now, what they finished is kept
+STOPPED_NOW = "stopped now (what was done before is kept)"
 
 
 def redo_local(state: JobState) -> dict:
@@ -190,7 +211,10 @@ def redo_local(state: JobState) -> dict:
         return {}
     from job_watch.matching.links import inactive_offers     # statuses: data/personal/matching.db
     step(state, "redo", "Local results", "running", "judging again with Gemini what a local model judged...")
-    summary = redo(inactive_offers(), log=lambda line: say(line), stop=state.get("stop"))
+    try:
+        summary = redo(inactive_offers(), log=lambda line: say(line), stop=state.get("stop"))
+    except stopping.Cancelled:
+        summary = STOPPED_NOW
     say(f"redo_local: {summary}")
     step(state, "redo", "Local results", "done", summary)
     return {}
@@ -205,7 +229,10 @@ def check_links(state: JobState) -> dict:
         return {}
     from job_watch.matching.links import run_checks         # statuses: data/personal/matching.db
     step(state, "links", "Links", "running", "checking offer links...")
-    summary = run_checks(state.get("collections", []), log=lambda line: say(line))
+    try:
+        summary = run_checks(state.get("collections", []), log=lambda line: say(line))
+    except stopping.Cancelled:
+        summary = STOPPED_NOW
     say(f"check_links: {summary}")
     step(state, "links", "Links", "done", summary)
     return {}
@@ -220,8 +247,11 @@ def fetch_missing_ads(state: JobState) -> dict:
     from job_watch.matching.links import inactive_offers     # statuses: data/personal/matching.db
     from job_watch.offers.ad_text import retry_missing
     step(state, "ads", "Ad texts", "running", "opening the pages of offers without ad text...")
-    summary = retry_missing(config.MISSING_DETAILS_PER_RUN, inactive_offers(), log=lambda line: say(line),
-                            stop=state.get("stop"))
+    try:
+        summary = retry_missing(config.MISSING_DETAILS_PER_RUN, inactive_offers(), log=lambda line: say(line),
+                                stop=state.get("stop"))
+    except stopping.Cancelled:
+        summary = STOPPED_NOW
     say(f"fetch_missing_ads: {summary}")
     step(state, "ads", "Ad texts", "done", summary)
     return {}

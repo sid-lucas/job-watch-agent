@@ -5,14 +5,13 @@ filter, with their own link on the site of the list, up to a budget: every page 
 costs an LLM call and a request to the site, and the phase must stay inside the perimeter
 of the agent. Every offer set aside gets a reason, so it can be counted.
 """
-import time
 from collections import Counter
 from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel
 
-from job_watch import config
+from job_watch import config, stopping
 from job_watch.list_agent.extraction import CheckedOffer, find_in, without_badge
 from job_watch.web.click_rules import site_domain
 from job_watch.web.session import BrowserSession, SessionError
@@ -104,14 +103,14 @@ def open_detail(offer: CheckedOffer, list_url: str, **session_options) -> Detail
 def open_details(offers: list[CheckedOffer], list_url: str, pause: float = config.DETAIL_PAUSE_SECONDS,
                  sleep: Callable[[float], None] | None = None, log: Callable[[str], None] | None = None,
                  **session_options) -> list[DetailPage]:
-    """Open the offer pages one after the other, with a pause between two pages (time.sleep by default).
+    """Open the offer pages one after the other, with a pause between two pages (stopping.sleep by default).
 
     log: optional, receives one progress line per page.
     """
     pages = []
     for number, offer in enumerate(offers):
         if number:
-            (sleep or time.sleep)(pause)
+            (sleep or stopping.sleep)(pause)
         page = open_detail(offer, list_url, **session_options)
         pages.append(page)
         if log:

@@ -9,7 +9,7 @@ from rich.text import Text
 from textual.binding import Binding
 from textual.widgets import Static
 
-from job_watch import checks, config, report
+from job_watch import checks, config, report, stopping
 from job_watch.tui.data import QueueItem, docs_mark, generate_documents, queue_items, to_make
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
 from job_watch.tui.table import Column, OfferTable, spinner_cell, tone
@@ -20,12 +20,21 @@ GENERATE_COLUMNS = [Column("State"), Column("Company", config.TUI_COMPANY_WIDTH)
 WHAT_WORDS = {"cv": "CV", "letter": "Letter", "both": "CV and letter"}
 
 
+def stopped_note(make: str, stages: list[str]) -> str:
+    """The note of the offer stopped now: the document in progress not written, the CV kept when its
+    letter was in progress."""
+    if make == "both" and stages[-1:] == ["letter"]:
+        return "Stopped now: CV kept, letter not written"
+    return f"Stopped now: {stages[-1] if stages else WHAT_WORDS[make]} not written"
+
+
 class GenerateScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "generate", "queue", GENERATE_COLUMNS, "offer"
     GEMINI_CHAIN = "LETTER_PUBLIC_CHAIN"        # the public texts of the letter (the rest is local)
     START_ACTIONS = ("cv", "letter", "both")
     BINDINGS = [Binding("v", "cv", "CV only"), Binding("t", "letter", "Letter only"),
-                Binding("b", "both", "CV and letter"), Binding("s", "stop", "Stop after this offer")]
+                Binding("b", "both", "CV and letter"), Binding("s", "stop", "Stop after this offer"),
+                Binding("s", "stop_now", "Stop now")]
 
     def __init__(self):
         super().__init__()
@@ -106,15 +115,20 @@ class GenerateScreen(RunScreen):
             for index, (item, make) in enumerate(to_run):
                 if self.stop_requested.is_set():
                     break
+                stages = []                     # the documents of this offer started, in order
                 call(self.offer_started, index, len(to_run), item)
                 start = time.monotonic()
                 try:
                     done = generate_documents(item.id, make, log=lambda line: call(self.add_line, line),
-                                              on_stage=lambda name: call(self.stage_changed, item, name))
+                                              on_stage=lambda name: (stages.append(name),
+                                                                     call(self.stage_changed, item, name)))
                     failures = [f for f in (done.failure, f"CV: {done.cv_failure}" if done.cv_failure else "",
                                             f"letter: {done.letter_failure}" if done.letter_failure else "") if f]
                     holes = f" · {done.holes} text(s) to write by hand" if done.holes else ""
                     result = ("✗", "; ".join(failures)) if failures else ("✓", f"{WHAT_WORDS[make]} written{holes}")
+                except stopping.Cancelled:      # the document in progress not written, its folder unchanged
+                    call(self.offer_done, item, ("–", stopped_note(make, stages)), time.monotonic() - start)
+                    break
                 except Exception as error:      # one offer must not stop the others
                     result = ("✗", f"{type(error).__name__}: {error}")
                 call(self.offer_done, item, result, time.monotonic() - start)
@@ -163,7 +177,10 @@ class GenerateScreen(RunScreen):
         already = sum(note.startswith("Already generated") for _, note, _ in self.results.values())
         summary = (f"{written} written, {failed} failed, skipped: {not_matched} not matched, "
                    f"{already} already generated" + (f", {rejected} rejected" if rejected else ""))
-        if self.stop_requested.is_set() and self.waiting:
+        if self.stopped_now():
+            self.end(f"Stopped now: {summary}; {len(self.waiting)} waiting not written "
+                     "(a document stopped is never half written).")
+        elif self.stop_requested.is_set() and self.waiting:
             self.end(f"Stopped after the current offer: {summary}; {len(self.waiting)} not written.")
         else:
             self.end(f"Done: {summary}.")

@@ -7,6 +7,7 @@ waits for the result (or the exception).
 """
 from concurrent.futures import ThreadPoolExecutor
 
+from job_watch import stopping
 from job_watch.web.click_rules import Purpose
 from job_watch.web.session import BackResult, BrowserSession, ClickResult, Observation, TrailEvent
 
@@ -32,7 +33,7 @@ class SessionThread:
 
     def __exit__(self, *exc_info) -> None:
         try:
-            self._run(self._session.__exit__, None, None, None)
+            self._thread.submit(self._session.__exit__, None, None, None).result()    # even after a stop
         finally:
             self._thread.shutdown()
 
@@ -54,5 +55,6 @@ class SessionThread:
         return list(self._session.trail)
 
     def _run(self, function, *args):
-        """Queue a call to the browser thread and wait for its result."""
+        """Queue a call to the browser thread and wait for its result (none after a request to stop now)."""
+        stopping.check()
         return self._thread.submit(function, *args).result()

@@ -2,7 +2,8 @@
 Typst, compiling with the Typst CLI, counting pages, the output folder of an offer and the files a
 template needs. No model call here; personal files are read by catalog.py only.
 """
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ import unicodedata
 
 from pydantic import BaseModel
 
-from job_watch import config
+from job_watch import config, stopping
 
 
 class DocumentError(Exception):
@@ -120,6 +121,34 @@ def output_folder(offer: dict, today: date | None = None) -> Path:
     if config.APPLICATIONS_DIR.resolve() not in folder.parents:
         raise DocumentError(f"output folder outside {config.APPLICATIONS_DIR}: {folder}")
     return folder
+
+
+PARTIAL = "partial_"         # a document being written: never read as a dated folder (generated_for)
+
+
+@contextmanager
+def staged(folder: Path) -> Iterator[Path]:
+    """A working copy of an output folder (its files, when it exists), next to it, to write one document
+    in: it takes the place of the folder at the end. Stopped now (by the user or Ctrl+C) or failed before
+    the end, the copy is removed and the folder stays as it was: never a document half written. Not hidden
+    (".name"): a snap install of Typst reads only non-hidden folders."""
+    work, old = folder.with_name(PARTIAL + folder.name), folder.with_name(PARTIAL + "old_" + folder.name)
+    shutil.rmtree(work, ignore_errors=True)          # left by a run killed in the middle
+    if folder.is_dir():
+        shutil.copytree(folder, work)
+    else:
+        work.mkdir(parents=True)
+    try:
+        yield work
+        stopping.check()                    # Typst stopped by Ctrl+C reads as a failure: drop it all the same
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+    if folder.exists():
+        folder.rename(old)
+    work.rename(folder)
+    shutil.rmtree(old, ignore_errors=True)
 
 
 class Generated(BaseModel):

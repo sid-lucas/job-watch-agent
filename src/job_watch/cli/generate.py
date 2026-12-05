@@ -22,7 +22,7 @@ Output: data/personal/applications/<date>_<company>_<title>/ (CV.typ, CV.pdf, LE
 import argparse
 from pathlib import Path
 
-from job_watch import checks, config
+from job_watch import checks, config, stopping
 from job_watch.application.catalog import read_catalog, read_cv_template, read_letter_template
 from job_watch.application.cv import make_cv
 from job_watch.application.letter import make_letter
@@ -160,13 +160,20 @@ def run(args) -> None:
     used += [f"letter contribution: {local_names(config.LETTER_LOCAL_CHAIN)} (context {config.LETTER_LOCAL_NUM_CTX}), "
              f"letter public texts: {local_names(config.LETTER_PUBLIC_CHAIN)}"] if not args.cv_only else []
     print("models" + (f" (--local-model {args.local_model})" if args.local_model else "") + ": " + " | ".join(used))
-    failures, holes = [], 0
-    if not args.letter_only:
-        failure = run_cv(offer, results, catalog or read_catalog(), args.dry_run)
-        failures += [f"CV: {failure}"] if failure else []
-    if not args.cv_only:
-        failure, holes = run_letter(offer, results, catalog, args.dry_run)
-        failures += [f"letter: {failure}"] if failure else []
+    failures, holes, done = [], 0, ""
+    with stopping.ctrl_c():
+        try:
+            if not args.letter_only:
+                failure = run_cv(offer, results, catalog or read_catalog(), args.dry_run)
+                failures += [f"CV: {failure}"] if failure else []
+                done = "the CV is written and kept; " if not failure and not args.dry_run else ""
+            if not args.cv_only:
+                failure, holes = run_letter(offer, results, catalog, args.dry_run)
+                failures += [f"letter: {failure}"] if failure else []
+        except stopping.Cancelled:
+            print(f"\nStopped now (Ctrl+C): {done}the document in progress was not written "
+                  "(its folder stays as it was). Run the command again to write it.")
+            raise SystemExit(130) from None
 
     print()
     if holes and not any(f.startswith("letter") for f in failures):
