@@ -434,54 +434,55 @@ def run_import(entries: list[ListEntry], search: bool = False, recheck: bool = F
         save(entry, Outcome(status="to_check", reason=f"close to {other} in the registry: the same organisation?"))
     work = [(entry, "") for entry in planned.by_url + planned.by_search] + planned.recheck
     done = 0
-    for number, (entry, recheck_url) in enumerate(work, start=1):
-        if limit is not None and done >= limit:
-            report.stopped = f"--limit {limit} reached"
-            break
-        if stopping.stop_requested():
-            report.stopped = "stopped by the user"
-            break
-        if llm.only_local_left():
-            report.stopped = f"Gemini can no longer answer ({llm.local_only_cause()}): run the import again later"
-            break
-        before = llm.model_calls()
-        try:
+    with llm.paced():                   # spaced Gemini requests: the limit per minute is not reached
+        for number, (entry, recheck_url) in enumerate(work, start=1):
+            if limit is not None and done >= limit:
+                report.stopped = f"--limit {limit} reached"
+                break
+            if stopping.stop_requested():
+                report.stopped = "stopped by the user"
+                break
+            if llm.only_local_left():
+                report.stopped = f"Gemini can no longer answer ({llm.local_only_cause()}): run the import again later"
+                break
+            before = llm.model_calls()
+            try:
+                if recheck_url:
+                    outcome = check_url(entry.name, recheck_url, {}, today)
+                elif entry.url:
+                    outcome = check_url(entry.name, entry.url, registry, today)
+                else:
+                    outcome = check_by_search(entry.name, registry, today)
+            except stopping.Cancelled:
+                report.stopped = "stopped by the user: the organisation in progress is done again on the next run"
+                break
+            report.searches += outcome.searches
+            report.pages += outcome.pages
+            if llm.local_answered(before):
+                report.stopped = ("Gemini can no longer answer (the local model answered in its place, its judgement "
+                                  "is not used): run the import again later")
+                break
+            if outcome.status == "stop":
+                report.stopped = f"{entry.name}: {outcome.reason}; run the import again later"
+                break
+            done += 1
+            if outcome.status == "retry":
+                report.retry.append(Result(name=entry.name, url=entry.url, status="retry", reason=outcome.reason))
+                log(f"[{number}/{len(work)}] {entry.name}: later ({outcome.reason})")
+                continue
             if recheck_url:
-                outcome = check_url(entry.name, recheck_url, {}, today)
-            elif entry.url:
-                outcome = check_url(entry.name, entry.url, registry, today)
-            else:
-                outcome = check_by_search(entry.name, registry, today)
-        except stopping.Cancelled:
-            report.stopped = "stopped by the user: the organisation in progress is done again on the next run"
-            break
-        report.searches += outcome.searches
-        report.pages += outcome.pages
-        if llm.local_answered(before):
-            report.stopped = ("Gemini can no longer answer (the local model answered in its place, its judgement "
-                              "is not used): run the import again later")
-            break
-        if outcome.status == "stop":
-            report.stopped = f"{entry.name}: {outcome.reason}; run the import again later"
-            break
-        done += 1
-        if outcome.status == "retry":
-            report.retry.append(Result(name=entry.name, url=entry.url, status="retry", reason=outcome.reason))
-            log(f"[{number}/{len(work)}] {entry.name}: later ({outcome.reason})")
-            continue
-        if recheck_url:
-            result = save(entry, outcome, "rechecked")
-            report.rechecked.append(result)
-            log(f"[{number}/{len(work)}] {entry.name}: rechecked, {outcome.status.upper()} ({outcome.reason})")
-            continue
-        if outcome.status == "ok":
-            outcome = _write(outcome)
+                result = save(entry, outcome, "rechecked")
+                report.rechecked.append(result)
+                log(f"[{number}/{len(work)}] {entry.name}: rechecked, {outcome.status.upper()} ({outcome.reason})")
+                continue
             if outcome.status == "ok":
-                report.written.append(outcome.key)
-                registry = load_registry()
-        save(entry, outcome)
-        log(f"[{number}/{len(work)}] {entry.name}: {outcome.status.upper()} "
-            + (outcome.url if outcome.status == "ok" else f"({outcome.reason})"))
+                outcome = _write(outcome)
+                if outcome.status == "ok":
+                    report.written.append(outcome.key)
+                    registry = load_registry()
+            save(entry, outcome)
+            log(f"[{number}/{len(work)}] {entry.name}: {outcome.status.upper()} "
+                + (outcome.url if outcome.status == "ok" else f"({outcome.reason})"))
     results = [Result(**state["done"][e.key]) for e in entries if e.key in state["done"]
                and state["done"][e.key].get("url", "") == e.url]
     report.counts = {status: sum(r.status == status for r in results) for status in STATUSES}

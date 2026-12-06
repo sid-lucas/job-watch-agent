@@ -287,7 +287,7 @@ class CollectScreen(RunScreen):
             checks.skip_gemini(found)
             if local:
                 llm.allow_local()
-            with report.echo_to(lambda line: call(self.add_line, line)):
+            with report.echo_to(lambda line: call(self.add_line, line)), llm.paced():   # spaced Gemini requests
                 result = build_graph().invoke(state)
             report.note(llm.calls_line(before))
             if result.get("stopped"):

@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> dict:
     state = {"offers": [], "sources": args.sources, "stop": stopping.stop_requested}
     if args.companies:
         state["companies"] = args.companies
-    with stopping.ctrl_c() as stopped:
+    with stopping.ctrl_c() as stopped, llm.paced():      # spaced Gemini requests (limit per minute)
         result = build_graph().invoke(state)
     show(result)
     show_set_aside_at_listing(result)

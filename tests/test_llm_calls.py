@@ -103,11 +103,17 @@ def test_a_per_minute_limit_waits_then_retries_the_same_model(policy):
     assert "fake:minute" not in llm._unavailable
 
 
+def test_a_per_minute_limit_without_delay_waits_one_minute_as_long_as_needed(policy):
+    chain = chain_of([google_429("RequestsPerMinute", None)] * 3, "fake:minute")
+    assert chain.invoke("x").content == "cloud"          # three minute windows: still the same model
+    assert policy == [60, 60, 60] and not llm.only_local_left([("fake", "minute", True)])
+
+
 def test_a_per_minute_limit_that_lasts_goes_to_the_next_model_for_this_call_only(policy):
-    chain = chain_of([google_429("RequestsPerMinute", "1s")] * 3, "fake:busy")
-    assert chain.invoke("x").content == "local"          # 2 retries spent
+    chain = chain_of([google_429("RequestsPerMinute", None)] * 4, "fake:busy")
+    assert chain.invoke("x").content == "local"          # past RATE_LIMIT_TOTAL_WAIT
     assert chain.invoke("y").content == "cloud"          # not skipped for the run
-    assert policy == [1.0, 1.0]
+    assert policy == [60, 60, 60] and "fake:busy" not in llm._unavailable
 
 
 def test_a_long_retry_delay_is_not_waited_for(policy):
@@ -124,11 +130,35 @@ def test_a_daily_quota_skips_the_model_for_the_run(policy):
     assert llm.calls_since(before) == {"fake:daily failed": 1, "fake:daily skipped": 2, "fake:daily-local": 3}
 
 
-def test_an_unreadable_429_is_retried_once_then_skipped(policy):
+def test_an_unreadable_429_is_waited_for_like_a_per_minute_limit(policy):
     unreadable = http_error(HttpRateLimitError, 429, '{"message":"Too many requests"}')
     chain = chain_of([unreadable, unreadable], "fake:unknown")
+    assert chain.invoke("x").content == "cloud"          # a minute window passed: never a stop
+    assert policy == [60, 60] and "fake:unknown" not in llm._unavailable
+
+
+def test_an_unreadable_429_that_lasts_skips_the_model_for_the_run(policy):
+    unreadable = http_error(HttpRateLimitError, 429, '{"message":"Too many requests"}')
+    chain = chain_of([unreadable] * 4, "fake:unknown")
     assert chain.invoke("x").content == "local"
-    assert policy == [llm.RATE_LIMIT_DEFAULT_WAIT] and llm._unavailable["fake:unknown"] == "unknown_quota"
+    assert policy == [60, 60, 60] and llm._unavailable["fake:unknown"] == "unknown_quota"
+
+
+def test_the_requests_are_spaced_only_when_paced(policy, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(llm, "_clock", lambda: now[0])
+    monkeypatch.setattr(llm, "_next_request", {})
+    monkeypatch.setattr(llm.config, "GEMINI_MINUTE_LIMITS", {"lite": 15})
+    llm._space("lite")
+    assert policy == []                                  # not paced: no wait
+    with llm.paced():
+        for _ in range(3):
+            llm._space("lite")                           # 60 / 15 = 4 s apart
+        llm._space("other")                              # its own turn, GEMINI_MINUTE_DEFAULT (5): 12 s
+        llm._space("other")
+        now[0] = 200.0                                   # later: the turn has passed, no wait
+        llm._space("lite")
+    assert policy == [4.0, 8.0, 12.0] and llm._paced == 0
 
 
 def test_a_refused_key_skips_the_model_without_waiting(policy):
@@ -334,3 +364,16 @@ def test_a_local_model_decides_only_when_allowed_and_measured(monkeypatch):
     assert llm.decision_models() == cloud
     llm.allow_local()
     assert llm.decision_models() == cloud + weak and llm.stop_cause() == ""
+
+
+def test_paced_gemini_calls_of_a_chain_are_spaced(policy, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    monkeypatch.setattr(llm, "_clock", lambda: 100.0)                   # no time passes
+    monkeypatch.setattr(llm, "_next_request", {})
+    monkeypatch.setattr(llm.config, "GEMINI_MINUTE_LIMITS", {"lite": 15})
+    chain = chain_of([], "gemini:lite")
+    with llm.paced():
+        assert [chain.invoke(v).content for v in "xyz"] == ["cloud"] * 3
+    assert policy == [4.0, 8.0]
+    chain.invoke("after")                                               # out of the block: no wait
+    assert policy == [4.0, 8.0]

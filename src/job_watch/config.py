@@ -61,6 +61,11 @@ GEMINI_DAILY_LIMITS = {
     "gemini-3.5-flash-lite": 500, "gemini-3.1-flash-lite": 500, "gemini-3.8-flash": 20, "gemini-3.6-flash": 20,
     "gemini-3-flash-preview": 20, "gemini-4-hydrogen": 20,
 }
+# Requests per minute of the Gemini free tier per model (AI Studio, Rate limits): during an import or a
+# collection (llm.paced), the requests to one model are spaced by 60 / its limit seconds, so that the
+# limit per minute is not reached; a model missing here gets GEMINI_MINUTE_DEFAULT (the lowest one seen)
+GEMINI_MINUTE_LIMITS = {"gemini-3.5-flash-lite": 15, "gemini-3.1-flash-lite": 15, "gemini-3-flash-preview": 5}
+GEMINI_MINUTE_DEFAULT = 5
 # Requirements of an ad (matching, brick 1): extracted once per matched offer and stored, the base of
 # the matching. Public data only (the ad). Every other task keeps PUBLIC_CHAIN. First 3.1-flash-lite
 # with the focus (measured: 88 % of the must requirements without soft skills against the larger

@@ -80,12 +80,15 @@ class _CallCounter(BaseCallbackHandler):
 
 # ---------- rate limits and quotas ----------
 
-RATE_LIMIT_RETRIES = 2          # new attempts on the same model after a per-minute limit
-RATE_LIMIT_MAX_WAIT = 60        # seconds; a longer retry delay is not waited for (next model instead)
-RATE_LIMIT_DEFAULT_WAIT = 20    # seconds, when the error gives no retry delay
+# A per-minute limit (or a 429 that cannot be read) waits, then tries the same model again: the minute
+# window passes. Only a daily quota read in the error skips the model for the task.
+RATE_LIMIT_MAX_WAIT = 90        # seconds; a longer retry delay is no per-minute limit: the next model instead
+RATE_LIMIT_DEFAULT_WAIT = 60    # seconds, when the error gives no retry delay: one minute window
+RATE_LIMIT_TOTAL_WAIT = 180     # seconds waited at most on one model for one call; past it, the next model
+                                # takes the call (a 429 that cannot be read then skips the model for the task)
 
 # Models skipped for the rest of the task (new_task): daily (or monthly) quota spent, model refused,
-# overloaded, or a 429 that could not be read and came back after one retry. ALL_GEMINI: every Gemini
+# overloaded, or a 429 that could not be read and came back for RATE_LIMIT_TOTAL_WAIT seconds. ALL_GEMINI: every Gemini
 # model at once (key refused, region, network)
 _unavailable: dict[str, str] = {}
 ALL_GEMINI = "gemini:*"
@@ -115,6 +118,41 @@ def attempts_logged(log: Callable[[str], None] | None):
         yield
     finally:
         _attempt_log.reset(token)
+
+
+# Spacing of the Gemini requests (paced): the time from which each model may get its next request
+_paced = 0                      # paced blocks open (an import, a collection)
+_next_request: dict[str, float] = {}
+_pace_lock = threading.Lock()
+_clock = time.monotonic         # replaced in tests
+
+
+@contextmanager
+def paced():
+    """Within this block (an import, a collection: many calls in a row), the requests to one Gemini model
+    are spaced by 60 / its limit per minute (config.GEMINI_MINUTE_LIMITS), so that the limit is not reached."""
+    global _paced
+    with _pace_lock:
+        _paced += 1
+    try:
+        yield
+    finally:
+        with _pace_lock:
+            _paced -= 1
+
+
+def _space(model: str) -> None:
+    """Wait for the turn of the next request to this Gemini model, when paced; its turn is taken at once
+    (two threads never get the same one)."""
+    with _pace_lock:
+        if not _paced:
+            return
+        now = _clock()
+        gap = 60 / config.GEMINI_MINUTE_LIMITS.get(model, config.GEMINI_MINUTE_DEFAULT)
+        start = max(now, _next_request.get(model, now))
+        _next_request[model] = start + gap
+    if start > now:
+        _sleep(start - now)
 
 
 class ModelSkipped(Exception):
@@ -250,8 +288,9 @@ def classify_failure(error: BaseException) -> tuple[FailureKind, float | None]:
     """What a failed call means for the model, and the delay to wait when it says so.
 
     per_minute: wait, then the same model again. daily: quota spent for the day (or month), skip
-    the model for the run. auth: key refused (401, 403) or payment required (402: no free tier
-    active), skip. unknown_quota: a 429 that cannot be read. overloaded: 503 or 504 (model busy,
+    the model for the run (only when the error says so). auth: key refused (401, 403) or payment
+    required (402: no free tier active), skip. unknown_quota: a 429 that cannot be read, waited for as
+    a per-minute limit (skipped only when it lasts). overloaded: 503 or 504 (model busy,
     deadline expired): the next model takes this call, and the model is skipped for the run after
     OVERLOADED_SKIP_AFTER of them. other: client timeout, bad answer... the next model takes this
     call only.
@@ -298,7 +337,7 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
     provider, _, model = name.partition(":")
 
     def call(value, config):                        # config: the one of the runnable (settings: job_watch.config)
-        attempts = 0
+        attempts, waited = 0, 0.0                   # network attempts; seconds waited for rate limits
         log = _attempt_log.get()
         while True:
             stopping.check()                        # stop now: no new request
@@ -313,6 +352,8 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
             if log:
                 log(f"trying {shown}...")
             if provider == "gemini":
+                _space(model)                       # paced: its turn (stop now ends the wait)
+                stopping.check()
                 quota.using(model)                  # the model "used now", shown by the app
             elif provider in settings.LOCAL_PROVIDERS:
                 local_takes_over(model)
@@ -339,17 +380,17 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                         _overloaded[name] += 1
                         if _overloaded[name] >= OVERLOADED_SKIP_AFTER:
                             _unavailable[name] = "overloaded"
-                if kind in ("daily", "auth") or (kind == "unknown_quota" and attempts >= 1):
+                wait = RATE_LIMIT_DEFAULT_WAIT if delay is None else delay
+                lasted = waited + wait > RATE_LIMIT_TOTAL_WAIT
+                if kind in ("daily", "auth") or (kind == "unknown_quota" and lasted):
                     with _calls_lock:
                         _unavailable[name] = kind
-                retries = RATE_LIMIT_RETRIES if kind == "per_minute" else 1
-                wait = RATE_LIMIT_DEFAULT_WAIT if delay is None else delay
                 if (kind in ("daily", "auth", "overloaded", "other") or name in _unavailable
-                        or attempts >= retries or wait > RATE_LIMIT_MAX_WAIT):
+                        or lasted or wait > RATE_LIMIT_MAX_WAIT):
                     if log:
                         log(f"{shown} failed ({_error_label(error)}) {took}, next model")
                     raise
-                attempts += 1
+                waited += wait
                 with _calls_lock:
                     _calls[f"{name} waited"] += 1
                 if log:
