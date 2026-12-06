@@ -1,16 +1,39 @@
-"""user_config.toml: loading, and a clear message for each problem."""
+"""settings.toml and criteria.toml (and the former user_config.toml alone): loading, and a clear message for
+each problem, under the name of its file."""
+from pathlib import Path
+
 import pytest
 
 from job_watch import paths, user_settings
-from job_watch.user_settings import load_user_config, parse
+from job_watch.user_settings import config_files, load_user_config, parse, parse_files
 
-EXAMPLE = user_settings.EXAMPLE_PATH.read_text(encoding="utf-8")
+SETTINGS = user_settings.SETTINGS_EXAMPLE.read_text(encoding="utf-8")
+CRITERIA = user_settings.CRITERIA_EXAMPLE.read_text(encoding="utf-8")
+# The example of the former single file (v3.4), as users copied it
+OLD = (Path(__file__).parent / "fixtures" / "user_config_v3.4.toml").read_text(encoding="utf-8")
 
 
-def test_the_example_is_valid_and_shipped_with_the_package():
-    user, settings = parse(EXAMPLE)
-    assert user.letter.language == "fr" and user.tools.typst == "typst" and settings.criteria
-    assert user_settings.EXAMPLE_PATH.is_relative_to(paths.EXAMPLES_DIR)
+def settings(text: str = SETTINGS, criteria: str = CRITERIA):
+    return parse_files(text, criteria)[0]
+
+
+def test_the_examples_are_valid_and_shipped_with_the_package():
+    user, found = parse_files(SETTINGS, CRITERIA)
+    assert user.letter.language == "fr" and user.tools.typst == "typst" and found.criteria
+    assert user_settings.SETTINGS_EXAMPLE.is_relative_to(paths.EXAMPLES_DIR)
+    assert user_settings.CRITERIA_EXAMPLE.is_relative_to(paths.EXAMPLES_DIR)
+
+
+def test_the_two_examples_hold_the_same_values_as_the_former_one():
+    old_user, old_found = parse(OLD)
+    new_user, new_found = parse_files(SETTINGS, CRITERIA)
+    assert new_user.model_dump() == old_user.model_dump() and new_found == old_found
+
+
+def test_the_simple_settings_come_first_in_settings_toml():
+    keys = [line.split()[0] for line in SETTINGS.splitlines() if line and not line.startswith(("#", " "))]
+    assert keys[:4] == ["min_score", "max_display", "[local_models]", "default"]
+    assert "[[criteria]]" not in SETTINGS and "min_score" not in CRITERIA
 
 
 SECTION = '[local_models]\ndefault = "gemma4:12b"\n'
@@ -18,9 +41,9 @@ SECTION = '[local_models]\ndefault = "gemma4:12b"\n'
 
 def test_one_local_model_does_every_task_unless_a_task_has_its_own():
     def models(section):
-        found = parse(EXAMPLE.replace(SECTION, section))[0].local_models
+        found = settings(SETTINGS.replace(SECTION, section)).local_models
         return found.model("match"), found.model("letter")
-    assert SECTION in EXAMPLE
+    assert SECTION in SETTINGS
     assert models(SECTION) == models("") == ("gemma4:12b", "gemma4:12b")                # optional, the same default
     assert models('[local_models]\ndefault = "qwen3:8b"\n') == ("qwen3:8b", "qwen3:8b")     # one setting is enough
     assert models('[local_models]\ndefault = "a:1b"\nletter = "b:1b"\n') == ("a:1b", "b:1b")
@@ -28,29 +51,29 @@ def test_one_local_model_does_every_task_unless_a_task_has_its_own():
 
 
 LABELS = "[match_labels]\napply_min = 70\nunknown_max = 0.25\n"
-LEVELS = EXAMPLE[EXAMPLE.index("[match_levels]"):EXAMPLE.index('"léger" = 0.6\n') + len('"léger" = 0.6\n')]
+LEVELS = SETTINGS[SETTINGS.index("[match_levels]"):SETTINGS.index('"léger" = 0.6\n') + len('"léger" = 0.6\n')]
 
 
 def test_the_thresholds_of_the_labels_are_optional_and_checked():
-    assert LABELS in EXAMPLE
-    labels = parse(EXAMPLE.replace(LABELS, ""))[0].match_labels
+    assert LABELS in SETTINGS
+    labels = settings(SETTINGS.replace(LABELS, "")).match_labels
     assert (labels.apply_min, labels.unknown_max) == (70, 0.25)
-    assert parse(EXAMPLE.replace(LABELS, "[match_labels]\napply_min = 62.5\n"))[0].match_labels.apply_min == 62.5
+    assert settings(SETTINGS.replace(LABELS, "[match_labels]\napply_min = 62.5\n")).match_labels.apply_min == 62.5
     with pytest.raises(SystemExit, match="match_labels.apply_min"):
-        parse(EXAMPLE.replace(LABELS, "[match_labels]\napply_min = 120\n"))
+        settings(SETTINGS.replace(LABELS, "[match_labels]\napply_min = 120\n"))
     with pytest.raises(SystemExit, match="match_labels.unknown_max"):
-        parse(EXAMPLE.replace(LABELS, "[match_labels]\nunknown_max = 2\n"))
+        settings(SETTINGS.replace(LABELS, "[match_labels]\nunknown_max = 2\n"))
 
 
 def test_the_values_of_the_level_tags_are_optional_and_checked():
-    defaults = parse(EXAMPLE)[0].match_levels
-    assert defaults == user_settings.LEVEL_VALUES and parse(EXAMPLE.replace(LEVELS, ""))[0].match_levels == defaults
-    changed = parse(EXAMPLE.replace(LEVELS, "[match_levels]\nProjet = 1\n"))[0].match_levels
+    defaults = settings().match_levels
+    assert defaults == user_settings.LEVEL_VALUES and settings(SETTINGS.replace(LEVELS, "")).match_levels == defaults
+    changed = settings(SETTINGS.replace(LEVELS, "[match_levels]\nProjet = 1\n")).match_levels
     assert changed == {**defaults, "Projet": 1.0}                                 # the others by default
     with pytest.raises(SystemExit, match="unknown level Projets"):
-        parse(EXAMPLE.replace(LEVELS, "[match_levels]\nProjets = 1\n"))
+        settings(SETTINGS.replace(LEVELS, "[match_levels]\nProjets = 1\n"))
     with pytest.raises(SystemExit, match="Pro: a number from 0 to 1"):
-        parse(EXAMPLE.replace(LEVELS, "[match_levels]\nPro = 2\n"))
+        settings(SETTINGS.replace(LEVELS, "[match_levels]\nPro = 2\n"))
 
 
 def test_the_level_tags_of_the_settings_are_those_of_the_profile_format():
@@ -58,17 +81,44 @@ def test_the_level_tags_of_the_settings_are_those_of_the_profile_format():
     assert list(user_settings.LEVEL_VALUES) == [*TAGS, "ancien", "léger"]
 
 
-@pytest.mark.parametrize("change, expected", [
-    (lambda t: t.replace(SECTION, '[local_models]\ndefault = ""\n'), "- local_models.default: "),
-    (lambda t: t.replace("min_score = 20", "min_scor = 20"), "- min_score: missing key"),
-    (lambda t: t.replace('language = "fr"', 'langage = "fr"'), "- letter.langage: unknown key (typo?)"),
-    (lambda t: t.replace("min_score = 20", "min_score = "), "Invalid user_config.toml: "),
-    (lambda t: t.replace('label = "abroad"', 'label = "' + "x" * 51 + '"'), "- criteria[0] ("),
+@pytest.mark.parametrize("change_settings, change_criteria, expected", [
+    (lambda t: t.replace(SECTION, '[local_models]\ndefault = ""\n'), None, "Invalid settings.toml:\n- local_models.default: "),
+    (lambda t: t.replace("min_score = 20", "min_scor = 20"), None, "- min_score: missing key"),
+    (lambda t: t.replace('language = "fr"', 'langage = "fr"'), None, "- letter.langage: unknown key (typo?)"),
+    (lambda t: t.replace("min_score = 20", "min_score = "), None, "Invalid settings.toml: "),
+    (None, lambda t: t.replace('label = "abroad"', 'label = "' + "x" * 51 + '"'), "Invalid criteria.toml:\n- criteria[0] ("),
+    (None, lambda t: t.replace("[[rss_feeds]]", "[[rss_feed]]"), "Invalid criteria.toml:\n- rss_feed: unknown key"),
+    (None, lambda t: t.replace("kept_domains =", "kept_domain ="), "- kept_domains: missing key"),
 ])
-def test_a_problem_in_the_file_is_named(change, expected):
+def test_a_problem_is_named_under_its_file(change_settings, change_criteria, expected):
     with pytest.raises(SystemExit) as raised:
-        parse(change(EXAMPLE))
-    assert str(raised.value).startswith("Invalid user_config.toml") and expected in str(raised.value)
+        parse_files((change_settings or str)(SETTINGS), (change_criteria or str)(CRITERIA))
+    assert expected in str(raised.value)
+
+
+def test_a_problem_in_each_file_is_named_under_each_one():
+    with pytest.raises(SystemExit) as raised:
+        parse_files(SETTINGS.replace("min_score = 20", 'min_score = "high"'), CRITERIA.replace("profile =", "profil ="))
+    message = str(raised.value)
+    assert "Invalid settings.toml:\n- min_score: " in message and "Invalid criteria.toml:\n- profile: missing key\n- profil: unknown key" in message
+
+
+def test_a_key_in_the_other_file_says_where_it_belongs():
+    with pytest.raises(SystemExit, match="Invalid settings.toml:\n- kept_domains: belongs in criteria.toml"):
+        parse_files('kept_domains = ["Other"]\n' + SETTINGS, CRITERIA.replace('kept_domains = ["Technology/IT", "Other"]', ""))
+    with pytest.raises(SystemExit, match="Invalid criteria.toml:\n- tools: belongs in settings.toml"):
+        parse_files(SETTINGS.replace('[tools]\ntypst = "typst"\n', ""), CRITERIA + '\n[tools]\ntypst = "typst"\n')
+
+
+def test_the_former_single_file_is_named_in_its_problems():
+    with pytest.raises(SystemExit, match="Invalid user_config.toml:\n- min_score: missing key"):
+        parse(OLD.replace("min_score = 20", ""))
+
+
+def write(home: Path, **files: str) -> None:
+    home.mkdir(exist_ok=True)
+    for name, text in files.items():
+        (home / f"{name}.toml").write_text(text, encoding="utf-8")
 
 
 def test_a_missing_folder_or_file_says_to_run_init(tmp_path):
@@ -76,7 +126,21 @@ def test_a_missing_folder_or_file_says_to_run_init(tmp_path):
     with pytest.raises(SystemExit, match="No job-watch folder yet .*: run `job-watch init` to create it"):
         load_user_config(home)
     home.mkdir()
-    with pytest.raises(SystemExit, match="Missing .*user_config.toml: run `job-watch init` .*never overwrites"):
+    with pytest.raises(SystemExit, match="Missing .*settings.toml and .*criteria.toml: run `job-watch init` .*never overwrites"):
         load_user_config(home)
-    (home / "user_config.toml").write_text(EXAMPLE.replace("min_score = 20", "min_score = 25"), encoding="utf-8")
+    write(home, settings=SETTINGS.replace("min_score = 20", "min_score = 25"))
+    with pytest.raises(SystemExit, match="Missing [^ ]*criteria.toml: run `job-watch init`"):
+        load_user_config(home)
+    write(home, criteria=CRITERIA)
     assert load_user_config(home)[0].min_score == 25
+
+
+def test_the_former_file_is_read_while_it_is_alone(tmp_path):
+    home = tmp_path / "job-watch"
+    write(home, user_config=OLD.replace("min_score = 20", "min_score = 30"))
+    assert config_files(home) == [home / "user_config.toml"]
+    assert load_user_config(home)[0].min_score == 30
+    write(home, settings=SETTINGS)                                      # the new files win, even one of them
+    assert config_files(home) == [home / "settings.toml", home / "criteria.toml"]
+    with pytest.raises(SystemExit, match="Missing [^ ]*criteria.toml"):
+        load_user_config(home)

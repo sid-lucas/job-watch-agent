@@ -1,0 +1,112 @@
+# job-watch criteria: what you look for and where. How the app behaves is in settings.toml.
+# Read at startup and checked: a problem stops the program with one line per problem. Restart the app after a change.
+
+# Short text about you, given to the LLM as context when it answers the criteria. It is sent to
+# cloud models: keep it short and never put personal documents (CV, letters) in it.
+profile = "Recent graduate in computer science, looking for an entry-level IT job."
+
+# Domains of the triage kept (the others are set aside before any page is opened). Known domains:
+# "Technology/IT", "Engineering & R&D (non-IT)", "Finance, banking & accounting",
+# "Sales, marketing & communication", "HR, legal & administration", "Operations, production & logistics",
+# "Healthcare & humanitarian", "Security & safety (physical)", "Education & training", "Other".
+# Keep "Other" (the title gives no clue): an offer is never set aside on what is not known.
+kept_domains = ["Technology/IT", "Other"]
+
+# RSS feeds of job offers. triage: the domain triage runs on their new offers (one cheap LLM call per
+# batch); false for a feed that only lists jobs of the kept domains (an IT job board): the criteria decide.
+# The feed format read is the one of swissdevjobs.ch ("Position @ Company [Salary]" titles).
+[[rss_feeds]]
+name = "swissdevjobs"
+url = "https://swissdevjobs.ch/rss"
+triage = false
+
+# Questions answered by the LLM for each offer: yes, no or unknown, with a quote of the ad as evidence
+# (a "yes" whose quote is not found in the ad counts as unknown). Each one has either reject = true
+# (a "yes" rejects the offer) or points = N. Criteria sharing a group are exclusive: only the best
+# "yes" of the group counts. absence = true: the answer is the absence of something in the ad, so a
+# "yes" needs no quote; it counts only when the full ad was read. Unknown never rejects, never gives points.
+# Write every instruction in the question itself: comments are never sent to the LLM.
+# label (optional, at most 50 characters): the short name shown with the reasons, instead of the question.
+[[criteria]]
+ask = "Is the main workplace outside Switzerland?"
+reject = true
+label = "abroad"
+
+[[criteria]]
+ask = "Is it a senior, lead or principal position?"
+reject = true
+label = "senior"
+
+[[criteria]]
+ask = "Is the job about cybersecurity?"
+points = 30
+group = "job type"
+label = "security"
+
+[[criteria]]
+ask = "Is the job about software development?"
+points = 20
+group = "job type"
+label = "software"
+
+[[criteria]]
+ask = "Is the position explicitly junior, graduate or entry-level?"
+points = 20
+label = "entry level"
+
+[[criteria]]
+ask = "Does the full ad mention no experience requirement at all?"
+points = 10
+absence = true
+label = "no experience asked"
+
+[[criteria]]
+ask = "Is the main workplace in Geneva or Lausanne?"
+points = 15
+label = "Geneva or Lausanne"
+
+[[criteria]]
+ask = "Is it an internship?"
+points = -10
+label = "internship"
+
+# Criteria checked by code, without any LLM: "company_tier" (the company, or one of its aliases, is a
+# company of that tier below; whole names, case-insensitive) and "posted_older_than_days".
+# Same reject / points / group keys as the criteria.
+[[code_criteria]]
+type = "company_tier"
+tier = "top"
+points = 20
+group = "company"
+
+[[code_criteria]]
+type = "company_tier"
+tier = "good"
+points = 10
+group = "company"
+
+[[code_criteria]]
+type = "posted_older_than_days"
+days = 30
+points = -5
+
+# Target companies: their career sites are read (registry). For each one, all optional:
+#   tier: a name used by the "company_tier" code criteria above (e.g. "top", "good");
+#   aliases: other names of the same company (matched as the company);
+#   context: a few words for the page judge, when the name is shared with other organisations;
+#   address: its postal address, one line each, under its name in the cover letter;
+#   employer_phrase: how the cover letter names it, by letter language ("votre entreprise" if absent).
+[companies."Example Bank"]
+tier = "top"
+aliases = ["Example Bank SA"]
+address = ["Rue Exemple 1", "1204 Genève"]
+employer_phrase = { fr = "votre banque" }
+
+[companies."Example Security Company"]
+tier = "top"
+
+[companies."Example Consulting"]
+tier = "good"
+
+[companies."Example Group"]
+context = "Swiss holding of watch brands"

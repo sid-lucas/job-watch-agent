@@ -19,7 +19,7 @@ from job_watch.offers.criteria import DOMAINS
 from job_watch.list_agent.tools import _untrusted
 from job_watch.llm import call_with_retry, decision_models, is_local, local_decides, structured_llm
 
-# Domains: closed list of offers/criteria.py (kept_domains in user_config.toml chooses among them)
+# Domains: closed list of offers/criteria.py (kept_domains in criteria.toml chooses among them)
 Domain = Literal[*DOMAINS]
 MAX_REASON_CHARS = 200
 

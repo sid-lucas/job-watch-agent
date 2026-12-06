@@ -1,5 +1,5 @@
 """Where job-watch keeps the files of its user: one folder, ~/job-watch/ by default, or $JOB_WATCH_HOME
-(to try an empty folder, or a test one). It holds user_config.toml, .env (API keys), data/ (databases,
+(to try an empty folder, or a test one). It holds settings.toml and criteria.toml (settings), .env (API keys), data/ (databases,
 registry, personal files) and logs/ (run journal); job-watch init creates it.
 
 ~/job-watch/ is a visible folder on purpose: the Typst snap reads and writes only non-hidden folders of
@@ -19,7 +19,9 @@ def home() -> Path:
 
 
 HOME = home()
-USER_CONFIG_PATH = HOME / "user_config.toml"
+SETTINGS_PATH = HOME / "settings.toml"
+CRITERIA_PATH = HOME / "criteria.toml"
+OLD_CONFIG_PATH = HOME / "user_config.toml"     # the former single file, read while it is alone
 ENV_FILE = HOME / ".env"
 DATA_DIR = HOME / "data"
 LOG_DIR = HOME / "logs"

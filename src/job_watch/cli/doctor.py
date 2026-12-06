@@ -43,13 +43,20 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="job-watch doctor", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.parse_args(argv)
-    ready = paths.HOME.is_dir() and paths.USER_CONFIG_PATH.exists()
+    from job_watch.user_settings import config_files
+    files = config_files(paths.HOME)
+    ready = paths.HOME.is_dir() and all(path.exists() for path in files)
     print(line(ready, "job-watch folder", paths.shown(paths.HOME), "" if ready else "run: job-watch init"))
     if not ready:
         raise SystemExit(1)
     from job_watch.llm import measured_local_models
     from job_watch import checks                # reads and checks the settings (a problem stops here)
-    print(line(True, "Settings", paths.shown(paths.USER_CONFIG_PATH)))
+    if len(files) == 1:                         # the former single file
+        print(line(False, "Settings", f"{paths.shown(files[0])} (former single file, read until the next "
+                   "version)", "run: job-watch init (splits it into settings.toml and criteria.toml, keeps a copy)",
+                   optional=True))
+    else:
+        print(line(True, "Settings", ", ".join(paths.shown(path) for path in files)))
     show_profile()
     found = checks.run(checks.all_names())
     for name, check in found.items():

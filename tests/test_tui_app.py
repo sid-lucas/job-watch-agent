@@ -620,14 +620,15 @@ def test_times_have_their_unit_and_are_never_cut():
 
 
 def test_palette_opens_the_files_edited_by_hand_in_the_editor(databases, monkeypatch, tmp_path):
-    """Five commands; a missing file, no editor, a task running and a terminal that cannot hand over are
+    """Six commands; a missing file, no editor, a task running and a terminal that cannot hand over are
     said clearly; else the editor gets the path (the app suspended), the file is never read."""
     import contextlib
     from job_watch.tui import editor as app_module
     from textual.app import SuspendNotSupported
     from job_watch.application.files import editable_files
     names = [f.name for f in editable_files()]
-    assert names == ["Edit settings", "Edit profile", "Edit catalog", "Edit CV template", "Edit letter template"]
+    assert names == ["Edit settings", "Edit criteria", "Edit profile", "Edit catalog", "Edit CV template",
+                     "Edit letter template"]
     profile = tmp_path / "profile.md"
     profile.write_text("never read by the app", encoding="utf-8")
     runs_ = []
@@ -639,7 +640,7 @@ def test_palette_opens_the_files_edited_by_hand_in_the_editor(databases, monkeyp
         app = JobWatchApp()
         async with app.run_test(size=(140, 40)) as pilot:
             titles = [c.title for c in app.get_system_commands(app.screen)]
-            assert {"Edit settings (user_config.toml)", "Edit profile (profile_example.md)",
+            assert {"Edit settings (settings.toml)", "Edit criteria (criteria.toml)", "Edit profile (profile_example.md)",
                     "Edit CV template (CV.typ)"} <= set(titles)
 
             async def said():

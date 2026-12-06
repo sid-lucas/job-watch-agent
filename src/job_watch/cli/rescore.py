@@ -1,4 +1,4 @@
-"""Compute rejections and scores again from the stored criteria answers (user_config.toml), no LLM call.
+"""Compute rejections and scores again from the stored criteria answers (criteria.toml), no LLM call.
 
 With --ask, offers without answers to the current questions (a question changed or added, or
 stored before the criteria) are asked again: one LLM call each, on the stored text.

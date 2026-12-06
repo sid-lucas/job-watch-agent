@@ -23,7 +23,7 @@ career sites + RSS -> collect -> score -> match -> CV and letter -> human review
 
 - The LLM only acts through tools, and the limits are in the code: allowed domains, robots.txt, step budgets, no clicks on apply or login buttons, every output validated.
 - Web pages are treated as data, never as instructions. A local trap site tests this.
-- Personal files (profile, catalog, CV, letters) are only read by local models (Ollama). Gemini gets public data (ads, job lists), plus the criteria and the short `profile` text of `user_config.toml`.
+- Personal files (profile, catalog, CV, letters) are only read by local models (Ollama). Gemini gets public data (ads, job lists), plus the criteria and the short `profile` text of `criteria.toml`.
 - No keys or personal files in the repository: they live in `~/job-watch/`.
 
 ## Install
@@ -38,7 +38,7 @@ job-watch setup-browser
 
 `init` creates `~/job-watch/` with example files to fill in. API keys go in `~/job-watch/.env`.
 
-Choose a local model with reasoning ("thinking") that fits the memory of the graphics card, download it with `ollama pull`, and set it in `~/job-watch/user_config.toml`:
+Choose a local model with reasoning ("thinking") that fits the memory of the graphics card, download it with `ollama pull`, and set it in `~/job-watch/settings.toml`:
 
 ```toml
 [local_models]
@@ -53,7 +53,10 @@ If Ollama does not run at its default address, set `OLLAMA_HOST` in `~/job-watch
 
 Files to fill in, all in `~/job-watch/`:
 
-- `user_config.toml`: general settings, criteria, RSS feeds, local model.
+- `settings.toml`: general settings (minimum score, local model, labels, letter).
+- `criteria.toml`: what to look for (criteria, RSS feeds, companies).
+
+A former `user_config.toml` is split into these two files by `job-watch init` (a copy is kept).
 - `data/personal/profile.md`: the profile, used for the match. The more precise it is, the better the match. Keep the sections of the example.
 - `data/personal/catalog.md`: projects, skills and sentences, used to generate the CV and the letter.
 - `data/personal/templates/`: the CV and letter templates, in Typst. Keep the format of the examples, including the `{{...}}` tags.

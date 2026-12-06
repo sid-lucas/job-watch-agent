@@ -73,7 +73,7 @@ def ollama_checks(names: list[str]) -> list[Check]:
     for name in names:
         if runs_in_the_cloud("ollama", name):       # pulling it would not help: it is refused
             checks.append(Check(name=name, ok=False, detail="an Ollama cloud model, refused",
-                                fix="choose a local model in user_config.toml, [local_models]"))
+                                fix="choose a local model in settings.toml, [local_models]"))
             continue
         found = name in installed or f"{name}:latest" in installed
         checks.append(Check(name=name, ok=found, detail="installed" if found else "not installed",
@@ -87,7 +87,7 @@ def typst() -> Check:
         return Check(name="Typst", ok=True, detail=paths.shown(Path(found)))
     return Check(name="Typst", ok=False, detail=f"{config.TYPST_BIN!r} not found",
                  fix="install the Typst CLI (https://typst.app, e.g. snap install typst), or set [tools] typst in "
-                     "user_config.toml")
+                     "settings.toml")
 
 
 def key(which: str) -> Check:

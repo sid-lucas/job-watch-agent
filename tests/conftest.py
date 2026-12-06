@@ -20,9 +20,12 @@ from job_watch import paths
 _SESSION_DIR = Path(tempfile.mkdtemp(prefix="job-watch-tests-"))
 _HOME = _SESSION_DIR / "home"
 _HOME.mkdir()
-shutil.copyfile(paths.EXAMPLES_DIR / "user_config.example.toml", _HOME / "user_config.toml")
+for _name in ("settings", "criteria"):
+    shutil.copyfile(paths.EXAMPLES_DIR / f"{_name}.example.toml", _HOME / f"{_name}.toml")
 os.environ[paths.ENV_HOME] = str(_HOME)
-paths.HOME, paths.USER_CONFIG_PATH, paths.ENV_FILE = _HOME, _HOME / "user_config.toml", _HOME / ".env"
+paths.HOME, paths.ENV_FILE = _HOME, _HOME / ".env"
+paths.SETTINGS_PATH, paths.CRITERIA_PATH = _HOME / "settings.toml", _HOME / "criteria.toml"
+paths.OLD_CONFIG_PATH = _HOME / "user_config.toml"
 paths.DATA_DIR, paths.LOG_DIR = _HOME / "data", _HOME / "logs"
 
 from job_watch import config, quota, report  # noqa: E402

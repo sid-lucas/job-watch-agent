@@ -1,5 +1,5 @@
 """The label of a matched offer, shown before its percent: what to do with it, decided in code from the
-score of the matching (compare.py) and the settings of the user (user_config.toml, [match_labels]).
+score of the matching (compare.py) and the settings of the user (settings.toml, [match_labels]).
 
 - Not eligible: a condition of the ad that the profile certainly fails (eligibility.py: the facts of the
   profile against the conditions of the ad), whatever the percent;

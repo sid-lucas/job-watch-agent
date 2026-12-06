@@ -45,7 +45,7 @@ def edit_file(app: App, path: Path, help_text: str) -> None:
         return
     if done.returncode:
         app.notify(f"The editor ended with code {done.returncode}: {shown}", severity="warning", timeout=6)
-    elif path == config.USER_CONFIG_PATH:
+    elif path in config.CONFIG_FILES:
         app.notify("Settings saved? Restart the app to use them.", timeout=6)
     else:
         app.notify(f"Done: {shown}. Used from the next run.", timeout=4)

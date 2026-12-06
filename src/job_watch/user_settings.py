@@ -1,6 +1,10 @@
-"""Personal settings of the user: user_config.toml in the job-watch folder (paths.py; template:
-examples/user_config.example.toml in the package), read once at startup and validated; a problem stops
-the program with one line per problem. A missing folder or file says to run job-watch init.
+"""Personal settings of the user, in the job-watch folder (paths.py): settings.toml (how the app behaves)
+and criteria.toml (what the user looks for: criteria, RSS feeds, companies); templates in examples/ of the
+package. Read once at startup and validated; a problem stops the program with one line per problem, under
+the name of its file. A missing folder or file says to run job-watch init.
+
+The former single file, user_config.toml, is still read when it is there alone (job-watch doctor warns;
+job-watch init splits it: settings_split.py).
 """
 import tomllib
 from pathlib import Path
@@ -9,9 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from job_watch import paths
 from job_watch.offers.criteria import Settings, load_settings
+from job_watch.settings_split import CRITERIA_NAME, OLD_NAME, SETTINGS_NAME, file_of
 
-FILE_NAME = paths.USER_CONFIG_PATH.name
-EXAMPLE_PATH = paths.EXAMPLES_DIR / "user_config.example.toml"
+SETTINGS_EXAMPLE = paths.EXAMPLES_DIR / "settings.example.toml"
+CRITERIA_EXAMPLE = paths.EXAMPLES_DIR / "criteria.example.toml"
 
 
 class LetterSettings(BaseModel):
@@ -89,35 +94,67 @@ class UserConfig(BaseModel):
     local_models: LocalModelSettings = LocalModelSettings()
 
 
-def parse(text: str, name: str = FILE_NAME) -> tuple[UserConfig, Settings]:
-    """The settings of a TOML text, validated; SystemExit with one line per problem."""
+def _read(text: str, name: str) -> dict:
     try:
-        raw = tomllib.loads(text)
+        return tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise SystemExit(f"Invalid {name}: {error}") from None
+
+
+def _validate(raw: dict, where) -> tuple[UserConfig, Settings]:
+    """The settings of the values of every file (where: the file name of a top-level key); SystemExit
+    with one line per problem, under the name of its file."""
+    problems: dict[str, list[str]] = {}
     try:
         user = UserConfig.model_validate(raw)
     except ValidationError as error:
-        lines = []
         for problem in error.errors():
-            where = ".".join(str(part) for part in problem["loc"])
+            where_ = ".".join(str(part) for part in problem["loc"])
             message = {"extra_forbidden": "unknown key (typo?)", "missing": "missing key"}.get(
                 problem["type"], problem["msg"].removeprefix("Value error, "))
-            lines.append(f"- {where}: {message}")
-        raise SystemExit(f"Invalid {name}:\n" + "\n".join(lines)) from None
+            problems.setdefault(where(str(problem["loc"][0])), []).append(f"- {where_}: {message}")
+        raise SystemExit("\n".join(f"Invalid {name}:\n" + "\n".join(lines) for name, lines in problems.items())) from None
     settings = load_settings(user.profile, user.criteria, user.code_criteria, user.kept_domains, user.rss_feeds,
-                             user.companies, file_name=name)
+                             user.companies, file_name=where("criteria"))
     return user, settings
 
 
+def parse(text: str, name: str = OLD_NAME) -> tuple[UserConfig, Settings]:
+    """The settings of one TOML text holding every key (the former user_config.toml); SystemExit with one
+    line per problem."""
+    return _validate(_read(text, name), lambda _key: name)
+
+
+def parse_files(settings_text: str, criteria_text: str) -> tuple[UserConfig, Settings]:
+    """The settings of settings.toml and criteria.toml; a key in the other file is named with its place."""
+    settings, criteria = _read(settings_text, SETTINGS_NAME), _read(criteria_text, CRITERIA_NAME)
+    origin = {key: name for name, raw in ((SETTINGS_NAME, settings), (CRITERIA_NAME, criteria)) for key in raw}
+    misplaced = [(name, key) for key, name in origin.items() if key in UserConfig.model_fields and file_of(key) != name]
+    if misplaced:
+        raise SystemExit("\n".join(f"Invalid {name}:\n- {key}: belongs in {file_of(key)}" for name, key in misplaced))
+    # A problem under the file its key comes from (a missing key: the file it belongs to)
+    return _validate({**settings, **criteria}, lambda key: origin.get(key, file_of(key)))
+
+
+def config_files(home: Path) -> list[Path]:
+    """The files of the settings: settings.toml and criteria.toml, or the former user_config.toml when it
+    is there alone (read for one more version)."""
+    old = home / OLD_NAME
+    new = [home / SETTINGS_NAME, home / CRITERIA_NAME]
+    return [old] if old.exists() and not any(path.exists() for path in new) else new
+
+
 def load_user_config(home: Path | None = None) -> tuple[UserConfig, Settings]:
-    """The settings of user_config.toml in the job-watch folder (paths.HOME by default)."""
+    """The settings of the files of the job-watch folder (paths.HOME by default)."""
     home = paths.HOME if home is None else home
     if not home.is_dir():
         raise SystemExit(f"No job-watch folder yet ({paths.shown(home)}): run `job-watch init` to create it, "
                          f"then fill in your settings (or set {paths.ENV_HOME} to another folder).")
-    path = home / FILE_NAME
-    if not path.exists():
-        raise SystemExit(f"Missing {paths.shown(path)}: run `job-watch init` (it adds what is missing and never "
+    files = config_files(home)
+    missing = [paths.shown(path) for path in files if not path.exists()]
+    if missing:
+        raise SystemExit(f"Missing {' and '.join(missing)}: run `job-watch init` (it adds what is missing and never "
                          f"overwrites a file).")
-    return parse(path.read_text(encoding="utf-8"), path.name)
+    if len(files) == 1:
+        return parse(files[0].read_text(encoding="utf-8"), files[0].name)
+    return parse_files(*(path.read_text(encoding="utf-8") for path in files))

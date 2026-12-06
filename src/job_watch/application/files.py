@@ -18,9 +18,16 @@ class EditableFile(BaseModel):
 def editable_files() -> list[EditableFile]:
     template = (letter_template_path(LANGUAGES[config.LETTER_LANGUAGE]) if config.LETTER_LANGUAGE in LANGUAGES
                 else config.TEMPLATES_DIR / "LETTER.typ")
+    if len(config.CONFIG_FILES) == 1:          # the former single file, user_config.toml
+        settings = [EditableFile(name="Edit settings", path=config.CONFIG_FILES[0],
+                                 help="Personal settings (former single file). Split it: job-watch init")]
+    else:
+        settings = [EditableFile(name="Edit settings", path=config.CONFIG_FILES[0],
+                                 help="Settings: score, local model, labels, letter. Start: job-watch init"),
+                    EditableFile(name="Edit criteria", path=config.CONFIG_FILES[1],
+                                 help="What you look for: criteria, RSS feeds, companies. Start: job-watch init")]
     return [
-        EditableFile(name="Edit settings", path=config.USER_CONFIG_PATH,
-                     help="Personal settings: RSS feeds, criteria, companies, letter. Start: job-watch init"),
+        *settings,
         EditableFile(name="Edit profile", path=config.PROFILE_PATH,
                      help="Your profile, compared with the ads (local models only)"),
         EditableFile(name="Edit catalog", path=config.CATALOG_PATH,

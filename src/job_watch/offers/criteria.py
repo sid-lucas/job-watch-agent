@@ -1,4 +1,4 @@
-"""Criteria of the user (user_config.toml): plain questions answered by the LLM, and generic checks done by code.
+"""Criteria of the user (criteria.toml): plain questions answered by the LLM, and generic checks done by code.
 
     {"ask": "Is the job located outside Switzerland?", "reject": True}
     {"ask": "Is the job in Geneva?", "points": 15, "group": "location"}
@@ -28,7 +28,7 @@ MAX_LABEL_CHARS = 50        # name of a criterion in the reasons shown
 MAX_EVIDENCE_CHARS = 150    # quote shown in a reason
 
 # Domains of the triage (offers/triage.py), a closed list with what the LLM is told about each one.
-# General, never the user's preferences: kept_domains in user_config.toml chooses among them.
+# General, never the user's preferences: kept_domains in criteria.toml chooses among them.
 
 # Domains (closed list) with what the LLM is told about each one
 DOMAINS = {
@@ -121,7 +121,7 @@ CodeCriterion = Annotated[CompanyTier | PostedOlderThan, Field(discriminator="ty
 CODE_TYPES = ("company_tier", "posted_older_than_days")
 
 class Company(BaseModel):
-    """One company of companies (user_config.toml): a target whose career site is read (registry)."""
+    """One company of companies (criteria.toml): a target whose career site is read (registry)."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     tier: str | None = Field(default=None, min_length=1)    # used by "company_tier" code criteria
     aliases: list[Annotated[str, Field(min_length=1)]] = []  # other names of the same company, searched once
@@ -141,7 +141,7 @@ class RssFeed(BaseModel):
 
 
 class Settings(BaseModel):
-    """profile, criteria, code_criteria, kept_domains, rss_feeds and companies of user_config.toml, validated together."""
+    """profile, criteria, code_criteria, kept_domains, rss_feeds and companies of criteria.toml, validated together."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     profile: str = Field(min_length=1, max_length=MAX_PROFILE_CHARS)
     criteria: list[Criterion] = Field(min_length=1)
@@ -231,7 +231,7 @@ def _where(location: tuple, raw: dict, file_name: str) -> str:
 
 
 def load_settings(profile, criteria, code_criteria, kept_domains, rss_feeds=(), companies=None,
-                  file_name: str = "user_config.toml") -> Settings:
+                  file_name: str = "criteria.toml") -> Settings:
     """Validate the settings; raise SystemExit with one clear line per problem."""
     raw = {"profile": profile, "criteria": criteria, "code_criteria": code_criteria, "kept_domains": kept_domains,
            "rss_feeds": list(rss_feeds) if isinstance(rss_feeds, (list, tuple)) else rss_feeds,

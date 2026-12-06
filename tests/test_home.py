@@ -20,19 +20,19 @@ def test_init_creates_the_folder_with_every_example_then_keeps_them(tmp_path, mo
     monkeypatch.setattr(paths, "HOME", home)
     init_command.main([])
     out = capsys.readouterr().out
-    assert "(created)" in out and "Fill in .env and user_config.toml" in out
+    assert "(created)" in out and "Fill in .env, settings.toml and criteria.toml" in out
     steps = [line.split()[1:3] for line in out.split("Next steps:")[1].strip().splitlines()]
     assert steps == [["job-watch", "setup-browser"], ["job-watch", "doctor"], ["job-watch", "open"]]
     for name, example, _purpose in init_command.FILES:
         assert (home / name).read_bytes() == (paths.EXAMPLES_DIR / example).read_bytes(), name
     assert (home / "data/personal/applications").is_dir() and (home / "logs").is_dir()
     assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
-    (home / "user_config.toml").write_text("mine", encoding="utf-8")
+    (home / "criteria.toml").write_text("mine", encoding="utf-8")
     (home / "data/personal/profile.md").unlink()
     init_command.main([])
     out = capsys.readouterr().out
-    assert (home / "user_config.toml").read_text(encoding="utf-8") == "mine"            # never overwritten
-    assert "kept     user_config.toml" in out and "created  data/personal/profile.md" in out
+    assert (home / "criteria.toml").read_text(encoding="utf-8") == "mine"               # never overwritten
+    assert "kept     criteria.toml" in out and "created  data/personal/profile.md" in out
 
 
 def test_init_reads_no_setting(tmp_path, monkeypatch):

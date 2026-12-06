@@ -5,8 +5,11 @@
 __pycache__/
 
 # The user's files live in ~/job-watch/ (job-watch init), never in the checkout; ignored in case a
-# JOB_WATCH_HOME points here (user_config.py: the former format of the settings)
+# JOB_WATCH_HOME points here (user_config.toml and user_config.py: the former formats of the settings)
+/settings.toml
+/criteria.toml
 user_config.toml
+/user_config.toml.bak*
 user_config.py
 .env
 data/

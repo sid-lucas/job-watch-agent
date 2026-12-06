@@ -1,0 +1,55 @@
+# job-watch settings: how the app behaves. What you look for (criteria, RSS feeds, companies) is in criteria.toml.
+# Read at startup and checked: a problem stops the program with one line per problem. Restart the app after a change.
+
+# Offers shown (Offers tab, job-watch collect): a score of at least this
+min_score = 20
+# Offers printed at most by job-watch collect
+max_display = 10
+
+# Local model (Ollama), the only one that reads your personal data: any model pulled with "ollama pull" that
+# supports reasoning ("thinking") and a context of 24576 tokens, e.g. "qwen3:8b" (lighter). job-watch doctor checks it.
+[local_models]
+default = "gemma4:12b"
+# match = "qwen3:8b"         # optional: another model for the matching and the CV
+# letter = "gemma4:12b"      # optional: another model for the cover letter
+
+# Label of a matched offer: Apply from apply_min percent (Long shot under it); Check when more than
+# unknown_max of its must requirements (soft skills apart) cannot be judged from your profile
+[match_labels]
+apply_min = 70
+unknown_max = 0.25
+
+# Cover letter: its language (supported: "fr"), and the tools it may only name when its sources name them
+# (tech_terms, and every word shaped like a tool name: PyTorch, AWS, S3), except term_exceptions
+[letter]
+language = "fr"
+tech_terms = [
+    "Python", "Java", "JavaScript", "TypeScript", "Rust", "Kotlin", "Scala", "Bash", "PowerShell", "Linux",
+    "Windows", "Docker", "Kubernetes", "Terraform", "Ansible", "Jenkins", "Git", "Kafka", "Spark", "React",
+    "Angular", "Django", "Flask", "Splunk", "Wazuh", "Suricata", "Elasticsearch", "Grafana", "Prometheus",
+    "Azure", "Oracle", "Salesforce", "Jira", "Wireshark", "Nmap", "Pandas", "TensorFlow", "PyTorch",
+]
+term_exceptions = ["IA", "AI", "IT", "CV", "RH", "HR", "SA", "AG", "CH", "PME"]
+
+# The Typst CLI that compiles the CV and the letter: a name on the PATH, or a path
+[tools]
+typst = "typst"
+
+# Value (0 to 1) of a requirement proved by a line of your profile, by the tag of that line or its mark
+# "(ancien)", "(léger)": the lowest counts; a skill or tool on a line without tag counts 0. Optional section.
+[match_levels]
+Pro = 1.0
+Projet = 0.8
+Labo = 0.6
+Cours = 0.5
+"En cours" = 0.5
+ancien = 0.6
+"léger" = 0.6
+
+# Sections of your profile (titles without number, accents or case) that may prove a requirement, by
+# category; a category not listed accepts every section; experience_years: a requirement with a number of years
+[match_sections]
+language = ["langues"]
+education = ["formation"]
+certification = ["resume"]
+experience_years = ["resume", "experience professionnelle"]

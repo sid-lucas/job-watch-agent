@@ -1,18 +1,20 @@
-"""Technical settings. Personal settings are in user_config.toml (see user_config.example.toml), read
+"""Technical settings. Personal settings are in settings.toml and criteria.toml (examples/ of the package), read
 here once and given under the same names as the technical ones (config.MIN_SCORE, config.SETTINGS...).
 Every file of the user is in the job-watch folder (paths.py: ~/job-watch/ or $JOB_WATCH_HOME)."""
 from dotenv import load_dotenv
 
-from job_watch.paths import DATA_DIR, ENV_FILE, EXAMPLES_DIR, HOME, LOG_DIR, USER_CONFIG_PATH  # noqa: F401
-from job_watch.user_settings import load_user_config
+from job_watch.paths import DATA_DIR, ENV_FILE, EXAMPLES_DIR, HOME, LOG_DIR  # noqa: F401
+from job_watch.user_settings import config_files, load_user_config
 
-# Personal settings, validated at startup (a problem stops the program with a clear message)
+# Personal settings, validated at startup (a problem stops the program with a clear message); CONFIG_FILES:
+# the files read (settings.toml and criteria.toml, or the former user_config.toml alone)
 USER, SETTINGS = load_user_config()
+CONFIG_FILES = config_files(HOME)
 # API keys: the .env of the job-watch folder only (never one found elsewhere); a variable already set
 # in the environment wins
 load_dotenv(ENV_FILE)
 MIN_SCORE, MAX_DISPLAY = USER.min_score, USER.max_display
-# Local models (user_config.toml, [local_models]: one default model, optionally another one per task):
+# Local models (settings.toml, [local_models]: one default model, optionally another one per task):
 # the matching, the CV and the local fallback of the chains on public data; the contribution of the letter
 LOCAL_MODEL, LETTER_LOCAL_MODEL = USER.local_models.model("match"), USER.local_models.model("letter")
 
@@ -125,7 +127,7 @@ MATCH_FORMAT_MAX_TOKENS = 3000      # call 2/2: the list in the schema
 # Comparison of the requirements with the profile (brick 2): one call per offer, reasoning on
 MATCH_COMPARE_TIMEOUT = 300
 MATCH_COMPARE_MAX_TOKENS = 10000
-# Sections of the profile that may prove a requirement, by category (user_config.toml, [match_sections])
+# Sections of the profile that may prove a requirement, by category (settings.toml, [match_sections])
 MATCH_SECTIONS = {category: tuple(sections) for category, sections in USER.match_sections.items()}
 # Match score (brick 3): sum(weight x value) / sum(weight), in percent
 MATCH_WEIGHTS = {"must": 2, "nice": 1, "soft_skill": 0.25}     # soft_skill: whatever its kind
@@ -134,13 +136,13 @@ MATCH_VALUES = {"covered": 1, "partial": 0.5, "missing": 0}     # unknown: left 
 # only"), the offer is left out of the best match of Home and sorted after the offers matched well
 MATCH_MIN_REQUIREMENTS = 3
 # Factor of a covered requirement by the level of the line that proves it: its tag, the lowest of its tag and
-# its marks "(ancien)", "(léger)" (user_config.toml, [match_levels]). A must proved by [Cours], [En cours],
+# its marks "(ancien)", "(léger)" (settings.toml, [match_levels]). A must proved by [Cours], [En cours],
 # "(ancien)" or "(léger)" is capped at partial. A line without any tag: 0 for a skill or a tool
 # (MATCH_UNTAGGED_CATEGORIES), 1.0 for the others (a degree, a language)
 MATCH_LEVEL_VALUES = USER.match_levels
 MATCH_UNTAGGED_CATEGORIES = ("skill", "tool")
 # Label of a matched offer (matching/labels.py): Apply from this percent; Check when more than this share of
-# the must requirements (soft skills apart) are unknown (user_config.toml, [match_labels])
+# the must requirements (soft skills apart) are unknown (settings.toml, [match_labels])
 MATCH_APPLY_MIN = USER.match_labels.apply_min
 MATCH_UNKNOWN_MAX = USER.match_labels.unknown_max
 
@@ -160,7 +162,7 @@ CV_CHOICE_MAX_TOKENS = 8000
 # Cover letter (brick 2). Its language: everything that depends on it (template name in TEMPLATES_DIR,
 # date, prompt, forbidden phrases, equivalent terms) is in application/letter_lang.py, one entry per
 # language. Supported: "fr".
-LETTER_LANGUAGE = USER.letter.language     # user_config.toml, [letter]
+LETTER_LANGUAGE = USER.letter.language     # settings.toml, [letter]
 # Which data goes where: the company paragraph and the growth sentence read the ad only (public
 # data): cloud first, local fallback. The contribution reads the catalog (personal data): local models
 # only, checked by llm.local_models() as MATCH_CHAIN (a cloud model stops the program).
@@ -204,11 +206,11 @@ LETTER_LOCAL_NUM_CTX = 8192
 LETTER_LOCAL_MAX_TOKENS = 3000          # generated at most by a call with reasoning
 LETTER_LOCAL_MAX_TOKENS_NO_THINK = 800  # by a call without reasoning
 LETTER_AD_MAX_CHARS = 12000     # text of the ad given to the models
-# No invention: the named tools of the letter (user_config.toml, [letter])
+# No invention: the named tools of the letter (settings.toml, [letter])
 LETTER_TECH_TERMS = USER.letter.tech_terms
 LETTER_TERM_EXCEPTIONS = USER.letter.term_exceptions
 # Typst CLI (a snap install reads and writes only non-hidden folders of the home directory)
-TYPST_BIN = USER.tools.typst     # user_config.toml, [tools]
+TYPST_BIN = USER.tools.typst     # settings.toml, [tools]
 TYPST_TIMEOUT = 120
 
 # Web access

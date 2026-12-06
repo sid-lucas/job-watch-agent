@@ -33,8 +33,9 @@ def test_valid_settings_are_loaded():
 
 
 def test_the_example_config_is_valid():
-    from job_watch.user_settings import parse
-    _user, settings = parse((config.EXAMPLES_DIR / "user_config.example.toml").read_text(encoding="utf-8"))
+    from job_watch.user_settings import parse_files
+    _user, settings = parse_files(*((config.EXAMPLES_DIR / f"{name}.example.toml").read_text(encoding="utf-8")
+                                    for name in ("settings", "criteria")))
     assert settings.rss_feeds and settings.tier_names("top")
 
 
@@ -51,7 +52,7 @@ def test_the_example_config_is_valid():
 ])
 def test_a_bad_criterion_is_named_in_the_error(criterion, expected):
     message = error(criteria=[criterion])
-    assert message.startswith("Invalid user_config.toml:") and expected in message
+    assert message.startswith("Invalid criteria.toml:") and expected in message
 
 
 def test_the_same_question_twice_is_refused():
