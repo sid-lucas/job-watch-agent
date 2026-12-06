@@ -1,0 +1,18 @@
+# List of organisations for: job-watch registry import FILE
+# One organisation per line: "Name", or "Name | URL of its job list".
+# Lines starting with # and empty lines are ignored. Every name and address below is fictitious.
+#
+# With a URL: robots.txt, then the page judge (about 1 Gemini call), no web search.
+# Without a URL: found by web search only with --search (at most 2 Serper requests, a few Gemini calls).
+
+# Banks
+Example Private Bank | https://careers.example-private-bank.example/jobs
+Example Cantonal Bank | https://www.example-cantonal-bank.example/en/careers/open-positions
+
+# International organisations
+Example Humanitarian Organisation | https://jobs.example-humanitarian.example/vacancies
+Example Research Laboratory
+
+# Watchmakers
+Example Watch Manufacture | https://www.example-watches.example/careers
+Example Watch Group
