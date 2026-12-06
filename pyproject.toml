@@ -47,8 +47,8 @@ Repository = "https://github.com/sid-lucas/job-watch-agent"
 where = ["src"]
 
 [tool.setuptools.package-data]
-# The examples copied for a new user: settings, profile, catalog, CV and letter templates
-job_watch = ["examples/*.toml", "examples/*.md", "examples/env.example", "examples/templates/*.typ"]
+# The examples copied for a new user: settings, profile, catalog, CV and letter templates, list of organisations
+job_watch = ["examples/*.toml", "examples/*.md", "examples/*.txt", "examples/env.example", "examples/templates/*.typ"]
 
 [tool.pytest.ini_options]
 # -n auto: in parallel (pytest-xdist); -n 0 for one process (a debugger, a single slow test)

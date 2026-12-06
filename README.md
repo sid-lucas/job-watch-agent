@@ -66,6 +66,8 @@ A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are 
 
 Every step is also available from the command line: `job-watch --help`.
 
+A list of companies is imported with `job-watch registry import FILE` (one per line, `Name` or `Name | URL`; `--dry-run` shows the cost first).
+
 ## Development
 
 ```bash

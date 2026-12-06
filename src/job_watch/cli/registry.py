@@ -1,14 +1,17 @@
 """The registry of the companies' job lists on the command line (the app adds companies with Collect, a).
 
     job-watch registry add "COMPANY" URL     # a known job list: robots.txt, then the page judge (1 LLM call)
+    job-watch registry import FILE [--dry-run] [--search]    # a list of organisations (cli/registry_import.py)
     job-watch registry show                  # status and job list of each company (read only)
 
 add makes no web search (no Serper credit): the page judge must confirm a job list owned by the company,
-otherwise nothing is written and the reason is printed.
+otherwise nothing is written and the reason is printed. import does the same for each line "Name | URL" of
+a file, and finds the lines "Name" by web search with --search only; it resumes where it stopped.
 """
 import argparse
 
 from job_watch import checks
+from job_watch.cli import registry_import
 from job_watch.registry.add import check_known_list
 from job_watch.registry.store import load_registry, save_registry
 
@@ -45,9 +48,15 @@ def main(argv: list[str] | None = None) -> None:
     adding = commands.add_parser("add", help="add a company from a known job list URL (page judge, no web search)")
     adding.add_argument("company", help="name of the company, as it will appear in the registry")
     adding.add_argument("url", help="URL of its job list")
+    importing = commands.add_parser("import", help="import a list of organisations (Name or Name | URL per line)",
+                                    description=registry_import.__doc__,
+                                    formatter_class=argparse.RawDescriptionHelpFormatter)
+    registry_import.add_arguments(importing)
     commands.add_parser("show", help="status and job list of each company (read only)")
     args = parser.parse_args(argv)
     if args.command == "add":
         add(args.company, args.url)
+    elif args.command == "import":
+        registry_import.run(args)
     else:
         show()
