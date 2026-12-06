@@ -6,7 +6,9 @@ a name twice) stops the import before anything is done: the file is fixed first.
 
 Each organisation goes the way of one company added by hand, with the same guardrails:
 - with a URL: the way of registry add (robots.txt and blocked domains, the page rendered, the page judge:
-  about one Gemini call), no web search;
+  about one Gemini call), no web search; when the judge sees an overview or a search form with a link to
+  the job list, that link is followed once, with the same guardrails and on the site of the organisation
+  or a known recruiting platform only, and the page it leads to is judged (and written) in its place;
 - without a URL (only with --search): the way of Add a company (registry/identify.py, then
   registry/careers.py: one or two Serper requests, a few Gemini calls).
 Only a certain case is written: the judge confirms a job list owned by the organisation, its website
@@ -22,7 +24,8 @@ changed.
 
 Resuming: the result of each organisation is saved in the import state (registry_import.json next to the
 registry) as soon as it is known, so a stopped import starts again where it stopped and never pays twice
-for an organisation (--restart forgets the state). The import stops cleanly, before the next
+for an organisation (--restart forgets the state). A "to_check" of a line with a URL saved under older rules
+of judgement (RULES) is judged again; the other results are kept. The import stops cleanly, before the next
 organisation, when Gemini can no longer answer (daily quota spent, key refused): a judgement given by
 the local model in place of Gemini is never used (the organisation is judged again on the next run).
 It stops too on a failed web search (the credits may be spent), on Ctrl+C (stopping.py), or after
@@ -52,6 +55,11 @@ STATE_NAME = "registry_import.json"
 RESOLVED_BY = "import"
 Status = Literal["ok", "blocked", "not_found", "to_check"]
 STATUSES: tuple[str, ...] = ("ok", "blocked", "not_found", "to_check")
+# The rules of the judgement, saved with each result: a "to_check" of a line with a URL saved under older
+# rules is judged again (2: an empty job list is a job list, the link of an overview is followed once)
+RULES = 2
+# Pages whose link to the job list is followed once (check_url)
+FOLLOWED = ("overview", "search_form")
 # Cost of one organisation found by search, at most (the dry run gives a range): Serper requests, and
 # Gemini calls (guess and choice, then the pages of its website and of the search candidates)
 SEARCHES_PER_ORGANISATION = 2
@@ -135,6 +143,7 @@ class Planned(BaseModel):
     listed: list[tuple[ListEntry, str]] = []    # in the registry (same name or alias): skipped
     recheck: list[tuple[ListEntry, str]] = []   # in the registry, judged again (--recheck): the URL to judge
     done: list[ListEntry] = []              # a result saved by an earlier run
+    rejudged: list[ListEntry] = []          # to check under older RULES: judged again (in by_url too)
 
 
 def plan(entries: list[ListEntry], registry: dict, state: dict, search: bool = False,
@@ -153,7 +162,11 @@ def plan(entries: list[ListEntry], registry: dict, state: dict, search: bool = F
                 planned.listed.append((entry, found.name))
             continue
         saved = state["done"].get(entry.key)
-        if saved and saved.get("url", "") == entry.url and saved.get("status") in STATUSES:
+        current = bool(saved) and saved.get("url", "") == entry.url and saved.get("status") in STATUSES
+        if current and entry.url and saved["status"] == "to_check" and saved.get("rules", 1) < RULES:
+            planned.rejudged.append(entry)
+            current = False
+        if current:
             planned.done.append(entry)
         elif found is not None:
             planned.close.append((entry, found.name))
@@ -167,7 +180,7 @@ def plan(entries: list[ListEntry], registry: dict, state: dict, search: bool = F
 
 
 class Estimate(BaseModel):
-    pages: int                      # pages judged from a URL: about one Gemini call each
+    pages: int                      # lines with a URL to judge: 1 Gemini call each, 2 when a link is followed
     searches_max: int               # Serper requests, at most
     gemini_min: int                 # Gemini calls, at least and at most
     gemini_max: int
@@ -183,7 +196,7 @@ def estimate(planned: Planned, now=None) -> Estimate:
     left = sum(max(0, n) for n in limits) if usage and len(limits) == len(usage) else None
     return Estimate(pages=pages, searches_max=SEARCHES_PER_ORGANISATION * searches,
                     gemini_min=pages + (CALLS_TO_IDENTIFY + 1) * searches,
-                    gemini_max=pages + (CALLS_TO_IDENTIFY + MAX_PAGES_PER_SEARCH) * searches,
+                    gemini_max=2 * pages + (CALLS_TO_IDENTIFY + MAX_PAGES_PER_SEARCH) * searches,
                     gemini_left_today=left)
 
 
@@ -203,29 +216,72 @@ def _same_list(url: str, registry: dict) -> str | None:
     return next((name for name, entry in registry.items() if entry.get("jobs_url") == url), None)
 
 
-def check_url(name: str, url: str, registry: dict, today: date | None = None) -> Outcome:
-    """The way of registry add (registry/add.py): robots.txt, the page, the judge. Certain: a job list
-    owned by the organisation; a judge that does not confirm it is a doubt (the user gave the URL)."""
+def _open(url: str) -> tuple[Outcome | None, dict | None]:
+    """robots.txt (and blocked domains), then the page: (None, the page), or (why it was not opened, None)."""
     access = web.robots_status(url)
     if access == web.ERROR:
-        return Outcome(status="retry", reason="robots.txt unreadable: tried again on the next run")
+        return Outcome(status="retry", reason="robots.txt unreadable: tried again on the next run"), None
     if access == web.DISALLOWED:
-        return Outcome(status="blocked", reason="forbidden by robots.txt or blocked domain", url=url)
+        return Outcome(status="blocked", reason="forbidden by robots.txt or blocked domain", url=url), None
     page = browser.render_page(url)
     if page is None:
-        return Outcome(status="retry", reason="page failed to load: tried again on the next run")
+        return Outcome(status="retry", reason="page failed to load: tried again on the next run"), None
     if not web.can_fetch(page["url"]):
-        return Outcome(status="blocked", reason=f"redirected to a page that is not allowed: {page['url']}", url=url)
+        return Outcome(status="blocked", reason=f"redirected to a page that is not allowed: {page['url']}",
+                       url=url), None
+    return None, page
+
+
+def _link_refused(link: str, *sites: str) -> str:
+    """Why a link to the job list is not followed ("" when it may be): it must stay on the site of the
+    organisation (the URL of the line, or the page it led to) or go to a known recruiting platform."""
+    site = identify.domain(link)
+    if not site:
+        return "unreadable link"
+    if identify.not_a_company_site(site):
+        return f"{site} is not a site of the organisation"
+    if detect_platform(link) or any(identify.same_site(site, identify.domain(url)) for url in sites):
+        return ""
+    return f"{site} is neither its site nor a known recruiting platform"
+
+
+def _step(page: dict, answer: page_judge.PageCheck) -> dict:
+    return {"url": page["url"], "page_type": answer.page_type, "owner": answer.owner_matches, "reason": answer.reason}
+
+
+def check_url(name: str, url: str, registry: dict, today: date | None = None) -> Outcome:
+    """The way of registry add (registry/add.py): robots.txt, the page, the judge. Certain: a job list
+    owned by the organisation; a judge that does not confirm it is a doubt (the user gave the URL).
+    An overview or a search form with a link to the job list: that link is followed once, with the same
+    guardrails (FOLLOWED), and the page it leads to is judged in its place."""
+    failed, page = _open(url)
+    if failed:
+        return failed
     answer = page_judge.judge_page_with_retry(name, page)
     if answer is None:
         return Outcome(status="stop", reason="no model could judge the page")
-    found = Outcome(status="to_check", reason="", url=page["url"], pages=1)
+    trail, before = [_step(page, answer)], ""
+    if answer.page_type in FOLLOWED and answer.jobs_link and answer.owner_matches != "no":
+        link, before = answer.jobs_link, f"{answer.page_type} at {page['url']}, then "
+        refused = _link_refused(link, url, page["url"])
+        if refused:
+            return Outcome(status="to_check", reason=f"the judge says {answer.page_type}, its link to the list {link} "
+                                                     f"is not followed ({refused}): {answer.reason}",
+                           url=page["url"], pages=1)
+        failed, page = _open(link)
+        if failed:
+            return failed.model_copy(update={"reason": f"its link to the list {link}: {failed.reason}", "pages": 1})
+        answer = page_judge.judge_page_with_retry(name, page)
+        if answer is None:
+            return Outcome(status="stop", reason="no model could judge the page", pages=1)
+        trail.append(_step(page, answer))
+    found = Outcome(status="to_check", reason="", url=page["url"], pages=len(trail))
     if answer.page_type != "job_list":
         link = f" (link to the list: {answer.jobs_link})" if answer.jobs_link else ""
-        found.reason = f"the judge says {answer.page_type}, not a job list{link}: {answer.reason}"
+        found.reason = f"{before}the judge says {answer.page_type}, not a job list{link}: {answer.reason}"
         return found
     if answer.owner_matches != "yes":
-        found.reason = f"the judge cannot confirm the owner ({answer.owner_matches}): {answer.reason}"
+        found.reason = f"{before}the judge cannot confirm the owner ({answer.owner_matches}): {answer.reason}"
         return found
     other = _same_list(page["url"], registry)
     if other:
@@ -240,12 +296,10 @@ def check_url(name: str, url: str, registry: dict, today: date | None = None) ->
         "blocked_results": 0,
         "resolved_by": RESOLVED_BY,
         "candidates_judged": True,
-        "verified": {"date": (today or date.today()).isoformat(),
-                     "trail": [{"url": page["url"], "page_type": answer.page_type, "owner": answer.owner_matches,
-                                "reason": answer.reason}]},
+        "verified": {"date": (today or date.today()).isoformat(), "trail": trail},
     }
-    return Outcome(status="ok", reason=f"job list confirmed: {answer.reason}", key=name, entry=entry,
-                   url=page["url"], pages=1)
+    return Outcome(status="ok", reason=f"{before}job list confirmed: {answer.reason}", key=name, entry=entry,
+                   url=page["url"], pages=len(trail))
 
 
 def _not_judged(trail: list[dict]) -> bool:
@@ -327,6 +381,7 @@ class Result(BaseModel):
     reason: str
     found: str = ""                 # the job list found or judged
     date: str = ""
+    rules: int = RULES              # the RULES it was judged under (1 when not saved: the first ones)
 
 
 class ImportReport(BaseModel):
@@ -362,13 +417,15 @@ def run_import(entries: list[ListEntry], search: bool = False, recheck: bool = F
     log = log or (lambda line: None)
     today = today or date.today()
     state = {"done": {}, "rechecked": {}} if restart else load_state()
+    if restart:
+        save_state(state)                   # forgotten on disk too, even when nothing is saved by this run
     registry = load_registry()
     planned = plan(entries, registry, state, search, recheck)
     report = ImportReport(skipped=len(planned.listed), without_search=len(planned.without_search))
 
     def save(entry: ListEntry, outcome: Outcome, where: str = "done") -> Result:
         result = Result(name=entry.name, url=entry.url, status=outcome.status, reason=outcome.reason,
-                        found=outcome.url, date=today.isoformat())
+                        found=outcome.url, date=today.isoformat(), rules=RULES)
         state[where][entry.key] = result.model_dump()
         save_state(state)
         return result
@@ -438,8 +495,11 @@ def estimate_lines(planned: Planned, cost: Estimate) -> list[str]:
     left = "unknown" if cost.gemini_left_today is None else str(cost.gemini_left_today)
     return [f"{len(planned.listed)} already in the registry (skipped), {len(planned.done)} done by an earlier run, "
             f"{len(planned.close)} close to a name of the registry (to check, no cost)",
-            f"{len(planned.by_url)} with a URL: {cost.pages} pages to judge (about {cost.pages} Gemini calls)"
-            + (f", {len(planned.recheck)} of them rechecked" if planned.recheck else ""),
+            f"{len(planned.by_url)} with a URL"
+            + (f" ({len(planned.rejudged)} to check judged again under the new rules)" if planned.rejudged else "")
+            + (f", {len(planned.recheck)} rechecked" if planned.recheck else "")
+            + f": {cost.pages} pages to judge ({cost.pages} to {2 * cost.pages} Gemini calls: a link to the list "
+              f"is followed once)",
             f"{len(planned.by_search)} to find by web search: at most {cost.searches_max} Serper requests"
             + (f"; {len(planned.without_search)} without URL left aside (--search to include them)"
                if planned.without_search else ""),

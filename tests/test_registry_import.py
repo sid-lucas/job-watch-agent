@@ -125,11 +125,11 @@ def test_the_dry_run_gives_the_cost_and_calls_nothing(fakes, tmp_path, capsys):
     cli.main([str(path), "--dry-run", "--search"])
     out = capsys.readouterr().out
     assert "1 already in the registry (skipped)" in out
-    assert "2 with a URL: 2 pages to judge (about 2 Gemini calls)" in out
+    assert "2 with a URL: 2 pages to judge (2 to 4 Gemini calls: a link to the list is followed once)" in out
     assert "1 to find by web search: at most 2 Serper requests" in out
     cost = importing.estimate(importing.plan(entries(path.read_text()), load_registry(), importing.load_state(),
                                              search=True))
-    assert (cost.pages, cost.searches_max, cost.gemini_min, cost.gemini_max) == (2, 2, 5, 16)
+    assert (cost.pages, cost.searches_max, cost.gemini_min, cost.gemini_max) == (2, 2, 5, 18)
     assert fakes["judged"] == [] and fakes["searched"] == [] and not importing.state_path().exists()
     assert load_registry().keys() == {"Known Bank"}
 
@@ -162,9 +162,11 @@ def test_a_confirmed_job_list_is_written(fakes):
 
 @pytest.mark.parametrize("setup, status, reason", [
     ({"robots": {LIST: access.DISALLOWED}}, "blocked", "forbidden by robots.txt"),
-    ({"answers": {LIST: PageCheck(page_type="overview", owner_matches="yes", jobs_link="https://jobs.alpha.example/all",
-                                  reason="Values.")}}, "to_check", "overview, not a job list (link to the list: "
-                                                                   "https://jobs.alpha.example/all)"),
+    ({"answers": {LIST: PageCheck(page_type="overview", owner_matches="yes", jobs_link="",
+                                  reason="Spontaneous applications only.")}}, "to_check", "overview, not a job list"),
+    ({"answers": {LIST: PageCheck(page_type="single_offer", owner_matches="yes", jobs_link="https://jobs.alpha.example/all",
+                                  reason="One offer.")}}, "to_check", "single_offer, not a job list (link to the list: "
+                                                                      "https://jobs.alpha.example/all)"),
     ({"answers": {LIST: PageCheck(page_type="job_list", owner_matches="unknown", jobs_link="", reason="?")}},
      "to_check", "cannot confirm the owner (unknown)"),
     ({"answers": {LIST: PageCheck(page_type="job_list", owner_matches="no", jobs_link="", reason="Other firm.")}},
@@ -204,6 +206,72 @@ def test_a_close_name_is_to_check_at_no_cost(fakes):
     report = run(f"Known Banks | {LIST}\n")
     assert report.counts["to_check"] == 1 and "close to Known Bank" in report.to_check[0].reason
     assert fakes["judged"] == [] and "Known Banks" not in load_registry()
+
+
+# ---------- the link of an overview or a search form, followed once ----------
+
+ALL = "https://jobs.alpha.example/all"
+
+
+def overview(link=ALL, page_type="overview", owner="yes"):
+    return PageCheck(page_type=page_type, owner_matches=owner, jobs_link=link, reason="Career home.")
+
+
+@pytest.mark.parametrize("page_type", ["overview", "search_form"])
+def test_the_link_to_the_list_is_followed_once_and_its_url_written(fakes, page_type):
+    fakes["answers"] = {LIST: overview(page_type=page_type)}
+    report = run(f"Alpha | {LIST}\n")
+    entry = load_registry()["Alpha"]
+    assert entry["jobs_url"] == ALL and [s["url"] for s in entry["verified"]["trail"]] == [LIST, ALL]
+    assert report.pages == 2 and fakes["judged"] == ["Alpha", "Alpha"]
+    assert report.counts["ok"] == 1 and f"{page_type} at {LIST}, then job list confirmed" in \
+        importing.load_state()["done"]["alpha"]["reason"]
+
+
+@pytest.mark.parametrize("link", ["https://acme.wd3.myworkdayjobs.com/alpha", "https://www.alpha.example/jobs"])
+def test_a_link_to_a_recruiting_platform_or_the_same_site_is_followed(fakes, link):
+    fakes["answers"] = {LIST: overview(link)}
+    assert run(f"Alpha | {LIST}\n").written == ["Alpha"] and load_registry()["Alpha"]["jobs_url"] == link
+
+
+def test_the_followed_page_is_only_judged_once_more(fakes):
+    fakes["answers"] = {LIST: overview(), ALL: overview("https://jobs.alpha.example/deeper")}
+    report = run(f"Alpha | {LIST}\n")
+    assert report.written == [] and fakes["judged"] == ["Alpha", "Alpha"]           # never a third page
+    reason = importing.load_state()["done"]["alpha"]["reason"]
+    assert reason.startswith(f"overview at {LIST}, then the judge says overview, not a job list")
+
+
+@pytest.mark.parametrize("link, refused", [
+    ("https://jobs.other-company.example/list", "jobs.other-company.example is neither its site nor a known recruiting platform"),
+    ("https://www.linkedin.com/company/alpha/jobs", "linkedin.com is not a site of the organisation"),
+])
+def test_a_link_off_the_site_is_not_followed(fakes, link, refused):
+    fakes["answers"] = {LIST: overview(link)}
+    report = run(f"Alpha | {LIST}\n")
+    assert report.written == [] and fakes["judged"] == ["Alpha"] and report.to_check[0].reason.startswith(
+        f"the judge says overview, its link to the list {link} is not followed ({refused})")
+
+
+def test_the_link_of_a_page_of_another_organisation_is_never_followed(fakes):
+    fakes["answers"] = {LIST: overview(owner="no")}
+    assert run(f"Alpha | {LIST}\n").written == [] and fakes["judged"] == ["Alpha"]
+
+
+def test_the_followed_link_keeps_the_guardrails(fakes):
+    fakes["answers"] = {LIST: overview()}
+    fakes["robots"] = {ALL: access.DISALLOWED}
+    report = run(f"Alpha | {LIST}\n")
+    assert report.counts["blocked"] == 1 and fakes["judged"] == ["Alpha"]
+    assert importing.load_state()["done"]["alpha"]["reason"].startswith(f"its link to the list {ALL}: forbidden")
+    fakes["robots"] = {ALL: access.ERROR}
+    report = run(f"Alpha | {LIST}\n", restart=True)
+    assert [r.name for r in report.retry] == ["Alpha"] and "alpha" not in importing.load_state()["done"]
+    fakes["robots"] = {}
+    fakes["answers"] = {LIST: overview(), ALL: PageCheck(page_type="job_list", owner_matches="unknown", jobs_link="",
+                                                         reason="?")}
+    report = run(f"Alpha | {LIST}\n")
+    assert report.written == [] and "then the judge cannot confirm the owner (unknown)" in report.to_check[0].reason
 
 
 # ---------- resuming ----------
@@ -264,6 +332,27 @@ def test_ctrl_c_stops_between_organisations(fakes, monkeypatch):
         monkeypatch.setattr(importing.page_judge, "judge_page_with_retry", judge)
         report = run(f"Alpha | {LIST}\nBeta | https://beta.example/jobs\n")
     assert report.written == ["Alpha"] and report.stopped == "stopped by the user" and fakes["judged"] == ["Alpha"]
+
+
+def test_a_to_check_of_older_rules_is_judged_again_and_nothing_else(fakes):
+    old = {"rules": None, "status": "to_check", "reason": "the judge says overview", "date": "2026-12-05"}
+    state = {"done": {
+        "alpha": {**old, "name": "Alpha", "url": LIST},                                     # judged again
+        "beta": {**old, "name": "Beta", "url": "https://beta.example/jobs", "status": "ok"},  # kept
+        "gamma lab": {**old, "name": "Gamma Lab", "url": ""},                                # a search: kept
+        "delta": {**old, "name": "Delta", "url": "https://delta.example/jobs", "rules": 2},  # new rules: kept
+    }, "rechecked": {}}
+    for result in state["done"].values():
+        if result["rules"] is None:
+            del result["rules"]                                                 # saved before RULES
+    importing.save_state(state)
+    text = f"Alpha | {LIST}\nBeta | https://beta.example/jobs\nGamma Lab\nDelta | https://delta.example/jobs\n"
+    planned = importing.plan(entries(text), load_registry(), importing.load_state(), search=True)
+    assert [e.name for e in planned.rejudged] == ["Alpha"] and [e.name for e in planned.by_url] == ["Alpha"]
+    report = run(text, search=True)
+    assert report.written == ["Alpha"] and fakes["judged"] == ["Alpha"] and fakes["searched"] == []
+    assert importing.load_state()["done"]["alpha"]["rules"] == importing.RULES
+    assert run(text, search=True).written == [] and fakes["judged"] == ["Alpha"]       # not again
 
 
 def test_a_state_file_that_cannot_be_read_starts_from_zero(fakes):
