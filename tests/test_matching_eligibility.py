@@ -36,6 +36,24 @@ def test_years_in_one_technology_or_a_fact_not_given_are_to_check():
     assert gate(req("ideally 9 years of professional experience", "experience", kind="nice", min_years=9)) == ([], [])
 
 
+def test_a_title_for_beginners_turns_missing_years_into_check_only():
+    corporate = req("At least two years experience in a corporate environment", "experience", min_years=2)
+    assert gate(corporate, facts=FACTS.model_copy(update={"total_years": 1}))[0]            # no title: ruled out
+    for title in ("Junior Data Scientist", "Graduate Programme IT", "Entry-level Analyst", "Entry Level Engineer",
+                  "Développeuse débutante"):
+        assert gate(corporate, facts=FACTS.model_copy(update={"total_years": 1}), title=title) == (
+            [], ['2 years asked, 1 of total experience in the profile (position for beginners): '
+                 '"At least two years experience in a corporate environment"']), title
+    since = req("2 years since graduation", "experience", min_years=2, after_degree=True)
+    assert gate(since, title="Junior Engineer") == ([], [
+        '2 years asked, 1 of experience after the degree in the profile (position for beginners): '
+        '"2 years since graduation"'])
+    master = req("you have a master's degree", "education", condition="degree", degree="master")
+    assert gate(master, title="Junior Engineer")[0]                     # other conditions: unchanged
+    permit = req("You hold a valid Swiss work permit", condition="work_permit")
+    assert gate(permit, facts=FACTS.model_copy(update={"work_permit": "aucune"}), title="Junior Engineer")[0]
+
+
 def test_a_degree_above_the_profile_rules_out_unless_an_equivalent_is_accepted():
     master = req("you have a master's degree; not eligible with only a bachelor's degree", "education",
                  condition="degree", degree="master")

@@ -10,6 +10,8 @@ Rules (the most careful choice when a case is not certain):
 - years: a must requirement with min_years above the experience after the degree (after_degree) or the
   total experience (else): not eligible when the years are clearly general (counted from the degree, or a
   professional context named), to check otherwise (years in one technology may come from projects);
+  always to check when the title says the position is for beginners (junior, graduate, entry level,
+  débutant): the years asked are then often a wish;
 - degree: a must condition "degree" above the highest degree of the profile: not eligible, to check with
   "or equivalent" or an alternative of a level the profile has;
 - seniority: a position senior or higher (senior, lead, principal, staff, head of) stated in a condition
@@ -38,6 +40,8 @@ _EQUIVALENT = re.compile(r"\b(equivalent\w*|equivalence|gleichwertig\w*|aquivale
 _SENIOR_LEVELS = re.compile(r"\b(senior|sr|lead|principal|staff|head of)\b")
 # The title alone: the unambiguous words only ("lead" and "staff" have other meanings in a title)
 _SENIOR_TITLE = re.compile(r"\b(senior|sr|principal|head of)\b")
+# A title for beginners (folded): years of experience it asks are never enough to rule out
+_ENTRY_TITLE = re.compile(r"\b(junior|graduates?|entry[ -]?level|debutant(?:e|s|es)?)\b")
 # A professional context in an experience requirement: projects and courses cannot cover it
 PROFESSIONAL = re.compile(r"\b(production|professional|professionally|commercial|industry|industrial|corporate|"
                           r"in a company|professionnel(?:le)?s?|en entreprise|en production|industriel(?:le)?|"
@@ -66,15 +70,16 @@ def _words(text: str, words: tuple[str, ...]) -> bool:
     return any(re.search(rf"\b{re.escape(word)}\b", folded) for word in words)
 
 
-def _years(r: Requirement, facts: Facts, found: Eligibility) -> None:
+def _years(r: Requirement, facts: Facts, found: Eligibility, entry: bool = False) -> None:
     have = facts.years_after_degree if r.after_degree else facts.total_years
     what = "experience after the degree" if r.after_degree else "total experience"
     if have is None:
         found.to_check.append(_quoted(f"{r.min_years} years asked, {what} not given in the profile", r.quote))
     elif r.min_years > have:
         reason = f"{r.min_years} years asked, {have:g} of {what} in the profile"
-        clear = r.after_degree or professional(r)
-        (found.excluded if clear else found.to_check).append(_quoted(reason, r.quote))
+        clear = (r.after_degree or professional(r)) and not entry
+        (found.excluded if clear else found.to_check).append(
+            _quoted(reason + (" (position for beginners)" if entry else ""), r.quote))
 
 
 def _degree(r: Requirement, facts: Facts, found: Eligibility) -> None:
@@ -98,6 +103,7 @@ def _degree(r: Requirement, facts: Facts, found: Eligibility) -> None:
 def check(requirements: list[Requirement], facts: Facts, title: str = "") -> Eligibility:
     """The eligibility of one offer: its requirements (title: the title of the offer) against the facts."""
     found = Eligibility()
+    entry = bool(_ENTRY_TITLE.search(fold(title)))
     for r in requirements:
         if r.condition == "seniority":
             if _SENIOR_LEVELS.search(fold(r.quote)):
@@ -107,7 +113,7 @@ def check(requirements: list[Requirement], facts: Facts, title: str = "") -> Eli
         if r.kind != "must":
             continue
         if r.min_years is not None:
-            _years(r, facts, found)
+            _years(r, facts, found, entry)
         if r.condition == "degree" and r.degree:
             _degree(r, facts, found)
         elif r.condition == "work_permit":
