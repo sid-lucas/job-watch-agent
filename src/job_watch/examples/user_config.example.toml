@@ -41,10 +41,26 @@ certification = ["resume"]
 experience_years = ["resume", "experience professionnelle"]
 
 # Label of a matched offer, shown before its match percent: Apply from apply_min percent, Long shot under it;
-# Check when the percent alone cannot be trusted (a blocking gap, or too few must requirements in the ad).
-# Optional section: 70 by default.
+# Check when the percent alone cannot be trusted (a blocking gap, too few must requirements in the ad, or
+# more than unknown_max of its must requirements, soft skills apart, that your profile does not allow to
+# judge: the percent leaves the unknown ones out); Not eligible when a condition of the ad (degree, years,
+# senior position, work permit) is certainly not met by the facts of your profile (its summary).
+# Optional section: these values by default.
 [match_labels]
 apply_min = 70
+unknown_max = 0.25
+
+# Value of a requirement shown by a line of your profile, by the level tag of that line (from 0 to 1), and by
+# its marks "(ancien)" and "(léger)" (the lowest one counts). A skill or a tool shown by a line without any
+# tag counts 0. Optional section: these values by default; give only the ones you change.
+[match_levels]
+Pro = 1.0
+Projet = 0.8
+Labo = 0.6
+Cours = 0.5
+"En cours" = 0.5
+ancien = 0.6
+"léger" = 0.6
 
 # External programs: the Typst CLI (a name on the PATH, or a path) compiles the CV and the letter
 [tools]

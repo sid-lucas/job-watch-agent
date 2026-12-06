@@ -124,16 +124,20 @@ MATCH_COMPARE_MAX_TOKENS = 10000
 MATCH_SECTIONS = {category: tuple(sections) for category, sections in USER.match_sections.items()}
 # Match score (brick 3): sum(weight x value) / sum(weight), in percent
 MATCH_WEIGHTS = {"must": 2, "nice": 1, "soft_skill": 0.25}     # soft_skill: whatever its kind
-MATCH_VALUES = {"covered": 1, "partial": 0.5, "missing": 0, "unknown": 0.25}
+MATCH_VALUES = {"covered": 1, "partial": 0.5, "missing": 0}     # unknown: left out of the percent
 # Fewer must requirements kept (quotes checked) than this: the percent is not shown as a score ("1 req.
 # only"), the offer is left out of the best match of Home and sorted after the offers matched well
 MATCH_MIN_REQUIREMENTS = 3
-# Factor of a covered requirement by the level of the line that proves it (no level: 1.0). A must
-# proved by [Cours], [En cours], "(ancien)" or "(léger)" is capped at partial; a nice one counts as Labo.
-MATCH_LEVEL_VALUES = {"Pro": 1.0, "Projet": 0.8, "Labo": 0.6}
-MATCH_BLOCKING_YEARS_MARGIN = 1     # min_years above the total experience + this: a blocking gap
-# Label of a matched offer (matching/labels.py): Apply from this percent (user_config.toml, [match_labels])
+# Factor of a covered requirement by the level of the line that proves it: its tag, the lowest of its tag and
+# its marks "(ancien)", "(léger)" (user_config.toml, [match_levels]). A must proved by [Cours], [En cours],
+# "(ancien)" or "(léger)" is capped at partial. A line without any tag: 0 for a skill or a tool
+# (MATCH_UNTAGGED_CATEGORIES), 1.0 for the others (a degree, a language)
+MATCH_LEVEL_VALUES = USER.match_levels
+MATCH_UNTAGGED_CATEGORIES = ("skill", "tool")
+# Label of a matched offer (matching/labels.py): Apply from this percent; Check when more than this share of
+# the must requirements (soft skills apart) are unknown (user_config.toml, [match_labels])
 MATCH_APPLY_MIN = USER.match_labels.apply_min
+MATCH_UNKNOWN_MAX = USER.match_labels.unknown_max
 
 # Application documents (step 3): personal data, local models only (MATCH_CHAIN). The model chooses
 # items of the catalog by id, the code inserts their exact text into the Typst template.

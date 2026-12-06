@@ -90,7 +90,8 @@ def test_offers_preview_follows_the_selection_with_the_offer_in_full(monkeypatch
             text = str(app.screen.query_one("#preview-text").render())
             assert text.startswith(long_title + "\nBank · Geneva · career_site\nNew: not opened yet\n"
                                    "No CV or letter yet\nFirst seen 30 Nov 2026")                   # in full
-            assert "Score 90   Match Apply 100%" in text and "must 1 covered, 0 partial, 0 missing" in text
+            assert "Score 90   Match Not eligible" in text and "must 1 covered, 0 partial, 0 missing" in text
+            assert f'✗ senior position (title): "{long_title}"' in text           # the reason, with the quote
             assert str(app.screen.query_one("#preview-link").render()) == "https://bank.example/jobs/a"   # its own line
             await pilot.press("down")                                            # the selection moves
             await pilot.pause()

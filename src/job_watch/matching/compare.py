@@ -21,17 +21,18 @@ model answers a verdict and the ids of 1 to 3 lines that show it; the code reads
   missing below that;
 - a requirement with options takes the best verdict of its options;
 - min_years above the total experience of the summary caps the verdict at partial.
-Score: sum(weight x value) / sum(weight) (config.MATCH_WEIGHTS, MATCH_VALUES; an availability weighs 0
-and is never a gap; a covered value times
-the factor of the level of its line, MATCH_LEVEL_VALUES), and the blocking gaps
-(a must language missing, min_years above the total experience + MATCH_BLOCKING_YEARS_MARGIN).
+Score: sum(weight x value) / sum(weight) over the requirements not unknown (config.MATCH_WEIGHTS: must 2,
+nice 1, soft skill 0.25, an availability 0; MATCH_VALUES: a covered value times the factor of the level of
+its line, MATCH_LEVEL_VALUES, a skill or a tool shown by a line without any tag 0). What the percent cannot
+settle (blocking: the label is Check): a must language missing, more than MATCH_UNKNOWN_MAX of the must
+requirements unknown (soft skills apart), a condition of the ad the code cannot settle; the conditions the
+profile certainly fails (excluded: Not eligible), eligibility.py.
 Answers and score are stored in data/personal/matching.db (store.py), never in offers.db.
 """
 from collections.abc import Callable
 from functools import cache
 import hashlib
 import json
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
@@ -39,16 +40,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 from job_watch import config
 from job_watch.list_agent.tools import _untrusted
 from job_watch.llm import LocalCallFailed, local_call
-from job_watch.matching import store
+from job_watch.matching import eligibility, store
+from job_watch.matching.eligibility import professional
 from job_watch.matching.profile import (WEAK_LEVELS, Level, ProfileLine, language_level, language_name, line_level,
-                                        numbered, profile_id, profile_lines, section_key, total_years)
+                                        numbered, profile_id, profile_lines, read_facts, section_key, total_years)
 from job_watch.matching.requirements import Requirement
 
 MAX_REASON_CHARS = 200
 # A professional context in an experience requirement: projects and courses cannot cover it
-_PROFESSIONAL = re.compile(r"\b(production|professional|professionally|commercial|industry|industrial|corporate|"
-                           r"in a company|professionnel(?:le)?s?|en entreprise|en production|industriel(?:le)?|"
-                           r"berufserfahrung|beruflich\w*|produktiv\w*)\b", re.IGNORECASE)
 PRO_SECTION = "experience professionnelle"
 MAX_LINES = 3
 VerdictName = Literal["covered", "partial", "missing", "unknown"]
@@ -165,7 +164,8 @@ class Matched(BaseModel):
 
 class Score(BaseModel):
     percent: float                      # 0 to 100
-    blocking: list[str]                 # gaps that rule the offer out, whatever the percent
+    blocking: list[str]                 # what the percent cannot settle: the label is Check
+    excluded: list[str] = []            # conditions of the ad the profile certainly fails: Not eligible
 
 
 class Matching(BaseModel):
@@ -213,12 +213,6 @@ def _check(raw, requirement: Requirement, option: str, lines: dict[str, ProfileL
     return Matched(**base, verdict=verdict, level=level, line=line, reason=reason, notes=notes, pro_proof=pro_proof)
 
 
-def professional(requirement: Requirement) -> bool:
-    """An experience requirement whose quote or label names a professional context."""
-    return requirement.category == "experience" and bool(
-        _PROFESSIONAL.search(requirement.quote) or _PROFESSIONAL.search(requirement.label))
-
-
 def _language(result: Matched, requirement: Requirement) -> Matched:
     """A language compared by its level: covered, partial one level below, missing below that."""
     wanted = language_level(requirement.level)
@@ -263,31 +257,55 @@ def weight(result: Matched) -> float:
     return config.MATCH_WEIGHTS["soft_skill" if result.category == "soft_skill" else result.kind]
 
 
-def level_factor(level: Level) -> float:
-    """Factor of a covered requirement by the level of its line: MATCH_LEVEL_VALUES; no level 1.0;
-    [Cours], [En cours], "(ancien)", "(léger)" (a nice requirement only reaches here) as Labo."""
-    if level.level in WEAK_LEVELS or level.faint:
-        return config.MATCH_LEVEL_VALUES["Labo"]
-    return config.MATCH_LEVEL_VALUES.get(level.level, 1.0) if level.level else 1.0
+def level_factor(level: Level, category: str = "") -> float:
+    """Factor of a requirement by the level of the line that shows it (MATCH_LEVEL_VALUES): its tag; a line
+    with several tags none of which names the requirement, the lowest of them; the lowest of that and its
+    marks "(ancien)", "(léger)". A line without any tag: 0 for a skill or a tool (nothing says how it was
+    used), 1.0 for the others (a degree, a language, a fact of the summary)."""
+    values = config.MATCH_LEVEL_VALUES
+    if level.untagged:
+        factor = 0.0 if category in config.MATCH_UNTAGGED_CATEGORIES else 1.0
+    elif level.level:
+        factor = values[level.level]
+    else:
+        factor = min((values[tag] for tag in level.others), default=1.0)
+    marks = [values[name] for name, there in (("ancien", level.old), ("léger", level.light)) if there]
+    return min([factor, *marks])
 
 
 def value(result: Matched) -> float:
+    """Value of a requirement shown or not: covered times the factor of its line, partial (0 for a skill or
+    a tool shown by a line without any tag), missing 0. An unknown one has no value: left out."""
     base = config.MATCH_VALUES[result.verdict]
-    return base * level_factor(result.level) if result.verdict == "covered" else base
+    if result.verdict == "covered":
+        return base * level_factor(result.level, result.category)
+    if result.verdict == "partial" and result.level.untagged and result.category in config.MATCH_UNTAGGED_CATEGORIES:
+        return 0.0
+    return base
 
 
-def score(requirements: list[Requirement], results: list[Matched], profile: str) -> Score:
-    """Match score in percent and the blocking gaps, computed from the verdicts only."""
-    total = sum(weight(m) for m in results)
-    percent = 100 * sum(weight(m) * value(m) for m in results) / total if total else 0.0
-    years, blocking = total_years(profile), []
-    for r, m in zip(requirements, results):
-        if r.category == "language" and r.kind == "must" and m.verdict == "missing":
-            blocking.append(f"{r.label}{f' {r.level}' if r.level else ''}: missing")
-        if (r.min_years is not None and years is not None
-                and r.min_years > years + config.MATCH_BLOCKING_YEARS_MARGIN):
-            blocking.append(f"{r.label}: {r.min_years} years asked, {years:g} in the profile")
-    return Score(percent=round(percent, 1), blocking=blocking)
+def unknown_share(results: list[Matched]) -> tuple[int, int]:
+    """(unknown, total) of the must requirements counted, soft skills apart (a CV rarely shows them)."""
+    hard = [m for m in results if m.counted and m.kind == "must" and m.category != "soft_skill"]
+    return sum(m.verdict == "unknown" for m in hard), len(hard)
+
+
+def score(requirements: list[Requirement], results: list[Matched], profile: str, title: str = "") -> Score:
+    """Match score in percent from the verdicts (the unknown ones left out), what it cannot settle
+    (blocking: a must language missing, more than MATCH_UNKNOWN_MAX of the must requirements unknown, a
+    condition of the ad the code cannot settle) and the conditions the profile certainly
+    fails (excluded: eligibility.py, the facts of the profile against the conditions of the ad; title:
+    the title of the offer)."""
+    known = [m for m in results if m.verdict != "unknown"]           # unknown: left out of the percent
+    total = sum(weight(m) for m in known)
+    percent = 100 * sum(weight(m) * value(m) for m in known) / total if total else 0.0
+    blocking = [f"{r.label}{f' {r.level}' if r.level else ''}: missing" for r, m in zip(requirements, results)
+                if r.category == "language" and r.kind == "must" and m.verdict == "missing"]
+    unknown, hard = unknown_share(results)
+    if hard and unknown / hard > config.MATCH_UNKNOWN_MAX:
+        blocking.append(f"{unknown} of {hard} must requirements unknown: the percent leaves them out")
+    gate = eligibility.check(requirements, read_facts(profile)[0], title)
+    return Score(percent=round(percent, 1), blocking=blocking + gate.to_check, excluded=gate.excluded)
 
 
 def _ask(requirements: list[Requirement], profile: str, log: Callable[[str], None]) -> tuple[dict, str]:
@@ -340,12 +358,13 @@ def match_offer(offer: dict, requirements: list[Requirement], profile: str, refr
         except LocalCallFailed as failure:
             return Matching(results=[], failure=failure.reason)
     results = judge_all(requirements, answers, profile)
-    result_score = score(requirements, results, profile)
+    result_score = score(requirements, results, profile, offer.get("title") or "")
     if reused:
-        store.update_score(offer["company"], offer["key"], result_score.percent, result_score.blocking)
+        store.update_score(offer["company"], offer["key"], result_score.percent, result_score.blocking,
+                           result_score.excluded)
     else:
         store.save(offer["company"], offer["key"], answers, model, fingerprint, result_score.percent,
-                   result_score.blocking, basis_id(requirements, profile))
+                   result_score.blocking, basis_id(requirements, profile), result_score.excluded)
     return Matching(results=results, score=result_score, model=model, reused=reused)
 
 
@@ -372,6 +391,7 @@ def stored_results(offer: dict, requirements: list[Requirement], profile: str) -
 class RescoreReport(BaseModel):
     rescored: int = 0
     changes: list[str] = []             # "company | title: 72% -> 65%"
+    not_eligible: list[str] = []        # "company | title: the first condition failed"
     not_rescored: list[str] = []        # with the reason
 
 
@@ -394,10 +414,12 @@ def rescore_all(profile: str, write: bool = True) -> RescoreReport:
         if reason:
             report.not_rescored.append(f"{name}: {reason}")
             continue
-        new = score(requirements, judge_all(requirements, match["answers"], profile), profile)
+        new = score(requirements, judge_all(requirements, match["answers"], profile), profile, offer["title"])
         report.rescored += 1
+        if new.excluded:
+            report.not_eligible.append(f"{name}: {new.excluded[0]}")
         if match["score"] != new.percent:
             report.changes.append(f"{name}: {match['score'] if match['score'] is not None else '-'}% -> {new.percent}%")
         if write:
-            store.update_score(match["company"], match["key"], new.percent, new.blocking)
+            store.update_score(match["company"], match["key"], new.percent, new.blocking, new.excluded)
     return report

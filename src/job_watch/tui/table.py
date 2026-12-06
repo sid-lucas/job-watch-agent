@@ -41,13 +41,15 @@ def match_tone(label: str) -> str | None:
     return labels.TONES[label]
 
 
-def match_cell(app: App, match: float | None, blocking: list[str], musts: int | None = None) -> Text:
+def match_cell(app: App, match: float | None, blocking: list[str], musts: int | None = None,
+               excluded: list[str] | None = None) -> Text:
     """The label of a matched offer, then its percent, in the colors of the theme: "Apply 82%",
     "Long shot 55%", "Check 60%" (a blocking gap), "Check (2 req.)" (fewer than MATCH_MIN_REQUIREMENTS
-    must requirements kept: the percent is no score), "Not eligible" (musts: None when unknown)."""
+    must requirements kept: the percent is no score), "Not eligible" without percent (a condition of the
+    ad the profile fails: excluded); musts: None when unknown."""
     if match is None:
         return Text("-", style=tone(app, "foreground-muted", "dim"), justify="right")
-    name = labels.label(match, blocking, musts)
+    name = labels.label(match, blocking, musts, excluded)
     if name == labels.NOT_ELIGIBLE:
         shown = name
     elif labels.few_requirements(musts):

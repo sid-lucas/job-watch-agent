@@ -32,6 +32,7 @@ class OfferRow(BaseModel):
     fetched: str
     match: float | None = None      # match percent, None when not matched yet
     blocking: list[str] = []        # blocking gaps of the matching
+    excluded: list[str] = []        # conditions of the ad the profile fails: Not eligible
     musts: int | None = None        # must requirements kept, when matched (few: the percent is no score)
     status: str = "new"             # new (never opened), seen, dismissed, closed
     docs: str = ""                  # documents already generated: "CV · L", "CV", "L", ""
@@ -40,7 +41,7 @@ class OfferRow(BaseModel):
     @property
     def label(self) -> str | None:
         """Apply, Long shot, Check, Not eligible (matching/labels.py); None when not matched yet."""
-        return None if self.match is None else labels.label(self.match, self.blocking, self.musts)
+        return None if self.match is None else labels.label(self.match, self.blocking, self.musts, self.excluded)
 
 
 class HomeNumbers(BaseModel):
@@ -83,11 +84,11 @@ def must_count(offer: dict) -> int | None:
 
 
 def _row(offer: dict, matched: dict, done: dict, generated: Generated) -> OfferRow:
-    match, blocking = matched.get((offer["company"], offer["key"]), (None, []))
+    match, blocking, excluded = matched.get((offer["company"], offer["key"]), (None, [], []))
     musts = must_count(offer) if match is not None else None
     return OfferRow(id=offer["id"], title=offer["title"], company=offer["company"], source=offer.get("source") or "",
                     score=offer["score"], fetched=(offer.get("fetched") or "")[:10], match=match, blocking=blocking,
-                    musts=musts, status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated),
+                    excluded=excluded, musts=musts, status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated),
                     local=local_model(offer))
 
 
@@ -187,6 +188,7 @@ class Preview(BaseModel):
     fetched: str
     match: float | None = None
     blocking: list[str] = []
+    excluded: list[str] = []                    # conditions of the ad the profile fails: Not eligible
     musts: int | None = None                    # must requirements kept, when matched
     status: str = "new"
     check_note: str = ""                        # the last check of its link ("closed: HTTP 404")
@@ -239,11 +241,11 @@ def preview(offer_id: int) -> Preview | None:
     offer = storage.offer_by_id(offer_id)
     if offer is None:
         return None
-    match, blocking = scores().get((offer["company"], offer["key"]), (None, []))
+    match, blocking, excluded = scores().get((offer["company"], offer["key"]), (None, [], []))
     found = Preview(title=offer["title"], company=offer["company"], location=offer.get("location") or "",
                     source=offer.get("source") or "", link=offer.get("link") or offer.get("list_url") or "",
                     score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking,
-                    musts=must_count(offer) if match is not None else None,
+                    excluded=excluded, musts=must_count(offer) if match is not None else None,
                     status=statuses().get((offer["company"], offer["key"]), "new"),
                     check_note=link_states().get((offer["company"], offer["key"]), {}).get("note", ""),
                     generated=generated_for([offer])[0], has_ad=bool(offer.get("description")),

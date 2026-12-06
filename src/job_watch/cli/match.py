@@ -49,7 +49,7 @@ VERDICTS = ("covered", "partial", "missing", "unknown")
 def show_summary(offer: dict, matching: Matching) -> None:
     """Match %, step 1 score, counts by kind, strengths and gaps."""
     musts = sum(m.kind == "must" for m in matching.results)
-    print(f"      {label(matching.score.percent, matching.score.blocking, musts)} | match "
+    print(f"      {label(matching.score.percent, matching.score.blocking, musts, matching.score.excluded)} | match "
           f"{matching.score.percent:.0f}% | step 1 score {offer['score']}")
     for kind in ("must", "nice"):
         counts = Counter(m.verdict for m in matching.results if m.kind == kind)
@@ -60,8 +60,10 @@ def show_summary(offer: dict, matching: Matching) -> None:
     strengths = sorted(must_covered, key=lambda m: m.category == "soft_skill")[:3]
     print(f"      strengths: {labels(strengths)}")
     print(f"      must gaps: {labels(m for m in matching.results if m.kind == 'must' and m.verdict == 'missing' and m.counted)}")
+    for reason in matching.score.excluded:
+        print(f"      NOT ELIGIBLE: {reason}")
     if matching.score.blocking:
-        print(f"      BLOCKING: {'; '.join(matching.score.blocking)}")
+        print(f"      TO CHECK: {'; '.join(matching.score.blocking)}")
     print(f"      nice gaps: {labels(m for m in matching.results if m.kind == 'nice' and m.verdict == 'missing')}")
 
 
@@ -92,6 +94,8 @@ def main(argv: list[str] | None = None) -> None:
             print(f"  {line}")
         for line in report.not_rescored:
             print(f"  not judged again: {line}")
+        for line in report.not_eligible:
+            print(f"  not eligible: {line}")
         return
     if not args.requirements_only:
         checks.require("match")                # Ollama and the models of MATCH_CHAIN

@@ -60,6 +60,17 @@ def test_offers_sorted_by_label_then_percent_and_the_best_match_is_apply_or_long
     assert data.offer_rows()[0].label == "Long shot" and data.home_numbers().best.title == "Job [b]"
 
 
+def test_a_not_eligible_offer_comes_last_with_its_reason_and_no_percent(databases, monkeypatch):
+    from job_watch.matching import store
+    from job_watch.tui.table import match_cell
+    monkeypatch.setattr(data, "must_count", lambda offer: 5)
+    store.save("Bank", "a", {}, "m", "p", 95.0, [], None, ['master degree asked, bachelor in the profile: "q"'])
+    rows = data.offer_rows()
+    assert [(r.title, r.label) for r in rows] == [("Job [b]", "Apply"), ("Job [c]", "Check"), ("Job [a]", "Not eligible")]
+    assert str(match_cell(JobWatchApp(), 95.0, [], 5, rows[2].excluded)) == "Not eligible"
+    assert data.preview(rows[2].id).excluded == ['master degree asked, bachelor in the profile: "q"']
+
+
 def test_empty_databases_are_not_created(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
     monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")

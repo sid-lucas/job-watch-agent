@@ -327,9 +327,11 @@ class DetailScreen(TabScreen):
         for reason in detail.reasons:
             text.append(f"  {reason}\n", style=tone(self.app, "error") if reason.startswith("rejected:") else "")
         text.append("Match ", style="bold")
-        text.append_text(match_cell(self.app, offer.match, offer.blocking, offer.musts))
+        text.append_text(match_cell(self.app, offer.match, offer.blocking, offer.musts, offer.excluded))
+        for reason in offer.excluded:
+            text.append(f"\n  ✗ {reason}", style=tone(self.app, "error"))
         for gap in offer.blocking:
-            text.append(f"\n  ! {gap}", style=tone(self.app, "error"))
+            text.append(f"\n  ! {gap}", style=tone(self.app, "warning"))
         if self.thin():
             text.append(f"\n  {few_words(offer.musts)} · [a] Read ad again", style=tone(self.app, "warning"))
         return text

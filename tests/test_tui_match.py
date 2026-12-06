@@ -152,7 +152,7 @@ def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
             assert str(screen.query_one("#run-what").render()).startswith("0 offers waiting")    # read again
             assert screen.check_action("match", ()) is None                      # nothing left to match
     asyncio.run(run())
-    assert store.scores() == {("Bank", "a"): (100.0, [])}
+    assert store.scores() == {("Bank", "a"): (100.0, [], [])}
 
 
 def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypatch):

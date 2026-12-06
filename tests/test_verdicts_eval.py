@@ -94,3 +94,21 @@ def test_the_conditions_of_the_ad_are_shown_with_each_case():
         {**RAW[1], "condition": "seniority"}, RAW[1]]])
     assert found == ["degree master or equivalent", "2 years after the degree (2 years after the degree)",
                      "German C1", "seniority"]
+
+
+def test_a_not_eligible_offer_shows_its_reason_and_counts_as_ruled_out(stored, capsys):
+    profile, requirements = read_profile(), [Requirement(**r) for r in RAW]
+    storage.save_offers([{"company": "Bank", "key": "d", "link": "", "title": "Senior Job d", "source": "career_site",
+                          "description": "Strong Python skills. Experience with Wazuh.", "score": 50, "status": "new",
+                          "reasons": []}])
+    storage.save_requirements("Bank", "d", RAW, "m", "p")
+    store.save("Bank", "d", {"r1": {"reason": "r", "profile_lines": ["L18"], "verdict": "covered"},
+                             "r2": {"reason": "r", "profile_lines": ["L22"], "verdict": "covered"}},
+               "m", "p", 0.0, [], compare.basis_id(requirements, profile))
+    path = stored / "verdicts.json"
+    path.write_text(json.dumps({"cases": [case("d", "long_shot"), case("d", "no", "eligibility")]}))
+    check_verdicts.main(["--cases", str(path)])
+    out = capsys.readouterr().out
+    assert "OFF long_shot -> Not eligible   Bank | d" in out and "ok  no        -> Not eligible" in out
+    assert 'not eligible: senior position (title): "Senior Job d"' in out
+    assert "apply or long_shot -> Not eligible: 1 (goal 0)" in out

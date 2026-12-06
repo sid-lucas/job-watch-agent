@@ -5,7 +5,7 @@ the program with one line per problem. A missing folder or file says to run job-
 import tomllib
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from job_watch import paths
 from job_watch.offers.criteria import Settings, load_settings
@@ -41,9 +41,27 @@ class LocalModelSettings(BaseModel):
 
 
 class MatchLabelSettings(BaseModel):
-    """The label of a matched offer (matching/labels.py): the match percent from which it is Apply."""
+    """The label of a matched offer (matching/labels.py): the match percent from which it is Apply, and the
+    share of must requirements (soft skills apart) left unknown above which it is Check."""
     model_config = ConfigDict(extra="forbid")
     apply_min: float = Field(default=70, ge=0, le=100)
+    unknown_max: float = Field(default=0.25, ge=0, le=1)
+
+
+# The value of a requirement shown by a line of the profile, by the level tag of that line ([Pro]...) and
+# by its marks ("(ancien)", "(léger)"): the tags of the profile format (matching/profile.LEVELS)
+LEVEL_VALUES = {"Pro": 1.0, "Projet": 0.8, "Labo": 0.6, "Cours": 0.5, "En cours": 0.5, "ancien": 0.6, "léger": 0.6}
+
+
+def level_values(given: dict) -> dict[str, float]:
+    """The values of [match_levels]: the defaults, replaced by the ones given (known names, 0 to 1)."""
+    unknown = sorted(set(given) - set(LEVEL_VALUES))
+    if unknown:
+        raise ValueError(f"unknown level {', '.join(unknown)} (known: {', '.join(LEVEL_VALUES)})")
+    wrong = [name for name, value in given.items() if not isinstance(value, (int, float)) or not 0 <= value <= 1]
+    if wrong:
+        raise ValueError(f"{', '.join(wrong)}: a number from 0 to 1")
+    return {**LEVEL_VALUES, **{name: float(value) for name, value in given.items()}}
 
 
 class UserConfig(BaseModel):
@@ -61,6 +79,12 @@ class UserConfig(BaseModel):
     letter: LetterSettings
     match_sections: dict[str, list[str]]
     match_labels: MatchLabelSettings = MatchLabelSettings()
+    match_levels: dict = Field(default_factory=dict, validate_default=True)     # the defaults, completed
+
+    @field_validator("match_levels")
+    @classmethod
+    def _levels(cls, value: dict) -> dict[str, float]:
+        return level_values(value)
     tools: ToolSettings
     local_models: LocalModelSettings = LocalModelSettings()
 

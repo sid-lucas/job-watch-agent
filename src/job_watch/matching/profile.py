@@ -96,6 +96,8 @@ class Level(BaseModel):
     level: str | None = None        # one of LEVELS, None when unknown
     old: bool = False               # "(ancien)": practised several years ago
     light: bool = False             # "(léger)": used only a little
+    untagged: bool = False          # the line has no level tag at all
+    others: list[str] = []          # the tags of a line with several, none naming the requirement
 
     @property
     def faint(self) -> bool:
@@ -116,24 +118,29 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[^\W_]{2,}", _normal(text)) if w not in _STOP_WORDS}
 
 
+def _tag(found: str) -> str:
+    """The name of a level tag found in a normalized line ("en cours" -> "En cours")."""
+    return next(name for name in LEVELS if name.casefold() == found)
+
+
 def line_level(text: str, names: list[str]) -> Level:
     """Level of a line of the profile for a requirement named by `names` (label, option). A line with
     one level tag: that tag. With several ("Python [Pro], Java [Cours] (ancien)"): the tag of the
-    part that names the requirement; none named: unknown. "(ancien)" and "(léger)" count right after
-    their tag only."""
+    part that names the requirement; none named: unknown, with the tags of the line (others). No tag at
+    all: untagged. "(ancien)" and "(léger)" count right after their tag only."""
     normal = _normal(text)
     segments = [(m.group(1), m.group(2), m.group(3) or "") for m in _SEGMENT.finditer(normal)]
     if not segments:
-        return Level(old=_OLD in normal, light=_LIGHT in normal)
+        return Level(old=_OLD in normal, light=_LIGHT in normal, untagged=True)
     if len(segments) > 1:
         wanted = set().union(*(_words(name) for name in names)) if names else set()
         overlap = [(len(wanted & _words(part)), number) for number, (part, _, _) in enumerate(segments)]
         best, number = max(overlap, key=lambda item: (item[0], -item[1]))
         if not best:
-            return Level()
+            return Level(others=list(dict.fromkeys(_tag(tag) for _, tag, _ in segments)))
         segments = [segments[number]]
     _, tag, marks = segments[0]
-    return Level(level=next(name for name in LEVELS if name.casefold() == tag), old=_OLD in marks,
+    return Level(level=_tag(tag), old=_OLD in marks,
                  light=_LIGHT in marks)
 
 

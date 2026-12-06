@@ -61,6 +61,7 @@ class Outcome(BaseModel):
     label: str                          # one of labels.LABELS, or NOT_MATCHED
     percent: float | None = None
     blocking: list[str] = []
+    excluded: list[str] = []            # the conditions the profile fails (Not eligible)
     conditions: list[str] = []          # the eligibility conditions of its stored requirements
     why: str = ""                       # why the offer is not matched
 
@@ -123,10 +124,11 @@ def outcome(case: Case, profile: str) -> Outcome:
     results, why = stored_results(offer, requirements, profile)
     if results is None:
         return Outcome(case=case, label=NOT_MATCHED, why=why, conditions=conditions(requirements))
-    found = score(requirements, results, profile)
+    found = score(requirements, results, profile, offer.get("title") or "")
     musts = sum(r.kind == "must" for r in requirements)
-    return Outcome(case=case, label=labels.label(found.percent, found.blocking, musts), percent=found.percent,
-                   blocking=found.blocking, conditions=conditions(requirements))
+    return Outcome(case=case, label=labels.label(found.percent, found.blocking, musts, found.excluded),
+                   percent=found.percent, blocking=found.blocking, excluded=found.excluded,
+                   conditions=conditions(requirements))
 
 
 def table(outcomes: list[Outcome]) -> list[str]:
@@ -164,7 +166,8 @@ def case_line(found: Outcome) -> str:
         else f"{found.label} {found.percent:.0f}%"
     line = f"{'OFF ' if found.off else 'ok  '}{case.verdict:<9} -> {shown:<14} {case.company} | {case.title or case.key}"
     details = [f"reason ({case.reason_kind or '-'}): {case.reason}" if case.reason else "",
-               f"blocking: {'; '.join(found.blocking)}" if found.blocking else "",
+               *(f"not eligible: {reason}" for reason in found.excluded),
+               f"to check: {'; '.join(found.blocking)}" if found.blocking else "",
                f"conditions: {'; '.join(found.conditions)}" if found.conditions else "", found.why]
     return line + "".join(f"\n      {d}" for d in details if d)
 

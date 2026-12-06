@@ -50,12 +50,14 @@ def preview_text(app: App, found: Preview | None, selected: bool = False, workin
     else:
         text.append(f"{found.score if found.score is not None else '-'}", style="bold")
     text.append("   Match ")
-    text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking, found.musts))
+    text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking, found.musts, found.excluded))
     text.append("\n")
     if found.local:
         text.append(local_words(found.local) + "\n", style=tone(app, "warning"))
+    for reason in found.excluded:
+        text.append(f"✗ {reason}\n", style=tone(app, "error"))
     for gap in found.blocking:
-        text.append(f"! {gap}\n", style=tone(app, "error"))
+        text.append(f"! {gap}\n", style=tone(app, "warning"))
     if found.match is not None and few_requirements(found.musts):
         text.append(few_words(found.musts) + " (detail: [a] Read ad again)\n", style=tone(app, "warning"))
     if found.counts:
@@ -239,7 +241,7 @@ class OffersScreen(TabScreen):
         muted = tone(self.app, "foreground-muted", "dim")
         grey = muted if row.status in ("dismissed", "closed") else ""
         match = (Text("-", style=muted, justify="right") if grey
-                 else match_cell(self.app, row.match, row.blocking, row.musts))
+                 else match_cell(self.app, row.match, row.blocking, row.musts, row.excluded))
         score = Text("local " if row.local else "", style=grey or tone(self.app, "warning"), justify="right")
         score.append(str(row.score), style=grey or tone(self.app, "foreground"))
         return (self.mark(row), match, score, Text(row.company, style=grey),

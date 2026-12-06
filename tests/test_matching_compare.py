@@ -52,11 +52,11 @@ def test_level_of_a_line_for_a_requirement():
     several = "- Développement : Python [Pro], Bash [Projet], Java [Cours] (ancien)"
     assert line_level(several, ["Python"]) == Level(level="Pro", old=False)       # "(ancien)" is Java's
     assert line_level(several, ["Java"]) == Level(level="Cours", old=True)
-    assert line_level(several, ["Kubernetes"]) == Level()                        # several levels, none named
+    assert line_level(several, ["Kubernetes"]) == Level(others=["Pro", "Projet", "Cours"])   # none named
     assert line_level("- Support Windows et Active Directory [Pro] (ancien)", ["Linux"]) == Level(level="Pro", old=True)
     assert line_level("- Sécurité défensive : SIEM [Pro], réponse à incident [Labo]", ["Incident response",
                                                                                     "réponse incident"]).level == "Labo"
-    assert line_level("| Bachelor en informatique | Haute école |", ["Bachelor"]) == Level()
+    assert line_level("| Bachelor en informatique | Haute école |", ["Bachelor"]) == Level(untagged=True)
 
 
 def test_language_levels():
@@ -204,19 +204,25 @@ def test_match_score_weights_and_values():
                     req("Rust")]
     results = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("partial", ["L30"]),
                                    "r3": answer("missing"), "r4": answer("unknown"), "r5": answer("missing")})
-    # must 2 x (1 + 0.5 + 0), nice 1 x 0, soft skill 0.25 x 0.25: 3.0625 / 7.25
-    assert compare.score(requirements, results, PROFILE).percent == round(100 * 3.0625 / 7.25, 1)
+    # must 2 x (1 + 0.5 + 0), nice 1 x 0; the unknown soft skill left out: 3 / 7
+    assert compare.score(requirements, results, PROFILE).percent == round(100 * 3 / 7, 1)
     assert compare.score([], [], PROFILE).percent == 0
 
 
-def test_blocking_gaps():
+def test_blocking_gaps_and_the_eligibility_of_the_ad():
     german = req("German", category="language").model_copy(update={"level": "B2"})
     requirements = [german, req("German", kind="nice", category="language"),
-                    req("SOC", category="experience", min_years=5), req("SOC", category="experience", min_years=3)]
+                    req("SOC", category="experience", min_years=5, quote="5 years in a SOC"),
+                    req("SOC", category="experience", min_years=3, quote="3 years of professional experience"),
+                    req("SOC", kind="nice", category="experience", min_years=9, quote="ideally 9 years")]
     results = judge(requirements, {"r1": answer("covered", ["L35"]), "r2": answer("missing"),
-                                   "r3": answer("covered", ["L15"]), "r4": answer("covered", ["L15"])})
-    assert compare.score(requirements, results, PROFILE).blocking == [
-        "German B2: missing", "SOC: 5 years asked, 2 in the profile"]       # 3 years: within the margin
+                                   "r3": answer("covered", ["L15"]), "r4": answer("covered", ["L15"]),
+                                   "r5": answer("missing")})
+    found = compare.score(requirements, results, PROFILE, "SOC Analyst")
+    assert found.blocking == ["German B2: missing",                                        # Check
+                              '5 years asked, 2 of total experience in the profile: "5 years in a SOC"']
+    assert found.excluded == ['3 years asked, 2 of total experience in the profile: '      # Not eligible
+                              '"3 years of professional experience"']                     # a nice one: neither
 
 
 # ---------- local calls, storage ----------
@@ -296,8 +302,9 @@ def test_stored_matches_are_scored_again_without_any_call(monkeypatch, tmp_path)
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
     monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
     ad = "Strong Python skills. Experience with Wazuh."
-    storage.save_offers([{"company": "Bank", "key": k, "link": "", "title": f"Job {k}", "description": ad,
-                          "source": "career_site", "score": 50, "status": "new", "reasons": []} for k in "abc"])
+    storage.save_offers([{"company": "Bank", "key": k, "link": "", "title": f"{'Senior ' if k == 'c' else ''}Job {k}",
+                          "description": ad, "source": "career_site", "score": 50, "status": "new", "reasons": []}
+                         for k in "abc"])
     raw = [{"quote": "Strong Python skills", "kind": "must", "category": "skill", "label": "Python", "options": [],
             "min_years": None, "level": ""},
            {"quote": "Experience with Wazuh", "kind": "nice", "category": "tool", "label": "Wazuh", "options": [],
@@ -315,8 +322,10 @@ def test_stored_matches_are_scored_again_without_any_call(monkeypatch, tmp_path)
     report = compare.rescore_all(PROFILE)
     expected = round(100 * (2 * 1.0 + 1 * 0.8) / 3, 1)
     assert store.scores()[("Bank", "a")][0] == expected and store.scores()[("Bank", "c")][0] == expected
-    assert report.changes == [f"Bank | Job a: 50.0% -> {expected}%", f"Bank | Job c: 50.0% -> {expected}%"]
+    assert report.changes == [f"Bank | Job a: 50.0% -> {expected}%", f"Bank | Senior Job c: 50.0% -> {expected}%"]
     assert report.not_rescored == ["Bank | Job b: requirements or profile changed (job-watch match)"]
+    assert report.not_eligible == ['Bank | Senior Job c: senior position (title): "Senior Job c"']
+    assert store.scores()[("Bank", "c")][2] == ['senior position (title): "Senior Job c"']     # stored
 
 
 def test_matching_db_is_refused_with_a_cloud_model_in_the_match_chain(monkeypatch, tmp_path):
@@ -384,7 +393,7 @@ def test_the_profile_and_the_matching_answers_never_go_to_a_cloud_prompt(monkeyp
     match_offers.main(["--top", "1", "--details"])
     assert "L18 - Scripts d'automatisation en Python [Pro]" in capsys.readouterr().out
     assert len(clients.cloud_prompts) == 1 and len(clients.local_prompts) == 2
-    assert store.scores() == {("Bank", "a"): (100.0, [])}
+    assert store.scores() == {("Bank", "a"): (100.0, [], [])}
     stored_answers = json.dumps(store.stored("Bank", "a")["answers"], ensure_ascii=False)
     profile_lines = [line.strip() for line in PROFILE.splitlines() if len(line.strip()) > 12]
     for prompt in clients.cloud_prompts:
@@ -439,7 +448,7 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
 def test_the_modules_that_read_personal_data_have_no_cloud_access():
     cloud = {"job_watch.llm.structured_llm", "job_watch.llm.tool_llm", "job_watch.llm.call_with_retry",
              "job_watch.llm._client", "job_watch.llm.llm_chain", "job_watch.llm.cloud_models"}
-    for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "application/catalog.py",
+    for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "matching/eligibility.py", "application/catalog.py",
                  "application/cv.py", "tui/data.py", "tui/app.py", "tui/home.py", "tui/offers.py", "tui/editor.py", "tui/tabs.py", "tui/run_base.py", "tui/collect.py", "tui/match.py", "tui/generate.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_clean.py", "quota.py", "cli/doctor.py"):
         imports = _imports(SRC / "job_watch" / path)
         assert not imports & cloud, path
@@ -489,3 +498,37 @@ def test_an_availability_is_never_counted_nor_a_gap():
     results = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("missing")})
     assert results[1].verdict == "missing" and not results[1].counted and compare.weight(results[1]) == 0
     assert compare.score(requirements, results, PROFILE).percent == 100.0
+
+
+# ---------- values of the levels, unknown requirements ----------
+
+def test_the_factor_of_a_line_by_its_tag_its_marks_or_no_tag(monkeypatch):
+    factor = compare.level_factor
+    assert factor(Level(level="Projet"), "skill") == 0.8 and factor(Level(level="Cours"), "skill") == 0.5
+    assert factor(Level(level="Pro", old=True), "skill") == 0.6                   # the lowest of tag and mark
+    assert factor(Level(others=["Pro", "Labo"]), "skill") == 0.6                   # several, none named: lowest
+    assert factor(Level(untagged=True), "skill") == 0 and factor(Level(untagged=True), "tool") == 0
+    assert factor(Level(untagged=True), "language") == 1.0 and factor(Level(untagged=True), "education") == 1.0
+    monkeypatch.setattr(config, "MATCH_LEVEL_VALUES", {**config.MATCH_LEVEL_VALUES, "Projet": 1.0})
+    assert factor(Level(level="Projet"), "skill") == 1.0                           # user_config.toml, [match_levels]
+
+
+def test_a_skill_shown_by_a_line_without_any_tag_counts_nothing():
+    requirements = [req("Intrusion detection"), req("Intrusion detection", category="experience")]
+    untagged = [line.id for line in profile_lines(PROFILE) if "Travail de bachelor" in line.text][0]
+    results = judge(requirements, {"r1": answer("covered", [untagged]), "r2": answer("covered", [untagged])})
+    assert [compare.value(m) for m in results] == [0.0, 1.0]
+    partial = judge(requirements[:1], {"r1": answer("partial", [untagged])})
+    assert compare.value(partial[0]) == 0.0
+
+
+def test_unknown_requirements_are_left_out_and_too_many_make_the_label_check(monkeypatch):
+    monkeypatch.setattr(config, "MATCH_UNKNOWN_MAX", 0.25)
+    requirements = [req("Python"), req("Rust"), req("Go"), req("Team player", category="soft_skill")]
+    one = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("unknown"), "r3": answer("covered", ["L18"]),
+                               "r4": answer("unknown")})
+    found = compare.score(requirements, one, PROFILE)
+    assert found.percent == 100.0 and found.blocking == [
+        "1 of 3 must requirements unknown: the percent leaves them out"]          # 1/3 > 0.25, soft skill apart
+    monkeypatch.setattr(config, "MATCH_UNKNOWN_MAX", 0.34)
+    assert compare.score(requirements, one, PROFILE).blocking == []

@@ -25,6 +25,8 @@ def note(run: OfferRun) -> str:
     """Stored results, blocking gaps (with "!"), or why the offer was not matched."""
     if run.status == "matched":
         parts = ["stored"] if run.matching.reused else []
+        if run.matching.score.excluded:
+            parts.append("✗ " + "; ".join(run.matching.score.excluded))
         if run.matching.score.blocking:
             parts.append("! " + "; ".join(run.matching.score.blocking))
         return "; ".join(parts)
@@ -40,7 +42,8 @@ def result_cells(app, run: OfferRun) -> tuple:
     must requirements (as the Offers tab)."""
     score = run.matching.score if run.status == "matched" else None
     musts = sum(r.kind == "must" for r in run.extraction.requirements) if score and run.extraction else None
-    return (match_cell(app, score.percent if score else None, score.blocking if score else [], musts),
+    return (match_cell(app, score.percent if score else None, score.blocking if score else [], musts,
+                       score.excluded if score else []),
             run.offer["company"], run.offer["title"], duration(run.requirements_seconds + run.match_seconds),
             note(run))
 

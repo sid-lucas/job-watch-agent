@@ -22,10 +22,11 @@ CREATE TABLE IF NOT EXISTS matches (
     match_score   REAL,              -- percent, computed in code from the checked answers
     match_blocking TEXT,             -- JSON list of the blocking gaps
     match_basis   TEXT,              -- fingerprint of the inputs only: requirements and profile
+    match_excluded TEXT,             -- JSON list of the conditions the profile fails (Not eligible)
     PRIMARY KEY (company, key)
 )
 """
-ADDED_COLUMNS = {"match_score": "REAL", "match_blocking": "TEXT", "match_basis": "TEXT"}
+ADDED_COLUMNS = {"match_score": "REAL", "match_blocking": "TEXT", "match_basis": "TEXT", "match_excluded": "TEXT"}
 # What the user did with an offer in the terminal app (personal: kept next to the matches, never in
 # offers.db). No row: "new" (never opened).
 STATUS_SCHEMA = """
@@ -91,45 +92,49 @@ def stored(company: str, key: str) -> dict | None:
 
 
 def save(company: str, key: str, answers: dict, model: str, prompt_id: str, score: float,
-         blocking: list[str], basis: str | None = None) -> None:
+         blocking: list[str], basis: str | None = None, excluded: list[str] | None = None) -> None:
     """Store the raw answers of one offer and its score (computed again each time it is read).
-    basis: fingerprint of the requirements and the profile the answers were given on."""
+    basis: fingerprint of the requirements and the profile the answers were given on; excluded: the
+    conditions of the ad the profile fails (Not eligible)."""
     conn = connect()
     try:
         conn.execute("INSERT OR REPLACE INTO matches (company, key, match_answers, match_model, match_prompt, matched,"
-                     " match_score, match_blocking, match_basis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     " match_score, match_blocking, match_basis, match_excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (company, key, json.dumps(answers, ensure_ascii=False), model, prompt_id,
                       datetime.now().isoformat(timespec="seconds"), score, json.dumps(blocking, ensure_ascii=False),
-                      basis))
+                      basis, json.dumps(excluded or [], ensure_ascii=False)))
         conn.commit()
     finally:
         conn.close()
 
 
-def update_score(company: str, key: str, score: float, blocking: list[str]) -> None:
+def update_score(company: str, key: str, score: float, blocking: list[str], excluded: list[str] | None = None) -> None:
     """The score of stored answers computed again (rules or settings changed), answers unchanged."""
     conn = connect()
     try:
-        conn.execute("UPDATE matches SET match_score = ?, match_blocking = ? WHERE company = ? AND key = ?",
-                     (score, json.dumps(blocking, ensure_ascii=False), company, key))
+        conn.execute("UPDATE matches SET match_score = ?, match_blocking = ?, match_excluded = ? "
+                     "WHERE company = ? AND key = ?",
+                     (score, json.dumps(blocking, ensure_ascii=False), json.dumps(excluded or [], ensure_ascii=False),
+                      company, key))
         conn.commit()
     finally:
         conn.close()
 
 
-def scores() -> dict[tuple[str, str], tuple[float, list[str]]]:
-    """(company, key) -> (match percent, blocking gaps) of every matched offer; empty without a
-    matching database (nothing is created)."""
+def scores() -> dict[tuple[str, str], tuple[float, list[str], list[str]]]:
+    """(company, key) -> (match percent, blocking gaps, conditions failed) of every matched offer; empty
+    without a matching database (nothing is created)."""
     if not config.MATCH_DB_PATH.exists():
         local_models(config.MATCH_CHAIN)
         return {}
     conn = connect()
     try:
-        rows = conn.execute("SELECT company, key, match_score, match_blocking FROM matches "
+        rows = conn.execute("SELECT company, key, match_score, match_blocking, match_excluded FROM matches "
                             "WHERE match_score IS NOT NULL").fetchall()
     finally:
         conn.close()
-    return {(r["company"], r["key"]): (r["match_score"], json.loads(r["match_blocking"] or "[]")) for r in rows}
+    return {(r["company"], r["key"]): (r["match_score"], json.loads(r["match_blocking"] or "[]"),
+                                       json.loads(r["match_excluded"] or "[]")) for r in rows}
 
 
 def statuses() -> dict[tuple[str, str], str]:
