@@ -86,12 +86,12 @@ def test_the_whole_journey_home_collect_match_offers_generate(monkeypatch, tmp_p
             await pilot.press("m")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert _row(app.screen.query_one("#run-results"), 0)[:3] == ["100%", "Bank", "Python Engineer"]
+            assert _row(app.screen.query_one("#run-results"), 0)[:3] == ["Apply 100%", "Bank", "Python Engineer"]
 
             await pilot.press("2")                                               # Offers: matched, then ticked
             await pilot.pause()
             offers = app.screen.query_one("#offers")
-            assert offers.row_count == 1 and _row(offers, 0)[1:5] == ["100%", "70", "Bank", "Python Engineer"]
+            assert offers.row_count == 1 and _row(offers, 0)[1:5] == ["Apply 100%", "70", "Bank", "Python Engineer"]
             await pilot.press("space")
             await pilot.pause()
             assert len(app.selection) == 1
@@ -112,7 +112,7 @@ def test_the_whole_journey_home_collect_match_offers_generate(monkeypatch, tmp_p
             await pilot.press("1")                                               # Home: the best match
             await pilot.pause()
             home = _text(app.screen, "#numbers")
-            assert "100%" in home and "Python Engineer @ Bank" in home
+            assert "Apply 100%" in home and "Python Engineer @ Bank" in home
     asyncio.run(run())
     assert [what for _, what in written] == ["both"]
     assert storage.kept_offers()[0]["link"] == "https://feed.example/jobs/1"    # stored by the real graph

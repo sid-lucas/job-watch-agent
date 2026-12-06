@@ -24,7 +24,7 @@ def test_offers_says_what_it_shows_and_how_many_are_hidden(databases, monkeypatc
             await pilot.press("2")
             await pilot.pause()
             line = str(app.screen.query_one("#count").render())
-            assert line == ("Showing 3 offers with score >= 20 (2 hidden) — 2 matched, best match first; "
+            assert line == ("Showing 3 offers with score >= 20 (2 hidden) — 2 matched, by label then best match; "
                             "! = blocking gap · f: active")
             monkeypatch.setattr(config, "MIN_SCORE", 45)
             await pilot.press("1", "2")                                          # read again when shown
@@ -90,7 +90,7 @@ def test_offers_preview_follows_the_selection_with_the_offer_in_full(monkeypatch
             text = str(app.screen.query_one("#preview-text").render())
             assert text.startswith(long_title + "\nBank · Geneva · career_site\nNew: not opened yet\n"
                                    "No CV or letter yet\nFirst seen 30 Nov 2026")                   # in full
-            assert "Score 90   Match 100%" in text and "must 1 covered, 0 partial, 0 missing" in text
+            assert "Score 90   Match Apply 100%" in text and "must 1 covered, 0 partial, 0 missing" in text
             assert str(app.screen.query_one("#preview-link").render()) == "https://bank.example/jobs/a"   # its own line
             await pilot.press("down")                                            # the selection moves
             await pilot.pause()
@@ -119,7 +119,7 @@ def test_enter_opens_the_detail_of_the_offer_and_esc_goes_back(monkeypatch, tmp_
             scores = str(screen.query_one("#detail-scores").render()).splitlines()
             assert scores[:3] == ["Score 90  (kept)", "  SOC (+25): 'security platform'",
                                   "  Is the main workplace in Geneva? (+15): 'Geneva'"]
-            assert scores[3].startswith("Match 100%")
+            assert scores[3].startswith("Match Apply 100%")
             requirements = str(screen.query_one("#detail-requirements").render()).splitlines()
             assert requirements[0] == "Requirements"
             assert requirements[1].startswith("must  covered  Python  — L13 ")              # verdict and proof
@@ -560,7 +560,7 @@ def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(
             await app.workers.wait_for_complete()
             await pilot.pause()
             row = row_of(table, "Job [a]")
-            assert str(table.get_row_at(row)[1]) == "70%" and app.working == {}  # read again: its percent
+            assert str(table.get_row_at(row)[1]) == "Apply 70%" and app.working == {}  # read again: its percent
     asyncio.run(run())
 
 
@@ -700,7 +700,7 @@ def test_no_ad_text_said_with_its_reason_and_fetched_from_the_detail(databases, 
 
 
 def test_too_few_requirements_said_everywhere_and_the_page_read_again_from_the_detail(databases, monkeypatch):
-    """b matched on 1 must requirement (faked): "1 req. only" in the table, the preview and the detail;
+    """b matched on 1 must requirement (faked): "Check (1 req.)" in the table, the preview and the detail;
     a reads its page again (faked)."""
     from job_watch.offers.ad_text import AdFetch
     from job_watch.tui import detail
@@ -721,7 +721,7 @@ def test_too_few_requirements_said_everywhere_and_the_page_read_again_from_the_d
             await pilot.pause()
             table = app.screen.query_one("#offers")
             assert [(str(table.get_row_at(i)[1]), str(table.get_row_at(i)[4])) for i in range(2)] == \
-                [("60% !", "Job [c]"), ("1 req. only", "Job [b]")]       # after the offers matched well
+                [("Check 60%", "Job [c]"), ("Check (1 req.)", "Job [b]")]   # after the other Check offers
             await pilot.press("down")
             await pilot.pause()
             assert ("Only 1 must requirement in the ad: the percent is not a score (detail: [a] Read ad again)"
@@ -730,7 +730,7 @@ def test_too_few_requirements_said_everywhere_and_the_page_read_again_from_the_d
             await pilot.pause()
             screen = app.screen
             scores = str(screen.query_one("#detail-scores").render())
-            assert "Match 1 req. only" in scores and "Only 1 must requirement in the ad" in scores
+            assert "Match Check (1 req.)" in scores and "Only 1 must requirement in the ad" in scores
             assert "[a] Read ad again" in _actions(screen)
             await pilot.press("a")
             await app.workers.wait_for_complete()

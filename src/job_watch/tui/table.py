@@ -13,7 +13,7 @@ from textual.color import Color, ColorParseError
 from textual.widgets import DataTable
 
 from job_watch import config
-from job_watch.tui.data import few_requirements
+from job_watch.matching import labels
 
 # Loading indicator of a run (braille), one frame per tick, in the accent color
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -35,21 +35,27 @@ def tone(app: App, name: str, fallback: str = "") -> str:
     return fallback if color.ansi is not None else color.hex
 
 
-def match_tone(match: float, blocking: list[str]) -> str | None:
-    """Theme variable of a match percent: error with a blocking gap, success >= 70, warning >= 50."""
-    return "error" if blocking else "success" if match >= 70 else "warning" if match >= 50 else None
+def match_tone(label: str) -> str | None:
+    """Theme variable of a label (matching/labels.py): success for Apply, warning for Check, error for
+    Not eligible, none for Long shot."""
+    return labels.TONES[label]
 
 
 def match_cell(app: App, match: float | None, blocking: list[str], musts: int | None = None) -> Text:
-    """The match percent in the colors of the theme; "N req. only" (warning) instead when fewer than
-    MATCH_MIN_REQUIREMENTS must requirements were kept (musts: None when unknown)."""
+    """The label of a matched offer, then its percent, in the colors of the theme: "Apply 82%",
+    "Long shot 55%", "Check 60%" (a blocking gap), "Check (2 req.)" (fewer than MATCH_MIN_REQUIREMENTS
+    must requirements kept: the percent is no score), "Not eligible" (musts: None when unknown)."""
     if match is None:
         return Text("-", style=tone(app, "foreground-muted", "dim"), justify="right")
-    if few_requirements(musts):
-        return Text(f"{musts} req. only" + (" !" if blocking else ""), style=tone(app, "warning"), justify="right")
-    name = match_tone(match, blocking)
-    return Text(f"{match:.0f}%" + (" !" if blocking else ""), style=tone(app, name) if name else "",
-                justify="right")
+    name = labels.label(match, blocking, musts)
+    if name == labels.NOT_ELIGIBLE:
+        shown = name
+    elif labels.few_requirements(musts):
+        shown = f"{name} ({musts} req.)"
+    else:
+        shown = f"{name} {match:.0f}%"
+    color = match_tone(name)
+    return Text(shown, style=tone(app, color) if color else "", justify="right")
 
 
 def spinner_cell(app: App, tick: int) -> Text:

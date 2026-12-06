@@ -40,6 +40,12 @@ class LocalModelSettings(BaseModel):
         return getattr(self, task) or self.default
 
 
+class MatchLabelSettings(BaseModel):
+    """The label of a matched offer (matching/labels.py): the match percent from which it is Apply."""
+    model_config = ConfigDict(extra="forbid")
+    apply_min: float = Field(default=70, ge=0, le=100)
+
+
 class UserConfig(BaseModel):
     """The whole file. profile, criteria, code_criteria, kept_domains, rss_feeds and companies are
     validated by offers/criteria.Settings (load_settings)."""
@@ -54,6 +60,7 @@ class UserConfig(BaseModel):
     companies: dict = {}
     letter: LetterSettings
     match_sections: dict[str, list[str]]
+    match_labels: MatchLabelSettings = MatchLabelSettings()
     tools: ToolSettings
     local_models: LocalModelSettings = LocalModelSettings()
 

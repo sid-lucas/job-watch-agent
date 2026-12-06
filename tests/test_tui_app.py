@@ -43,8 +43,21 @@ def test_home_numbers(databases):
 def test_too_few_requirements_after_the_offers_matched_well_and_never_the_best_match(databases, monkeypatch):
     monkeypatch.setattr(data, "must_count", lambda offer: 1 if offer["key"] == "b" else 5)
     rows = data.offer_rows()
-    assert [(r.title, r.musts) for r in rows] == [("Job [c]", 5), ("Job [b]", 1), ("Job [a]", None)]
-    assert data.home_numbers().best.title == "Job [c]"
+    assert [(r.title, r.label, r.musts) for r in rows] == [("Job [c]", "Check", 5), ("Job [b]", "Check", 1),
+                                                           ("Job [a]", None, None)]
+    assert data.home_numbers().best is None                 # Check: never the best match
+
+
+def test_offers_sorted_by_label_then_percent_and_the_best_match_is_apply_or_long_shot(databases, monkeypatch):
+    from job_watch.matching import store
+    monkeypatch.setattr(data, "must_count", lambda offer: 5)
+    store.save("Bank", "a", {}, "m", "p", 90.0, ["German B2: missing"])          # Check, whatever its percent
+    rows = data.offer_rows()
+    assert [(r.title, r.label, r.match) for r in rows] == [("Job [b]", "Apply", 80.0), ("Job [a]", "Check", 90.0),
+                                                           ("Job [c]", "Check", 60.0)]
+    assert data.home_numbers().best.title == "Job [b]"
+    monkeypatch.setattr(config, "MATCH_APPLY_MIN", 85)                          # user_config.toml, [match_labels]
+    assert data.offer_rows()[0].label == "Long shot" and data.home_numbers().best.title == "Job [b]"
 
 
 def test_empty_databases_are_not_created(tmp_path, monkeypatch):
@@ -61,12 +74,12 @@ def test_the_app_shows_home_then_the_offers_tab_keyboard_only(databases):
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             home = str(app.screen.query_one("#numbers").render())
-            assert "Offers in the database" in home and "80%" in home and "Job [b] @ Bank" in home
+            assert "Offers in the database" in home and "Apply 80%" in home and "Job [b] @ Bank" in home
             await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
-            assert table.row_count == 3 and [str(c).strip() for c in table.get_row_at(0)][:5] == ["●", "80%", "40", "Bank", "Job [b]"]
-            assert str(table.get_row_at(1)[1]) == "60% !"                       # blocking gap marked
+            assert table.row_count == 3 and [str(c).strip() for c in table.get_row_at(0)][:5] == ["●", "Apply 80%", "40", "Bank", "Job [b]"]
+            assert str(table.get_row_at(1)[1]) == "Check 60%"                   # blocking gap: Check
             assert str(table.get_row_at(1)[7]) == "28 Nov 2026 · " + when("2026-11-28").split(" · ")[1]
             await pilot.press("1")
             await pilot.pause()

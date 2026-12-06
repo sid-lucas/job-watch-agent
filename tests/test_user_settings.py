@@ -27,6 +27,17 @@ def test_one_local_model_does_every_task_unless_a_task_has_its_own():
     assert models('[local_models]\nmatch = "qwen3:8b"\nletter = "gemma4:12b"\n') == ("qwen3:8b", "gemma4:12b")
 
 
+LABELS = "[match_labels]\napply_min = 70\n"
+
+
+def test_the_threshold_of_the_apply_label_is_optional_and_checked():
+    assert LABELS in EXAMPLE
+    assert parse(EXAMPLE.replace(LABELS, ""))[0].match_labels.apply_min == 70
+    assert parse(EXAMPLE.replace(LABELS, "[match_labels]\napply_min = 62.5\n"))[0].match_labels.apply_min == 62.5
+    with pytest.raises(SystemExit, match="match_labels.apply_min"):
+        parse(EXAMPLE.replace(LABELS, "[match_labels]\napply_min = 120\n"))
+
+
 @pytest.mark.parametrize("change, expected", [
     (lambda t: t.replace(SECTION, '[local_models]\ndefault = ""\n'), "- local_models.default: "),
     (lambda t: t.replace("min_score = 20", "min_scor = 20"), "- min_score: missing key"),

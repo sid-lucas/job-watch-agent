@@ -132,6 +132,8 @@ MATCH_MIN_REQUIREMENTS = 3
 # proved by [Cours], [En cours], "(ancien)" or "(léger)" is capped at partial; a nice one counts as Labo.
 MATCH_LEVEL_VALUES = {"Pro": 1.0, "Projet": 0.8, "Labo": 0.6}
 MATCH_BLOCKING_YEARS_MARGIN = 1     # min_years above the total experience + this: a blocking gap
+# Label of a matched offer (matching/labels.py): Apply from this percent (user_config.toml, [match_labels])
+MATCH_APPLY_MIN = USER.match_labels.apply_min
 
 # Application documents (step 3): personal data, local models only (MATCH_CHAIN). The model chooses
 # items of the catalog by id, the code inserts their exact text into the Typst template.

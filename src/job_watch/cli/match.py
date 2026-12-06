@@ -18,6 +18,7 @@ from pathlib import Path
 from job_watch import checks, config, stopping
 from job_watch.llm import llm_chain
 from job_watch.matching.compare import Matched, Matching, rescore_all
+from job_watch.matching.labels import label
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import Requirement
 from job_watch.matching.run import OfferRun, match_offers
@@ -47,7 +48,9 @@ VERDICTS = ("covered", "partial", "missing", "unknown")
 
 def show_summary(offer: dict, matching: Matching) -> None:
     """Match %, step 1 score, counts by kind, strengths and gaps."""
-    print(f"      match {matching.score.percent:.0f}% | step 1 score {offer['score']}")
+    musts = sum(m.kind == "must" for m in matching.results)
+    print(f"      {label(matching.score.percent, matching.score.blocking, musts)} | match "
+          f"{matching.score.percent:.0f}% | step 1 score {offer['score']}")
     for kind in ("must", "nice"):
         counts = Counter(m.verdict for m in matching.results if m.kind == kind)
         print(f"      {kind}: " + ", ".join(f"{counts[v]} {v}" for v in VERDICTS))

@@ -1,0 +1,12 @@
+{"cases": [
+ {"company": "Banque Fictive SA", "key": "ref:soc-analyst-2026-01", "title": "SOC Analyst", "link": "https://jobs.example.ch/soc-analyst",
+  "verdict": "apply", "reason": "SIEM and detection rules match my current job", "reason_kind": "coverage"},
+ {"company": "Horlogerie Exemple", "key": "https://careers.example.com/jobs/123", "title": "Cloud Security Engineer", "link": "https://careers.example.com/jobs/123",
+  "verdict": "long_shot", "reason": "3 years of cloud security asked, I have 1 and courses only", "reason_kind": "coverage"},
+ {"company": "Organisation Exemple", "key": "ref:fellow-ai-2026", "title": "AI Engineer (graduate programme)", "link": "https://jobs.example.org/ai-engineer",
+  "verdict": "no", "reason": "Master's degree and 2 years after it required, I have a Bachelor", "reason_kind": "eligibility"},
+ {"company": "Assurance Fictive", "key": "ref:it-support-de", "title": "IT Support Specialist", "link": "https://jobs.example.ch/support",
+  "verdict": "no", "reason": "German C1 required, I have A2", "reason_kind": "eligibility"},
+ {"company": "Startup Imaginaire", "key": "ref:backend-go", "title": "Backend Engineer (Go)", "link": "https://startup.example/jobs/backend",
+  "verdict": "no", "reason": "Go in production expected, never used it", "reason_kind": "coverage"}
+]}

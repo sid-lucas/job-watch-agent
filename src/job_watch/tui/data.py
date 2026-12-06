@@ -10,6 +10,7 @@ from job_watch import config
 from job_watch.application.files import EditableFile, editable_files
 from job_watch.application.document import Generated, generated_for
 from job_watch.application.run import Generation, What, generate
+from job_watch.matching import labels
 from job_watch.matching.requirements import stored_requirements
 from job_watch.matching.run import match_with_profile, stored_matching
 from job_watch.offers.ad_text import AdFetch, fetch_ad
@@ -36,6 +37,11 @@ class OfferRow(BaseModel):
     docs: str = ""                  # documents already generated: "CV · L", "CV", "L", ""
     local: str = ""                 # local model it was judged by, until Gemini does (offers/provisional.py)
 
+    @property
+    def label(self) -> str | None:
+        """Apply, Long shot, Check, Not eligible (matching/labels.py); None when not matched yet."""
+        return None if self.match is None else labels.label(self.match, self.blocking, self.musts)
+
 
 class HomeNumbers(BaseModel):
     total: int                      # offers stored
@@ -43,26 +49,26 @@ class HomeNumbers(BaseModel):
     shown: int                      # kept with a score of at least MIN_SCORE (the offers table)
     rejected: int
     matched: int                    # shown offers with a match percent
-    best: OfferRow | None = None    # best match among them (not one with too few requirements)
+    best: OfferRow | None = None    # best match among them labelled Apply or Long shot
     last_fetched: str | None = None
     statuses: dict[str, int] = {}   # shown offers by status: new, seen, dismissed, closed
     links_checked: str = ""         # the date every link was last checked ("" never)
 
 
 def offer_rows(min_score: int | None = None) -> list[OfferRow]:
-    """Kept offers with a score of at least min_score (MIN_SCORE by default), best match first, then
-    the offers matched on too few must requirements, the offers not matched last; equal matches by
+    """Kept offers with a score of at least min_score (MIN_SCORE by default), by label (Apply, Long shot,
+    Check, Not eligible), best match first in each (in Check, the offers matched on too few must
+    requirements last: their percent is no score), the offers not matched last; equal matches by
     score, then the most recently first seen."""
     min_score = config.MIN_SCORE if min_score is None else min_score
     matched, done, kept = scores(), statuses(), storage.kept_offers(min_score=min_score)
     rows = [_row(o, matched, done, generated) for o, generated in zip(kept, generated_for(kept))]
-    rows.sort(key=lambda r: (r.match is None, few_requirements(r.musts), -(r.match or 0)))   # stable
+    rows.sort(key=lambda r: (r.match is None, labels.rank(r.label) if r.label else 0, few_requirements(r.musts),
+                             -(r.match or 0)))                                          # stable
     return rows
 
 
-def few_requirements(musts: int | None) -> bool:
-    """Too few must requirements for the match percent to be a score (MATCH_MIN_REQUIREMENTS)."""
-    return musts is not None and musts < config.MATCH_MIN_REQUIREMENTS
+few_requirements = labels.few_requirements
 
 
 def few_words(musts: int) -> str:
@@ -111,7 +117,7 @@ def docs_words(generated: Generated) -> str:
 def home_numbers() -> HomeNumbers:
     counts, rows = storage.summary(), offer_rows()
     matched = [r for r in rows if r.match is not None]
-    active = [r for r in matched if r.status in ACTIVE and not few_requirements(r.musts)]
+    active = [r for r in matched if r.status in ACTIVE and r.label in (labels.APPLY, labels.LONG_SHOT)]
     return HomeNumbers(total=counts["total"], kept=counts["kept"], shown=len(rows), rejected=counts["rejected"],
                        matched=len(matched), best=active[0] if active else None,
                        last_fetched=(counts["last_fetched"] or "")[:16] or None,
@@ -164,7 +170,7 @@ def showing_line(shown: int, matched: int, view: str = "active", dismissed: int 
     why = "".join(f", {n} {word}" for n, word in ((dismissed, "dismissed"), (closed, "closed"))
                   if view == "active" and n)
     return (f"Showing {shown} {kind}{offers} with score >= {config.MIN_SCORE} ({hidden} hidden{why}) — "
-            f"{matched} matched, best match first; ! = blocking gap · f: {view}")
+            f"{matched} matched, by label then best match; ! = blocking gap · f: {view}")
 
 
 VERDICTS = ("covered", "partial", "missing", "unknown")

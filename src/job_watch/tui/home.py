@@ -29,8 +29,8 @@ def home_text(app: App, numbers: HomeNumbers) -> Text:
         text.append(f"{value}\n", style="bold")
     text.append(f"{'Best match':<32}", style=muted)
     if numbers.best:
-        best, name = numbers.best, match_tone(numbers.best.match, numbers.best.blocking)
-        text.append(f"{best.match:.0f}%", style=f"bold {tone(app, name)}" if name else "bold")
+        best, name = numbers.best, match_tone(numbers.best.label)
+        text.append(f"{best.label} {best.match:.0f}%", style=f"bold {tone(app, name)}" if name else "bold")
         text.append(f"  {best.title} @ {best.company}")
     else:
         text.append("-", style="bold")

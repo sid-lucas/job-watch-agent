@@ -57,10 +57,10 @@ def test_match_match_runs_in_a_worker_with_progress_last_three_lines_and_results
             assert lines == ["line 2.3", "line 2.4", "LLM error (all models), attempt 1/2: overloaded"]
             table = screen.query_one("#run-results")
             assert [str(c.label) for c in table.columns.values()] == ["Match", "Company", "Title", "Time", "Note"]
-            assert [str(c) for c in table.get_row_at(0)] == ["72% !", "Bank", "Job [a]", "   3s", "! German B2: missing"]
+            assert [str(c) for c in table.get_row_at(0)] == ["Check 72%", "Bank", "Job [a]", "   3s", "! German B2: missing"]
             assert [str(c) for c in table.get_row_at(1)] == ["-", "Bank", "Job [b]", "   0s", "no ad text stored"]
             assert table.row_count == 3                                          # best score first, in order
-            assert table.get_row_at(0)[0].style == tone(app, "error")            # blocking gap: theme error color
+            assert table.get_row_at(0)[0].style == tone(app, "warning")          # blocking gap: Check, warning color
             assert screen.spinner is None and "current" not in table.keys
             assert str(screen.query_one("#run-now").render()) == "Done: 1 of 3 offers matched."
             assert screen.check_action("match", ()) is True and not screen.running
@@ -148,7 +148,7 @@ def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
             await app.workers.wait_for_complete()
             await pilot.pause()
             row = [str(c) for c in screen.query_one("#run-results").get_row_at(0)]
-            assert row[:3] == ["100%", "Bank", "Job [a]"] and row[4] == ""
+            assert row[:3] == ["Apply 100%", "Bank", "Job [a]"] and row[4] == ""
             assert str(screen.query_one("#run-what").render()).startswith("0 offers waiting")    # read again
             assert screen.check_action("match", ()) is None                      # nothing left to match
     asyncio.run(run())
@@ -215,5 +215,5 @@ def test_the_match_tab_says_too_few_requirements_as_the_offers_tab():
                         extraction=Extraction(requirements=requirements, dropped=[]),
                         matching=Matching(results=[], score=Score(percent=100.0, blocking=[])))
     app = JobWatchApp()
-    assert str(result_cells(app, run(1))[0]) == "1 req. only"
-    assert str(result_cells(app, run(3))[0]) == "100%"
+    assert str(result_cells(app, run(1))[0]) == "Check (1 req.)"
+    assert str(result_cells(app, run(3))[0]) == "Apply 100%"

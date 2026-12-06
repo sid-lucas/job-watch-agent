@@ -40,6 +40,12 @@ education = ["formation"]
 certification = ["resume"]
 experience_years = ["resume", "experience professionnelle"]
 
+# Label of a matched offer, shown before its match percent: Apply from apply_min percent, Long shot under it;
+# Check when the percent alone cannot be trusted (a blocking gap, or too few must requirements in the ad).
+# Optional section: 70 by default.
+[match_labels]
+apply_min = 70
+
 # External programs: the Typst CLI (a name on the PATH, or a path) compiles the CV and the letter
 [tools]
 typst = "typst"

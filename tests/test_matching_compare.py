@@ -412,6 +412,9 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
         text = path.read_text(encoding="utf-8")
         if relative.startswith(("job_watch/matching/", "job_watch/application/")) or relative == "job_watch/config.py":
             continue
+        if relative == "evals/check_verdicts.py":       # the verdicts of the user: judged again, no model at all
+            assert not any(i.startswith("job_watch.llm") for i in _imports(path)), relative
+            continue
         assert not any(name in text for name in personal), relative
         imports = _imports(path)
         if relative in ("job_watch/cli/match.py", "job_watch/cli/generate.py",
