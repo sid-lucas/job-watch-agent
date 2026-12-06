@@ -21,7 +21,8 @@ model answers a verdict and the ids of 1 to 3 lines that show it; the code reads
   missing below that;
 - a requirement with options takes the best verdict of its options;
 - min_years above the total experience of the summary caps the verdict at partial.
-Score: sum(weight x value) / sum(weight) (config.MATCH_WEIGHTS, MATCH_VALUES; a covered value times
+Score: sum(weight x value) / sum(weight) (config.MATCH_WEIGHTS, MATCH_VALUES; an availability weighs 0
+and is never a gap; a covered value times
 the factor of the level of its line, MATCH_LEVEL_VALUES), and the blocking gaps
 (a must language missing, min_years above the total experience + MATCH_BLOCKING_YEARS_MARGIN).
 Answers and score are stored in data/personal/matching.db (store.py), never in offers.db.
@@ -122,17 +123,23 @@ def user_prompt(requirements: list[Requirement], profile: str) -> str:
             f"<requirements>\n{_requirement_lines(requirements)}\n</requirements>")
 
 
+def _dumped(requirements: list[Requirement]) -> list[dict]:
+    """The requirements as fingerprinted: the eligibility fields only when set (a requirement without any
+    gives the same fingerprint as before these fields existed: its stored answers stay usable)."""
+    return [r.model_dump(exclude_defaults=True) for r in requirements]
+
+
 def prompt_id(requirements: list[Requirement], profile: str) -> str:
     """Fingerprint of the instructions, the schema, the requirements and the profile: stored answers
     are asked again when any of them changes."""
-    parts = [RULES, Verdict.model_json_schema(), [r.model_dump() for r in requirements], profile_id(profile)]
+    parts = [RULES, Verdict.model_json_schema(), _dumped(requirements), profile_id(profile)]
     return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
 
 
 def basis_id(requirements: list[Requirement], profile: str) -> str:
     """Fingerprint of the inputs only (requirements and profile): stored answers can be judged again
     with new rules of the code as long as it is the same (the answer ids still mean the same)."""
-    parts = [[r.model_dump() for r in requirements], profile_id(profile)]
+    parts = [_dumped(requirements), profile_id(profile)]
     return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
 
 
@@ -147,6 +154,12 @@ class Matched(BaseModel):
     reason: str = ""
     option: str = ""                    # the alternative that gave the verdict
     pro_proof: bool = False             # a line accepted is [Pro] or in the professional experience section
+    condition: str = ""                 # eligibility condition of the requirement (requirements.Condition)
+
+    @property
+    def counted(self) -> bool:
+        """Counted in the score and the gaps: an availability (start date, hours) is never a gap."""
+        return self.condition != "availability"
     notes: list[str] = []               # corrections and caps applied by the code
 
 
@@ -172,7 +185,8 @@ def accepted_sections(requirement: Requirement) -> tuple[str, ...] | None:
 
 def _check(raw, requirement: Requirement, option: str, lines: dict[str, ProfileLine]) -> Matched:
     """One raw answer checked: schema, line ids that exist, sections accepted, level of the line."""
-    base = {"label": requirement.label, "kind": requirement.kind, "category": requirement.category, "option": option}
+    base = {"label": requirement.label, "kind": requirement.kind, "category": requirement.category, "option": option,
+            "condition": requirement.condition}
     try:
         answer = Verdict.model_validate(raw)
     except ValidationError:
@@ -243,6 +257,9 @@ def judge_all(requirements: list[Requirement], answers: dict, profile: str) -> l
 
 
 def weight(result: Matched) -> float:
+    """MATCH_WEIGHTS by kind (a soft skill whatever its kind); 0 for what is not counted (availability)."""
+    if not result.counted:
+        return 0.0
     return config.MATCH_WEIGHTS["soft_skill" if result.category == "soft_skill" else result.kind]
 
 

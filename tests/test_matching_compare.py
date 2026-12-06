@@ -466,3 +466,26 @@ def test_the_statuses_of_the_offers_are_kept_next_to_the_matches(monkeypatch, tm
     assert store.meta("links_fully_checked") == "2026-12-01"
     with pytest.raises(ValueError):
         store.set_status("Bank", "a", "applied")
+
+
+# ---------- eligibility fields of the requirements ----------
+
+def test_a_requirement_without_eligibility_keeps_the_fingerprint_of_before():
+    import hashlib
+    requirements = [req("Python"), req("Wazuh", kind="nice", category="tool")]
+    before = [{"quote": r.quote, "kind": r.kind, "category": r.category, "label": r.label, "options": r.options,
+               "min_years": r.min_years, "level": r.level} for r in requirements]          # the dump before them
+    from job_watch.matching.profile import profile_id
+    expected = hashlib.sha256(json.dumps([before, profile_id(PROFILE)], sort_keys=True,
+                                         ensure_ascii=False).encode()).hexdigest()[:12]
+    assert compare.basis_id(requirements, PROFILE) == expected                # stored answers stay usable
+    seniority = requirements[0].model_copy(update={"condition": "seniority"})
+    assert compare.basis_id([seniority, requirements[1]], PROFILE) != expected
+
+
+def test_an_availability_is_never_counted_nor_a_gap():
+    available = req("Available immediately", category="other").model_copy(update={"condition": "availability"})
+    requirements = [req("Python"), available]
+    results = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("missing")})
+    assert results[1].verdict == "missing" and not results[1].counted and compare.weight(results[1]) == 0
+    assert compare.score(requirements, results, PROFILE).percent == 100.0

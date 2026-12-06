@@ -16,7 +16,9 @@ profile changed since) is counted as "not matched": run job-watch match first.
     python -u -m evals.check_verdicts --template        # writes the cases file to fill (never overwrites)
 
 Measures: the "no" labelled Apply (goal 0), the "apply" still labelled Apply, the "apply" and
-"long_shot" labelled Not eligible (wrongly ruled out, goal 0); the table of the verdicts by label.
+"long_shot" labelled Not eligible (wrongly ruled out, goal 0), the "no" for eligibility whose stored
+requirements hold an eligibility condition (conditions, years, must languages); the table of the
+verdicts by label. Each case shows the conditions extracted from its ad.
 """
 import argparse
 import json
@@ -30,7 +32,7 @@ from job_watch import config, paths
 from job_watch.matching import labels, store
 from job_watch.matching.compare import score, stored_results
 from job_watch.matching.profile import read_profile
-from job_watch.matching.requirements import stored_requirements
+from job_watch.matching.requirements import Requirement, stored_requirements
 from job_watch.offers import storage
 
 EXAMPLE_PATH = Path(__file__).parent / "cases" / "verdicts.example.json"       # fictitious, in the repository
@@ -59,6 +61,7 @@ class Outcome(BaseModel):
     label: str                          # one of labels.LABELS, or NOT_MATCHED
     percent: float | None = None
     blocking: list[str] = []
+    conditions: list[str] = []          # the eligibility conditions of its stored requirements
     why: str = ""                       # why the offer is not matched
 
     @property
@@ -95,6 +98,20 @@ def load_cases(path: Path) -> list[Case]:
     return cases
 
 
+def conditions(requirements: list[Requirement]) -> list[str]:
+    """The eligibility conditions extracted from the ad: conditions, years of experience, must languages."""
+    found = []
+    for r in requirements:
+        if r.condition:
+            found.append(r.condition + (f" {r.degree}" if r.degree else "") + (" or equivalent" if any(
+                o.casefold() == "equivalent" for o in r.options) else ""))
+        if r.min_years is not None:
+            found.append(f"{r.min_years} years{' after the degree' if r.after_degree else ''} ({r.label})")
+        if r.category == "language" and r.kind == "must":
+            found.append(f"{r.label}{f' {r.level}' if r.level else ''}")
+    return found
+
+
 def outcome(case: Case, profile: str) -> Outcome:
     """The label of the offer of one case, from what is stored (no LLM call)."""
     offer = storage.offer_by_key(case.company, case.key)
@@ -105,11 +122,11 @@ def outcome(case: Case, profile: str) -> Outcome:
         return Outcome(case=case, label=NOT_MATCHED, why="no stored requirements (job-watch match)")
     results, why = stored_results(offer, requirements, profile)
     if results is None:
-        return Outcome(case=case, label=NOT_MATCHED, why=why)
+        return Outcome(case=case, label=NOT_MATCHED, why=why, conditions=conditions(requirements))
     found = score(requirements, results, profile)
     musts = sum(r.kind == "must" for r in requirements)
     return Outcome(case=case, label=labels.label(found.percent, found.blocking, musts), percent=found.percent,
-                   blocking=found.blocking)
+                   blocking=found.blocking, conditions=conditions(requirements))
 
 
 def table(outcomes: list[Outcome]) -> list[str]:
@@ -130,11 +147,14 @@ def measures(outcomes: list[Outcome]) -> list[str]:
     no_apply, _ = count(("no",), labels.APPLY)
     apply_kept, applies = count(("apply",), labels.APPLY)
     ruled_out, _ = count(("apply", "long_shot"), labels.NOT_ELIGIBLE)
+    eligibility = [o for o in outcomes if o.case.verdict == "no" and o.case.reason_kind == "eligibility"]
     kinds = Counter(o.case.reason_kind or "-" for o in outcomes if o.case.verdict == "no" and o.label == labels.APPLY)
     by_kind = ", ".join(f"{kind} {n}" for kind, n in sorted(kinds.items()))
     return [f"no -> Apply: {no_apply} (goal 0)" + (f"; by reason: {by_kind}" if by_kind else ""),
             f"apply kept Apply: {apply_kept}/{applies}",
             f"apply or long_shot -> Not eligible: {ruled_out} (goal 0)",
+            f"no for eligibility with a condition extracted: {sum(bool(o.conditions) for o in eligibility)}"
+            f"/{len(eligibility)}",
             f"not matched: {sum(o.label == NOT_MATCHED for o in outcomes)}"]
 
 
@@ -144,7 +164,8 @@ def case_line(found: Outcome) -> str:
         else f"{found.label} {found.percent:.0f}%"
     line = f"{'OFF ' if found.off else 'ok  '}{case.verdict:<9} -> {shown:<14} {case.company} | {case.title or case.key}"
     details = [f"reason ({case.reason_kind or '-'}): {case.reason}" if case.reason else "",
-               f"blocking: {'; '.join(found.blocking)}" if found.blocking else "", found.why]
+               f"blocking: {'; '.join(found.blocking)}" if found.blocking else "",
+               f"conditions: {'; '.join(found.conditions)}" if found.conditions else "", found.why]
     return line + "".join(f"\n      {d}" for d in details if d)
 
 

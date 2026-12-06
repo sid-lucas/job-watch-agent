@@ -59,7 +59,7 @@ def show_summary(offer: dict, matching: Matching) -> None:
     must_covered = [m for m in matching.results if m.kind == "must" and m.verdict == "covered"]
     strengths = sorted(must_covered, key=lambda m: m.category == "soft_skill")[:3]
     print(f"      strengths: {labels(strengths)}")
-    print(f"      must gaps: {labels(m for m in matching.results if m.kind == 'must' and m.verdict == 'missing')}")
+    print(f"      must gaps: {labels(m for m in matching.results if m.kind == 'must' and m.verdict == 'missing' and m.counted)}")
     if matching.score.blocking:
         print(f"      BLOCKING: {'; '.join(matching.score.blocking)}")
     print(f"      nice gaps: {labels(m for m in matching.results if m.kind == 'nice' and m.verdict == 'missing')}")

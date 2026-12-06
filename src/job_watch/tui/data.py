@@ -251,6 +251,7 @@ def preview(offer_id: int) -> Preview | None:
     results, why = stored_matching(offer)
     if results is None:
         return found.model_copy(update={"why_no_details": why})
+    results = [r for r in results if r.counted]         # an availability is never a gap
     counts = {kind: {v: sum(r.kind == kind and r.verdict == v for r in results) for v in VERDICTS}
               for kind in ("must", "nice")}
     missing = [r.label for r in results if r.kind == "must" and r.verdict == "missing"]

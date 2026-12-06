@@ -58,7 +58,7 @@ def test_the_labels_are_judged_again_and_measured_against_the_verdicts(stored, c
     assert "ok  no        -> not matched" in out and "offer not in offers.db" in out
     assert "no -> Apply: 1 (goal 0); by reason: eligibility 1" in out
     assert "apply kept Apply: 1/2" in out and "apply or long_shot -> Not eligible: 0 (goal 0)" in out
-    assert "not matched: 2" in out
+    assert "not matched: 2" in out and "no for eligibility with a condition extracted: 0/1" in out
     rows = {line.split()[0]: line.split()[2:] for line in out.splitlines() if line.startswith(("apply (", "no ("))}
     assert rows == {"apply": ["1", "0", "0", "0", "1"], "no": ["1", "0", "0", "0", "1"]}
     assert store.scores() == before                         # nothing written
@@ -84,3 +84,13 @@ def test_the_fictitious_example_is_valid_and_the_real_cases_are_personal(tmp_pat
     assert check_verdicts.cases_path().parent == config.PERSONAL_DIR
     with pytest.raises(SystemExit, match="--template"):
         check_verdicts.load_cases(tmp_path / "none.json")
+
+
+def test_the_conditions_of_the_ad_are_shown_with_each_case():
+    found = check_verdicts.conditions([Requirement(**r) for r in [
+        {**RAW[0], "condition": "degree", "degree": "master", "options": ["master", "equivalent"]},
+        {**RAW[0], "label": "2 years after the degree", "min_years": 2, "after_degree": True},
+        {**RAW[0], "label": "German", "category": "language", "level": "C1"},
+        {**RAW[1], "condition": "seniority"}, RAW[1]]])
+    assert found == ["degree master or equivalent", "2 years after the degree (2 years after the degree)",
+                     "German C1", "seniority"]

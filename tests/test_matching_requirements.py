@@ -469,3 +469,53 @@ def test_the_techniques_change_the_fingerprint(monkeypatch):
     before = req.prompt_id()
     monkeypatch.setattr(config, "REQUIREMENTS_FOCUS", not config.REQUIREMENTS_FOCUS)
     assert req.prompt_id() != before
+
+
+# ---------- eligibility conditions ----------
+
+ELIGIBILITY_AD = ("Your profile\nPython.\nWhat we offer\nA stipend.\nBe sure to meet the eligibility criteria\n"
+                  "You are a national of a member state.\nBy the deadline, you have a master's degree with 2 years "
+                  "of professional experience since graduation. You are not eligible with only a bachelor's degree.\n"
+                  "You have never had a contract with us before.")
+
+
+def test_focus_keeps_the_eligibility_lines_after_the_benefits():
+    part, note = req.focus(ELIGIBILITY_AD.replace("Python.", "Python. " + "x" * 700))
+    lines = part.split("Other lines of the ad about conditions:\n")[1].splitlines()
+    assert lines == ["Be sure to meet the eligibility criteria", "You are a national of a member state.",
+                     ELIGIBILITY_AD.splitlines()[6]]                 # degree and years since graduation
+    assert note.endswith(", and 3 line(s) about conditions")
+
+
+def test_eligibility_fields_are_checked_and_corrected():
+    ad = ("Title: Senior Data Engineer. You hold a master's degree or equivalent. At least 2 years of professional "
+          "experience since graduation. Available immediately. Strong Python skills.")
+    kept, dropped, notes = req.check_requirements([
+        {**item("Senior Data Engineer", "Senior position", category="other"), "condition": "seniority"},
+        {**item("You hold a master's degree or equivalent", "Master's degree", category="education",
+                options=["master's degree", "equivalent"]), "condition": "degree", "degree": "master"},
+        {**item("At least 2 years of professional experience since graduation", "2 years after the degree",
+                category="experience", min_years=2), "after_degree": True},
+        {**item("Available immediately", "Available immediately", category="other"), "condition": "availability"},
+        {**item("Strong Python skills", "Python"), "after_degree": True, "degree": "bachelor"},     # both wrong
+        {**item("Strong Python skills", "Python 2"), "condition": "driving"}], ad)            # not a condition
+    assert [(r.condition, r.degree, r.after_degree) for r in kept] == [
+        ("seniority", "", False), ("degree", "master", False), ("", "", True), ("availability", "", False),
+        ("", "", False)]
+    assert notes == ["Python: after_degree without a number of years, removed",
+                     "Python: degree bachelor without the condition degree, removed"]
+    assert [d.reason for d in dropped] == ["invalid condition"]
+
+
+def test_requirements_stored_before_the_eligibility_fields_are_read_as_before():
+    stored = [item("Strong Python skills", "Python")]                 # no condition, degree, after_degree
+    [kept], dropped, _ = req.check_requirements(stored, AD)
+    assert dropped == [] and (kept.condition, kept.degree, kept.after_degree) == ("", "", False)
+
+
+def test_the_examples_of_the_instructions_are_valid_requirements():
+    answers = [json.loads(line) for line in req.EXAMPLES.splitlines() if line.startswith("{")]
+    assert all(req.Requirement.model_validate(a) for a in answers)
+    assert {a.get("condition") for a in answers} >= {"degree", "seniority", "work_permit", "availability"}
+    assert any(a.get("after_degree") for a in answers)
+    assert "critical or high-availability" in req.RULES and "never a skill" in req.RULES
