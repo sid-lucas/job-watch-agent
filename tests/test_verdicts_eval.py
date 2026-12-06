@@ -31,8 +31,8 @@ def stored(tmp_path, monkeypatch):
     basis = compare.basis_id(requirements, profile)
     for key in "abc":
         storage.save_requirements("Bank", key, RAW, "m", "p")
-    covered = {"r1": {"reason": "r", "profile_lines": ["L13"], "verdict": "covered"},
-               "r2": {"reason": "r", "profile_lines": ["L17"], "verdict": "covered"}}
+    covered = {"r1": {"reason": "r", "profile_lines": ["L18"], "verdict": "covered"},
+               "r2": {"reason": "r", "profile_lines": ["L22"], "verdict": "covered"}}
     missing = {name: {"reason": "r", "profile_lines": [], "verdict": "missing"} for name in ("r1", "r2")}
     store.save("Bank", "a", covered, "m", "p", 0.0, [], basis)
     store.save("Bank", "b", missing, "m", "p", 0.0, [], basis)

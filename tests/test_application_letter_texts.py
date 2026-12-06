@@ -27,11 +27,11 @@ AD = ("Banque Fictive, Genève. Analyste SOC (80-100 %). Vous surveillez les ale
       "place de notre plateforme cloud sur AWS. Profil : expérience d'un SIEM (Splunk), Python, anglais courant, "
       "Kubernetes. Réf. SOC-2026-14")
 OFFER = {"id": 7, "company": "Banque Fictive", "title": "Analyste SOC", "description": AD}
-RESULTS = [Matched(label="SIEM", kind="must", category="tool", verdict="covered", line=LINES["L11"]),
-           Matched(label="Python", kind="must", category="skill", verdict="covered", line=LINES["L13"]),
-           Matched(label="Detection rules", kind="must", category="skill", verdict="covered", line=LINES["L12"]),
+RESULTS = [Matched(label="SIEM", kind="must", category="tool", verdict="covered", line=LINES["L16"]),
+           Matched(label="Python", kind="must", category="skill", verdict="covered", line=LINES["L18"]),
+           Matched(label="Detection rules", kind="must", category="skill", verdict="covered", line=LINES["L17"]),
            Matched(label="Kubernetes", kind="must", category="tool", verdict="missing"),
-           Matched(label="AWS", kind="nice", category="tool", verdict="partial", line=LINES["L24"])]
+           Matched(label="AWS", kind="nice", category="tool", verdict="partial", line=LINES["L29"])]
 
 COMPANY_TEXT = ("Votre annonce décrit un travail que je connais et que je veux approfondir : surveiller les alertes "
                 "d'un SIEM et améliorer les règles de détection. La mise en place d'une plateforme cloud sur AWS "

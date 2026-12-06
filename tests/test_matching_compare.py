@@ -40,9 +40,9 @@ def judge(requirements, answers):
 def test_numbered_lines_with_their_section():
     lines = {line.id: line for line in profile_lines(PROFILE)}
     assert (lines["L1"].section, lines["L1"].text) == ("0. Résumé", "- Expérience totale : 2 ans (dont 1 an en sécurité)")
-    assert lines["L29"].section == "6. Langues" and "Anglais" in lines["L29"].text
+    assert lines["L34"].section == "6. Langues" and "Anglais" in lines["L34"].text
     assert not any(line.text.startswith("## ") or set(line.text) <= set("|-: ") for line in lines.values())
-    assert numbered(list(lines.values())).splitlines()[10] == ("L11 [2. Expérience professionnelle] - Tri des alertes "
+    assert numbered(list(lines.values())).splitlines()[15] == ("L16 [2. Expérience professionnelle] - Tri des alertes "
                                                               "dans le SIEM [Pro] : Splunk [Pro]")
     assert section_key("0. Résumé") == "resume" and section_key("2. Expérience professionnelle") == "experience professionnelle"
 
@@ -78,12 +78,12 @@ def test_the_code_reads_the_lines_the_model_names():
     results = judge([req("Kubernetes"), req("Rust"), req("Python")], {
         "r1": answer("covered", ["L99"]),                     # no such line
         "r2": answer("missing"),
-        "r3": answer("covered", ["L13", "L25"])})
+        "r3": answer("covered", ["L18", "L30"])})
     assert [m.verdict for m in results] == ["unknown", "missing", "covered"]
     assert results[0].notes == ["line ids not in the profile: L99", "no line of the profile: unknown"]
-    assert results[2].line.id == "L13" and results[2].level.level == "Pro"
-    [result] = judge([req("Python")], {"r1": answer("covered", ["l13"])})          # case of the id ignored
-    assert result.line.id == "L13"
+    assert results[2].line.id == "L18" and results[2].level.level == "Pro"
+    [result] = judge([req("Python")], {"r1": answer("covered", ["l18"])})          # case of the id ignored
+    assert result.line.id == "L18"
 
 
 def test_each_category_accepts_only_its_sections():
@@ -91,14 +91,14 @@ def test_each_category_accepts_only_its_sections():
                      req("SOC experience", category="experience", min_years=1),
                      req("Model benchmarking"), req("Security+", category="certification")], {
         "r1": answer("covered", ["L3"]),                      # "nationalité suisse" does not prove French
-        "r2": answer("covered", ["L8"]),
-        "r3": answer("covered", ["L20"]),                     # a CTF is not years of work
-        "r4": answer("covered", ["L22"]),                     # other categories: any section
+        "r2": answer("covered", ["L13"]),
+        "r3": answer("covered", ["L25"]),                     # a CTF is not years of work
+        "r4": answer("covered", ["L27"]),                     # other categories: any section
         "r5": answer("covered", ["L2"])})
     assert [m.verdict for m in results] == ["unknown", "covered", "unknown", "covered", "covered"]
     assert results[0].notes == ["L3 (0. Résumé) cannot prove a language: covered -> unknown"]
-    [kept] = judge([req("SOC experience", category="experience", min_years=1)], {"r1": answer("covered", ["L20", "L10"])})
-    assert (kept.verdict, kept.line.id) == ("covered", "L10")                # the accepted line is used
+    [kept] = judge([req("SOC experience", category="experience", min_years=1)], {"r1": answer("covered", ["L25", "L15"])})
+    assert (kept.verdict, kept.line.id) == ("covered", "L15")                # the accepted line is used
 
 
 def test_languages_are_compared_by_level():
@@ -106,33 +106,33 @@ def test_languages_are_compared_by_level():
         [result] = judge([req(label, category="language") .model_copy(update={"level": level})],
                          {"r1": answer("covered", [line])})
         return result.verdict
-    assert language("English", "C1", "L29") == "covered"
-    assert language("English", "C2", "L29") == "partial"                   # one level below
-    assert language("German", "B2", "L30") == "missing"                    # A2 for B2
-    assert language("French", "C2", "L28") == "covered"                    # native above C2
-    assert language("German", "", "L30") == "covered"                      # no level asked: the model's verdict
+    assert language("English", "C1", "L34") == "covered"
+    assert language("English", "C2", "L34") == "partial"                   # one level below
+    assert language("German", "B2", "L35") == "missing"                    # A2 for B2
+    assert language("French", "C2", "L33") == "covered"                    # native above C2
+    assert language("German", "", "L35") == "covered"                      # no level asked: the model's verdict
     [result] = judge([req("German", category="language").model_copy(update={"level": "notions"})],
-                     {"r1": answer("missing", ["L30"])})
+                     {"r1": answer("missing", ["L35"])})
     assert result.verdict == "covered"                                     # the code reads the level, not the model
 
 
 def test_weak_or_old_levels_cap_a_must_requirement_at_partial():
     results = judge([req("Java"), req("Java", kind="nice"), req("Azure"), req("Active Directory")], {
-        "r1": answer("covered", ["L25"]), "r2": answer("covered", ["L25"]), "r3": answer("covered", ["L24"]),
-        "r4": answer("covered", ["L15"])})
+        "r1": answer("covered", ["L30"]), "r2": answer("covered", ["L30"]), "r3": answer("covered", ["L29"]),
+        "r4": answer("covered", ["L20"])})
     assert [m.verdict for m in results] == ["partial", "covered", "partial", "partial"]
     assert results[0].notes == ["level [Cours] (ancien): covered -> partial"]
 
 
 def test_the_strongest_accepted_line_gives_the_level():
-    [result] = judge([req("Python")], {"r1": answer("covered", ["L25", "L19", "L13"])})
-    assert result.level.level == "Pro" and result.line.id == "L25"
+    [result] = judge([req("Python")], {"r1": answer("covered", ["L30", "L24", "L18"])})
+    assert result.level.level == "Pro" and result.line.id == "L30"
 
 
 def test_a_requirement_with_options_is_covered_when_one_option_is():
     requirement = req("SIEM", category="tool", options=["QRadar", "Splunk", "Sentinel"])
     assert compare.answer_ids([req("Python"), requirement]) == [["r1"], ["r2_o1", "r2_o2", "r2_o3"]]
-    [result] = judge([requirement], {"r1_o1": answer("missing"), "r1_o2": answer("covered", ["L11"]),
+    [result] = judge([requirement], {"r1_o1": answer("missing"), "r1_o2": answer("covered", ["L16"]),
                                      "r1_o3": answer("unknown")})
     assert (result.verdict, result.option, result.level.level) == ("covered", "Splunk", "Pro")
 
@@ -140,7 +140,7 @@ def test_a_requirement_with_options_is_covered_when_one_option_is():
 def test_min_years_above_the_total_experience_caps_at_partial():
     results = judge([req("SOC experience", category="experience", min_years=3),
                      req("SOC experience", category="experience", min_years=1)],
-                    {"r1": answer("covered", ["L10"]), "r2": answer("covered", ["L10"])})
+                    {"r1": answer("covered", ["L15"]), "r2": answer("covered", ["L15"])})
     assert [m.verdict for m in results] == ["partial", "covered"]
     assert results[0].notes == ["total experience 2 years < 3: covered -> partial"]
 
@@ -159,22 +159,22 @@ def test_the_schema_has_one_required_field_per_requirement_or_option():
 
 def test_the_profile_is_sent_numbered():
     prompt = compare.user_prompt([req("Python")], PROFILE)
-    assert "L13 [2. Expérience professionnelle] - Scripts d'automatisation en Python [Pro]" in prompt
+    assert "L18 [2. Expérience professionnelle] - Scripts d'automatisation en Python [Pro]" in prompt
 
 
 def test_professional_experience_is_not_covered_by_projects():
     def experience(label, quote, lines):
         [result] = judge([req(label, category="experience", quote=quote)], {"r1": answer("covered", lines)})
         return result
-    projects = experience("Production software experience", "Experience delivering production software", ["L19"])
+    projects = experience("Production software experience", "Experience delivering production software", ["L24"])
     assert projects.verdict == "partial"
     assert projects.notes == ["professional experience asked, shown only by projects or courses: covered -> partial"]
-    assert experience("Production frontend experience", "built things", ["L17"]).verdict == "partial"   # label
-    assert experience("Production software experience", "production software", ["L13"]).verdict == "covered"  # [Pro]
-    assert experience("Professional SOC work", "in a SOC", ["L10"]).verdict == "covered"    # section, no level
-    assert experience("Log analysis", "Experience analysing logs", ["L19"]).verdict == "covered"   # no context
-    assert experience("Berufserfahrung im Support", "Berufserfahrung im Support", ["L19"]).verdict == "partial"
-    assert experience("Expérience professionnelle", "expérience en entreprise", ["L20"]).verdict == "partial"
+    assert experience("Production frontend experience", "built things", ["L22"]).verdict == "partial"   # label
+    assert experience("Production software experience", "production software", ["L18"]).verdict == "covered"  # [Pro]
+    assert experience("Professional SOC work", "in a SOC", ["L15"]).verdict == "covered"    # section, no level
+    assert experience("Log analysis", "Experience analysing logs", ["L24"]).verdict == "covered"   # no context
+    assert experience("Berufserfahrung im Support", "Berufserfahrung im Support", ["L24"]).verdict == "partial"
+    assert experience("Expérience professionnelle", "expérience en entreprise", ["L25"]).verdict == "partial"
 
 
 def test_light_is_treated_as_old():
@@ -182,7 +182,7 @@ def test_light_is_treated_as_old():
     assert (docker.level, docker.light, docker.faint, docker.text()) == ("Projet", True, True, "[Projet] (léger)")
     assert line_level("- Wazuh [Projet], Suricata [Projet], Docker [Projet] (léger)", ["Wazuh"]).light is False
     must, nice = judge([req("Docker", category="tool"), req("Docker", kind="nice", category="tool")],
-                       {"r1": answer("covered", ["L17"]), "r2": answer("covered", ["L17"])})
+                       {"r1": answer("covered", ["L22"]), "r2": answer("covered", ["L22"])})
     assert must.verdict == "partial" and must.notes == ["level [Projet] (léger): covered -> partial"]
     assert nice.verdict == "covered" and compare.level_factor(nice.level) == config.MATCH_LEVEL_VALUES["Labo"]
 
@@ -191,18 +191,18 @@ def test_light_is_treated_as_old():
 
 def test_a_covered_value_depends_on_the_level_of_its_line():
     requirements = [req("Python"), req("Wazuh", kind="nice", category="tool"), req("Burp Suite", kind="nice")]
-    results = judge(requirements, {"r1": answer("covered", ["L13"]), "r2": answer("covered", ["L17"]),
-                                   "r3": answer("covered", ["L23"])})
+    results = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("covered", ["L22"]),
+                                   "r3": answer("covered", ["L28"])})
     assert [compare.value(m) for m in results] == [1.0, 0.8, 0.6]           # Pro, Projet, Labo
     # 2 x 1.0 + 1 x 0.8 + 1 x 0.6 over 4
     assert compare.score(requirements, results, PROFILE).percent == round(100 * 3.4 / 4, 1)
-    [no_level] = judge([req("Bachelor", category="education")], {"r1": answer("covered", ["L8"])})
+    [no_level] = judge([req("Bachelor", category="education")], {"r1": answer("covered", ["L13"])})
     assert compare.value(no_level) == 1.0
 
 def test_match_score_weights_and_values():
     requirements = [req("Python"), req("Go"), req("Terraform", kind="nice"), req("Team player", category="soft_skill"),
                     req("Rust")]
-    results = judge(requirements, {"r1": answer("covered", ["L13"]), "r2": answer("partial", ["L25"]),
+    results = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("partial", ["L30"]),
                                    "r3": answer("missing"), "r4": answer("unknown"), "r5": answer("missing")})
     # must 2 x (1 + 0.5 + 0), nice 1 x 0, soft skill 0.25 x 0.25: 3.0625 / 7.25
     assert compare.score(requirements, results, PROFILE).percent == round(100 * 3.0625 / 7.25, 1)
@@ -213,8 +213,8 @@ def test_blocking_gaps():
     german = req("German", category="language").model_copy(update={"level": "B2"})
     requirements = [german, req("German", kind="nice", category="language"),
                     req("SOC", category="experience", min_years=5), req("SOC", category="experience", min_years=3)]
-    results = judge(requirements, {"r1": answer("covered", ["L30"]), "r2": answer("missing"),
-                                   "r3": answer("covered", ["L10"]), "r4": answer("covered", ["L10"])})
+    results = judge(requirements, {"r1": answer("covered", ["L35"]), "r2": answer("missing"),
+                                   "r3": answer("covered", ["L15"]), "r4": answer("covered", ["L15"])})
     assert compare.score(requirements, results, PROFILE).blocking == [
         "German B2: missing", "SOC: 5 years asked, 2 in the profile"]       # 3 years: within the margin
 
@@ -233,7 +233,7 @@ class LocalModel:
         if self.too_long and think:
             raise llm.LocalCallFailed("too long")
         ids = schema.model_json_schema()["required"]
-        return json.dumps({i: self.verdicts.get(i, answer("covered", ["L13"])) for i in ids}), "ollama:fake"
+        return json.dumps({i: self.verdicts.get(i, answer("covered", ["L18"])) for i in ids}), "ollama:fake"
 
 
 OFFER = {"company": "Bank", "key": "a"}
@@ -275,7 +275,7 @@ def test_a_timeout_with_reasoning_is_replaced_by_one_call_without_reasoning(monk
         calls.append(think)
         if think:
             raise llm.LocalCallFailed("timeout")
-        return json.dumps({"r1": answer("covered", ["L13"])}), "ollama:fake"
+        return json.dumps({"r1": answer("covered", ["L18"])}), "ollama:fake"
     monkeypatch.setattr(compare, "local_call", local)
     lines = []
     assert compare.match_offer(OFFER, [req("Python")], PROFILE, log=lines.append).results[0].verdict == "covered"
@@ -305,7 +305,7 @@ def test_stored_matches_are_scored_again_without_any_call(monkeypatch, tmp_path)
     for key in "abc":
         storage.save_requirements("Bank", key, raw, "m", "p")
     requirements = [Requirement(**r) for r in raw]
-    answers = {"r1": answer("covered", ["L13"]), "r2": answer("covered", ["L17"])}
+    answers = {"r1": answer("covered", ["L18"]), "r2": answer("covered", ["L22"])}
     store.save("Bank", "a", answers, "m", "p", 50.0, [], compare.basis_id(requirements, PROFILE))
     store.save("Bank", "b", answers, "m", "p", 50.0, [], "other basis")          # requirements changed since
     store.save("Bank", "c", answers, "m", "p", 50.0, [])                         # before the basis: ids checked
@@ -359,7 +359,7 @@ class Clients:
             def stream(self, messages, **options):
                 clients.local_prompts.append(str(messages))
                 ids = options["format"]["required"]
-                yield AIMessageChunk(content=json.dumps({i: answer("covered", ["L13"]) for i in ids}),
+                yield AIMessageChunk(content=json.dumps({i: answer("covered", ["L18"]) for i in ids}),
                                      response_metadata={"done_reason": "stop"})
         return Local()
 
@@ -380,16 +380,16 @@ def test_the_profile_and_the_matching_answers_never_go_to_a_cloud_prompt(monkeyp
         match_offers.main(["--top", "1"] + (["--refresh"] if run else []))
     out = capsys.readouterr().out
     assert "match 100% | step 1 score 90" in out and "must: 1 covered, 0 partial, 0 missing, 0 unknown" in out
-    assert "strengths: Python" in out and "L13" not in out                  # the detail only with --details
+    assert "strengths: Python" in out and "L18" not in out                  # the detail only with --details
     match_offers.main(["--top", "1", "--details"])
-    assert "L13 - Scripts d'automatisation en Python [Pro]" in capsys.readouterr().out
+    assert "L18 - Scripts d'automatisation en Python [Pro]" in capsys.readouterr().out
     assert len(clients.cloud_prompts) == 1 and len(clients.local_prompts) == 2
     assert store.scores() == {("Bank", "a"): (100.0, [])}
     stored_answers = json.dumps(store.stored("Bank", "a")["answers"], ensure_ascii=False)
     profile_lines = [line.strip() for line in PROFILE.splitlines() if len(line.strip()) > 12]
     for prompt in clients.cloud_prompts:
         assert not any(line in prompt for line in profile_lines)
-        assert "Python [Pro]" not in prompt and stored_answers not in prompt and "L13" not in prompt
+        assert "Python [Pro]" not in prompt and stored_answers not in prompt and "L18" not in prompt
     assert any("Banque Fictive SA" in prompt for prompt in clients.local_prompts)
 
 
@@ -418,7 +418,8 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
         assert not any(name in text for name in personal), relative
         imports = _imports(path)
         if relative in ("job_watch/cli/match.py", "job_watch/cli/generate.py",
-                        "job_watch/cli/forget_company.py"):     # deletes rows of a company, reads none
+                        "job_watch/cli/forget_company.py",      # deletes rows of a company, reads none
+                        "job_watch/cli/doctor.py"):             # the facts of the profile, shown locally
             continue
         if relative == "job_watch/tui/data.py":     # the match percent only
             imports -= {"job_watch.matching.store", "job_watch.matching.store.scores",
@@ -439,7 +440,7 @@ def test_the_modules_that_read_personal_data_have_no_cloud_access():
     cloud = {"job_watch.llm.structured_llm", "job_watch.llm.tool_llm", "job_watch.llm.call_with_retry",
              "job_watch.llm._client", "job_watch.llm.llm_chain", "job_watch.llm.cloud_models"}
     for path in ("matching/compare.py", "matching/store.py", "matching/profile.py", "application/catalog.py",
-                 "application/cv.py", "tui/data.py", "tui/app.py", "tui/home.py", "tui/offers.py", "tui/editor.py", "tui/tabs.py", "tui/run_base.py", "tui/collect.py", "tui/match.py", "tui/generate.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_clean.py", "quota.py"):
+                 "application/cv.py", "tui/data.py", "tui/app.py", "tui/home.py", "tui/offers.py", "tui/editor.py", "tui/tabs.py", "tui/run_base.py", "tui/collect.py", "tui/match.py", "tui/generate.py", "tui/table.py", "tui/companies.py", "tui/quotas.py", "tui/add_company.py", "tui/detail.py", "tui/ad_clean.py", "quota.py", "cli/doctor.py"):
         imports = _imports(SRC / "job_watch" / path)
         assert not imports & cloud, path
 

@@ -7,7 +7,9 @@ a cloud model could receive it. Also read here by the code, never by the LLM:
 - the level of a line for a requirement ([Pro], [Projet], [Labo], [Cours], [En cours], and the marks
   "(ancien)": practised years ago, "(léger)": used only a little);
 - the level of a language (CEFR, and the usual words);
-- the total experience stated in the summary section ("0. Résumé").
+- the facts of the summary section ("0. Résumé"): lines "- Key : value" of known keys (FACT_KEYS: total
+  experience, experience after the degree, highest degree, its year, work permit, nationalities, student,
+  driving licences), each with a fixed format; job-watch doctor names a line that cannot be read.
 Format of the profile: sections "## N. Title" (see examples/profile_example.md of the package,
 copied by job-watch init to data/personal/profile.md of the job-watch folder).
 """
@@ -153,11 +155,115 @@ def language_name(level: int | None) -> str:
     return "-" if level is None else "native" if level == NATIVE else CEFR[level - 1]
 
 
-def total_years(profile: str) -> float | None:
-    """Total experience in years, from the line "Expérience totale" of the summary; None when absent."""
+# Facts of the summary ("0. Résumé"): lines "- Key : value", read by the code only (never by a model), for
+# the conditions of an ad that the code checks itself. Other lines of the summary are free text.
+DEGREES = ("secondaire", "bachelor", "master", "doctorat")             # lowest first
+WORK_PERMITS = ("nationalité suisse", "permis C", "permis B", "permis G", "permis L", "aucune")
+YES_NO = {"oui": True, "non": False}
+# field -> the key as written in the profile
+FACT_KEYS = {"total_years": "Expérience totale", "years_after_degree": "Expérience après diplôme",
+             "degree": "Diplôme le plus élevé", "degree_year": "Année du diplôme",
+             "work_permit": "Autorisation de travail", "nationalities": "Nationalités", "student": "Étudiant",
+             "driving_licences": "Permis de conduire"}
+_YEARS = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:ans?|years?)\b")
+_LICENCE = re.compile(r"[a-z][a-z0-9]{0,2}")
+_NAME = re.compile(r"[^\W\d_][^\W\d_' -]*")
+
+
+class Facts(BaseModel):
+    """The facts given in the summary; None when a fact is not given or not readable."""
+    total_years: float | None = None
+    years_after_degree: float | None = None
+    degree: str | None = None               # one of DEGREES
+    degree_year: int | None = None
+    work_permit: str | None = None          # one of WORK_PERMITS
+    nationalities: list[str] | None = None  # lower case, accents kept
+    student: bool | None = None
+    driving_licences: list[str] | None = None   # categories ("B", "A1"), empty for "aucun"
+
+
+def _choice(value: str, choices: tuple[str, ...]) -> str | None:
+    """The choice a value names (case and accents ignored, a note in parentheses allowed), else None."""
+    base = fold(re.sub(r"\(.*?\)", " ", value), spaces=True)
+    return next((choice for choice in choices if fold(choice, spaces=True) == base), None)
+
+
+def _fact(field: str, value: str):
+    """The value of one fact, or a ValueError with what is expected."""
+    folded = fold(value, spaces=True)
+    if field in ("total_years", "years_after_degree"):
+        number = _YEARS.search(folded)
+        if not number:
+            raise ValueError("expected a number of years (\"2 ans\", \"1,5 an\")")
+        return float(number.group(1).replace(",", "."))
+    if field == "degree":
+        found = _choice(value, DEGREES)
+        if found is None:
+            raise ValueError(f"expected {', '.join(DEGREES[:-1])} or {DEGREES[-1]}")
+        return found
+    if field == "degree_year":
+        if not re.fullmatch(r"(19|20)\d\d", folded):
+            raise ValueError("expected a year (\"2025\")")
+        return int(folded)
+    if field == "work_permit":
+        found = _choice(value, WORK_PERMITS)
+        if found is None:
+            raise ValueError(f"expected {', '.join(WORK_PERMITS[:-1])} or {WORK_PERMITS[-1]}")
+        return found
+    if field == "student":
+        if folded not in YES_NO:
+            raise ValueError("expected oui or non")
+        return YES_NO[folded]
+    names = [name.strip() for name in folded.split(",")]
+    if field == "driving_licences":
+        if folded == "aucun":
+            return []
+        if not all(_LICENCE.fullmatch(name) for name in names):
+            raise ValueError("expected categories separated by commas (\"B\", \"A1, B\") or aucun")
+        return [name.upper() for name in names]
+    names = [" ".join(name.split()).casefold() for name in value.split(",")]        # nationalities
+    if not all(_NAME.fullmatch(name) for name in names):
+        raise ValueError("expected names separated by commas (\"suisse\", \"suisse, française\")")
+    return names
+
+
+def read_facts(profile: str) -> tuple[Facts, list[str]]:
+    """The facts of the summary, and one problem per line of a known key that cannot be read (its id, its
+    text, what is expected) or that repeats a key. A line of another key is free text."""
+    fields = {fold(key, spaces=True): field for field, key in FACT_KEYS.items()}
+    found, problems = {}, []
     for line in profile_lines(profile):
-        if section_key(line.section) == "resume" and "experience totale" in section_key(line.text):
-            number = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:ans?|years?)\b", line.text, re.IGNORECASE)
-            if number:
-                return float(number.group(1).replace(",", "."))
-    return None
+        if section_key(line.section) != "resume" or ":" not in line.text:
+            continue
+        key, value = line.text.split(":", 1)
+        field = fields.get(fold(key.strip(" -*•_"), spaces=True))
+        if field is None:
+            continue
+        if field in found:
+            problems.append(f'{line.id} "{line.text}": {FACT_KEYS[field]} given twice, the first one is kept')
+            continue
+        try:
+            found[field] = _fact(field, value.strip(" *_"))
+        except ValueError as error:
+            problems.append(f'{line.id} "{line.text}": {error}')
+    return Facts(**found), problems
+
+
+def missing_facts(facts: Facts) -> list[str]:
+    """The keys of the facts not given (or not readable), as written in the profile."""
+    return [key for field, key in FACT_KEYS.items() if getattr(facts, field) is None]
+
+
+def check_profile() -> tuple[str, list[str], list[str]] | None:
+    """For job-watch doctor: (the profile file as shown, the lines of facts that cannot be read, the facts
+    not given); None when the file is missing. Stops the program if MATCH_CHAIN holds a cloud model."""
+    local_models(config.MATCH_CHAIN)
+    if not config.PROFILE_PATH.is_file():
+        return None
+    facts, problems = read_facts(config.PROFILE_PATH.read_text(encoding="utf-8"))
+    return paths.shown(config.PROFILE_PATH), problems, missing_facts(facts)
+
+
+def total_years(profile: str) -> float | None:
+    """Total experience in years: the fact "Expérience totale" of the summary; None when absent."""
+    return read_facts(profile)[0].total_years

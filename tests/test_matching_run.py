@@ -72,7 +72,7 @@ EXPECTED = [
         '      strengths: Python\n'
         '      must gaps: -\n'
         '      nice gaps: -\n'
-        "      must covered  [Pro]              Python                                   L13 - Scripts d'automatisation en Python [Pro]\n"
+        "      must covered  [Pro]              Python                                   L18 - Scripts d'automatisation en Python [Pro]\n"
         '           r\n'
         '\n'
         '#2  80  Ops [x] @ Watch  [career_site]\n'

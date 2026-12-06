@@ -1,6 +1,6 @@
-"""Check what job-watch needs: the job-watch folder and its settings, Chromium, Ollama and its models,
-Typst, the API keys (the Gemini key is tested with Google); then which steps can run. Starts no browser
-and calls no model.
+"""Check what job-watch needs: the job-watch folder and its settings, the profile and its facts, Chromium,
+Ollama and its models, Typst, the API keys (the Gemini key is tested with Google); then which steps can
+run. Starts no browser and calls no model.
 
     job-watch doctor
 
@@ -21,6 +21,24 @@ def line(ok: bool, name: str, detail: str, fix: str = "", indent: str = "", opti
     return text + (f"\n      → {fix}" if fix else "")
 
 
+def show_profile() -> None:
+    """The profile and its facts (matching/profile.py: read locally, shown here only): a line of a fact that
+    cannot be read is named with what is expected. Never blocks a step: an unknown fact is checked by hand."""
+    from job_watch.matching.profile import check_profile
+    found = check_profile()
+    if found is None:
+        print(line(False, "Profile", "missing", "run: job-watch init", optional=True))
+        return
+    shown, problems, missing = found
+    print(line(True, "Profile", shown))
+    detail = "every one read" if not missing and not problems else ", ".join(filter(None, [
+        f"{len(problems)} line(s) cannot be read" if problems else "",
+        f"not given: {', '.join(missing)}" if missing else ""]))
+    print(line(not problems and not missing, "facts", detail, indent="  ", optional=True))
+    for problem in problems:
+        print(f"      → {problem}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="job-watch doctor", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -32,6 +50,7 @@ def main(argv: list[str] | None = None) -> None:
     from job_watch.llm import measured_local_models
     from job_watch import checks                # reads and checks the settings (a problem stops here)
     print(line(True, "Settings", paths.shown(paths.USER_CONFIG_PATH)))
+    show_profile()
     found = checks.run(checks.all_names())
     for name, check in found.items():
         print(line(check.ok, check.name, check.detail, check.fix, indent="  " if name.startswith("model:") else "",

@@ -122,7 +122,7 @@ def test_enter_opens_the_detail_of_the_offer_and_esc_goes_back(monkeypatch, tmp_
             assert scores[3].startswith("Match Apply 100%")
             requirements = str(screen.query_one("#detail-requirements").render()).splitlines()
             assert requirements[0] == "Requirements"
-            assert requirements[1].startswith("must  covered  Python  — L13 ")              # verdict and proof
+            assert requirements[1].startswith("must  covered  Python  — L18 ")              # verdict and proof
             assert str(screen.query_one("#detail-ad").render()) == \
                 "The ad\nAbout you. Strong Python skills. German is a plus."
             await pilot.press("escape")

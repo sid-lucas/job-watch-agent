@@ -7,6 +7,11 @@
 - Permis de conduire : B
 - Taux : 80-100 %
 - Disponibilité : dès le 1er mars 2027
+- Diplôme le plus élevé : bachelor
+- Année du diplôme : 2025
+- Expérience après diplôme : 1 an
+- Nationalités : suisse
+- Étudiant : non
 
 ## 1. Formation
 | Diplôme | École | Années | Remarque |

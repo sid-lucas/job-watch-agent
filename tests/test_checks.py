@@ -88,6 +88,25 @@ def test_doctor_shows_every_check_then_the_steps(chains, monkeypatch, capsys):
     assert "✗ Add a company                   blocked: chromium" in out
 
 
+def test_doctor_names_the_facts_of_the_profile_that_cannot_be_read_without_blocking(chains, monkeypatch, capsys,
+                                                                                    tmp_path):
+    from job_watch import config
+    from job_watch.cli import doctor
+    monkeypatch.setattr(checks, "_probe", fake({}))
+    doctor.main([])
+    assert "✓   facts" + " " * 11 + "every one read" in capsys.readouterr().out          # the fictitious profile
+    profile = tmp_path / "profile.md"
+    profile.write_text("## 0. Résumé\n- Diplôme le plus élevé : licence\n- Expérience totale : 2 ans\n")
+    monkeypatch.setattr(config, "PROFILE_PATH", profile)
+    doctor.main([])                                                             # no SystemExit: exit status 0
+    out = capsys.readouterr().out
+    assert "✓ Profile" in out and "!   facts" + " " * 11 + "1 line(s) cannot be read, not given: " in out
+    assert '→ L1 "- Diplôme le plus élevé : licence": expected secondaire, bachelor, master or doctorat' in out
+    monkeypatch.setattr(config, "PROFILE_PATH", tmp_path / "none.md")
+    doctor.main([])
+    assert "! Profile" + " " * 11 + "missing\n      → run: job-watch init" in capsys.readouterr().out
+
+
 def test_doctor_only_warns_when_the_serper_key_alone_is_missing(chains, monkeypatch, capsys):
     from job_watch.cli import doctor
     monkeypatch.setattr(checks, "_probe", fake({"serper": ("missing", "add SERPER_API_KEY=...")}))
