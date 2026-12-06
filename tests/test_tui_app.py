@@ -391,7 +391,7 @@ def test_one_long_task_at_a_time_in_the_whole_app(databases, three_waiting, monk
             time.sleep(0.01)
     graph, _seen = _fake_graph(gate)
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 4)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 4)
 
     async def run():
         app = JobWatchApp()
@@ -426,7 +426,7 @@ def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_show
             time.sleep(0.01)
     graph, _seen = _fake_graph(gate)
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 4)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 4)
     reason = "A collect is running — wait for it or stop it in Collect"
 
     def footer_key(app, key):

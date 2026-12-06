@@ -10,7 +10,7 @@ or a title and location can repeat between companies, so the primary key is (com
 import json
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from job_watch import config
@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS list_readings (
     failed_chunks INTEGER,              -- text chunks every model failed on
     complete      INTEGER NOT NULL,     -- 1: read completely
     why_not       TEXT,                 -- why the reading is not complete
+    deferred      INTEGER,              -- new offers left for the next run (criteria waiting); NULL: before
     PRIMARY KEY (company, read_at)
 )
 """
@@ -75,20 +76,38 @@ def complete_reading(stop: str, stated_total: int | None, found: int, failed_chu
     return ""
 
 
-def save_reading(conn: sqlite3.Connection, company: str, read_at: str, stop: str, stated_total: int | None,
-                 found: int, failed_chunks: int, read_model: str = "") -> None:
-    """Record one reading of a company list (written with the listed offers, in the same transaction)."""
+def _readings_table(conn: sqlite3.Connection) -> None:
+    """list_readings created, and its column deferred added to a table created before it."""
     conn.execute(READINGS_SCHEMA)
+    if "deferred" not in {row[1] for row in conn.execute("PRAGMA table_info(list_readings)")}:
+        conn.execute("ALTER TABLE list_readings ADD COLUMN deferred INTEGER")
+
+
+def save_reading(conn: sqlite3.Connection, company: str, read_at: str, stop: str, stated_total: int | None,
+                 found: int, failed_chunks: int, read_model: str = "", deferred: int = 0) -> None:
+    """Record one reading of a company list (written with the listed offers, in the same transaction)."""
+    _readings_table(conn)
     why = complete_reading(stop, stated_total, found, failed_chunks, read_model)
-    conn.execute("INSERT OR REPLACE INTO list_readings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                 (company, read_at, stop, stated_total, found, failed_chunks, int(not why), why))
+    conn.execute("INSERT OR REPLACE INTO list_readings (company, read_at, stop, stated_total, found, failed_chunks, "
+                 "complete, why_not, deferred) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (company, read_at, stop, stated_total, found, failed_chunks, int(not why), why, deferred))
+
+
+def read_recently(conn: sqlite3.Connection, hours: float, now: datetime | None = None) -> set[str]:
+    """The companies whose last reading was complete, left no offer for the next run, and is less than
+    hours old. A company stopped while it was read has no reading of that run: its last one counts."""
+    since = (now or datetime.now(timezone.utc)) - timedelta(hours=hours)
+    rows = conn.execute("SELECT company, read_at, complete, deferred FROM list_readings AS r WHERE read_at = "
+                        "(SELECT MAX(read_at) FROM list_readings WHERE company = r.company)")
+    return {company for company, read_at, complete, deferred in rows
+            if complete and not deferred and datetime.fromisoformat(read_at) >= since}
 
 
 def connect(path: Path | None = None) -> sqlite3.Connection:
     """Open the database (config.DB_PATH by default, read at call time) and create the tables if needed."""
     conn = sqlite3.connect(path or config.DB_PATH)
     conn.execute(SCHEMA)
-    conn.execute(READINGS_SCHEMA)
+    _readings_table(conn)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(listed_offers)")}
     for name, kind in ADDED_COLUMNS.items():        # table created before the triage: add the columns
         if name not in columns:

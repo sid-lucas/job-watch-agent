@@ -8,6 +8,9 @@ title, company and location.
 
 A company that fails is logged and skipped: the others are still collected. Nothing is
 written here: save_results stores the offers and listed_offers together, at the end.
+A company whose list was read completely less than config.COLLECT_SKIP_HOURS ago is skipped
+(companies_to_read), unless the state asks to read every list (read_all): a stopped collection goes on
+where it stopped.
 When only the local model is left (Gemini key refused, quota spent...), the run stops after the
 current company, unless the user allowed the local model (llm.stop_cause). Stopped now by the user
 (stopping.py): the company in progress is dropped (nothing of it stored or recorded as seen, read
@@ -23,11 +26,11 @@ from job_watch.list_agent.collect import CompanyCollection, DetailCollection, co
 from job_watch.list_agent.detail import plan_details
 from job_watch.list_agent.extraction import CheckedOffer
 from job_watch.offers.ad_text import SKIPPED_WORDS, page_note
-from job_watch import stopping
+from job_watch import config, stopping
 from job_watch.llm import stop_cause
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
-from job_watch.offers.listed import connect as connect_listed, stored_asked
+from job_watch.offers.listed import connect as connect_listed, read_recently, stored_asked
 from job_watch.offers.nodes import score_offers, step, wants
 from job_watch.report import failure, say
 from job_watch.offers.state import JobState, Offer
@@ -42,6 +45,25 @@ def registry_companies(registry: dict, only: list[str] | None = None) -> list[tu
     return [(company, entry["jobs_url"]) for company, entry in registry.items()
             if entry.get("status") == "ok" and entry.get("jobs_url")
             and (wanted is None or company.casefold() in wanted)]
+
+
+def companies_to_read(registry: dict, only: list[str] | None = None,
+                      read_all: bool = False) -> tuple[list[tuple[str, str]], list[str]]:
+    """(company, jobs_url) to read, and the companies skipped: read completely less than
+    config.COLLECT_SKIP_HOURS ago (offers/listed.read_recently); read_all: none skipped."""
+    companies = registry_companies(registry, only)
+    if read_all or not companies:
+        return companies, []
+    conn = connect_listed()
+    try:
+        recent = read_recently(conn, config.COLLECT_SKIP_HOURS)
+    finally:
+        conn.close()
+    return [c for c in companies if c[0] not in recent], [name for name, _ in companies if name in recent]
+
+
+def skipped_line(skipped: list[str]) -> str:
+    return f"{len(skipped)} skipped, read less than {config.COLLECT_SKIP_HOURS:g} h ago"
 
 
 def why_not_collected(registry: dict, requested: list[str]) -> list[str]:
@@ -191,8 +213,8 @@ def fetch_career_sites(state: JobState) -> dict:
         say("fetch_career_sites: skipped")
         return {"offers": offers}
     registry = load_registry()
-    companies = registry_companies(registry, state.get("companies"))
-    say(f"fetch_career_sites: {len(companies)} companies")
+    companies, skipped = companies_to_read(registry, state.get("companies"), bool(state.get("read_all")))
+    say(f"fetch_career_sites: {len(companies)} companies" + (f", {skipped_line(skipped)}" if skipped else ""))
     for line in why_not_collected(registry, state.get("companies") or []):
         say(f"  not collected: {line}")
     fetched = datetime.now(timezone.utc).isoformat()
@@ -245,4 +267,4 @@ def fetch_career_sites(state: JobState) -> dict:
         conn.close()
     # listed_offers is written by save_results, with the offers (one transaction)
     return {"offers": offers, "collections": collections, "companies_left": left,
-            "stopped": stop_cause() if left else ""}
+            "companies_skipped": skipped, "stopped": stop_cause() if left else ""}

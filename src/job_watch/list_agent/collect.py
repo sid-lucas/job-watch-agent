@@ -88,7 +88,7 @@ def save_collection(conn: sqlite3.Connection, collection: CompanyCollection, com
     Deferred offers are left out: they stay new for the next run."""
     offers = [o for o in collection.offers if o.key not in collection.deferred]
     save_reading(conn, collection.company, collection.seen, collection.stop, collection.stated_total,
-                 len(collection.offers), collection.failed_chunks, collection.read_model)
+                 len(collection.offers), collection.failed_chunks, collection.read_model, len(set(collection.deferred)))
     return save_listed_offers(conn, collection.company, offers, collection.seen, keep=keep, commit=commit)
 
 

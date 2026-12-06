@@ -62,7 +62,7 @@ def test_add_a_company_one_proposal_goes_straight_to_its_careers_page_then_one_f
     looked = _fake_careers(monkeypatch, _page("https://www.nespresso.com/ch/en/jobs", pages=3))
     graph, seen = _fake_graph()
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 3)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 3)
 
     async def run():
         app = JobWatchApp()

@@ -218,6 +218,10 @@ MAX_PAGE_CHARS = 8000   # page text is truncated to this size
 AGENT_MAX_LLM_CALLS = 50                  # agent turns per job list (UBS, 13 pages: about 30)
 AGENT_MAX_CLICKS_WITHOUT_NEW_CONTENT = 3  # consecutive pagination clicks that bring no line never seen
 MAX_DETAIL_PAGES = 20   # offer pages opened per career-site run (detail phase)
+# A company whose list was read completely, with no offer left for later, less than this many hours ago is
+# skipped by a collection (offers/career_sites.companies_to_read): a stopped collection goes on where it
+# stopped. job-watch collect --all, or [e] in the Collect tab, reads every list again.
+COLLECT_SKIP_HOURS = 20
 # Links of active offers checked at each collection, the ones checked the longest ago (matching/links.py)
 LINK_CHECK_PER_RUN = 15
 MISSING_DETAILS_PER_RUN = 10   # offers without ad text whose page is opened again at each collection

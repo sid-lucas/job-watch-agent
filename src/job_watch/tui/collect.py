@@ -1,7 +1,8 @@
 """The Collect tab: the collection of job-watch collect (RSS feeds, career sites), the sources and the
 companies ticked here (in memory only); one row per feed and company; stopped after the current company
 on request (s), or at once (s again: the company in progress dropped, read again on the next run); what
-was collected before is still saved. Written to the run journal (public run information),
+was collected before is still saved. A company whose list was read completely less than
+config.COLLECT_SKIP_HOURS ago is skipped (said on the lines of the run); e collects reading every list again. Written to the run journal (public run information),
 which is closed at its end. Stopped too when only the local model is left; l then goes on with it. Also: Add a company (a), Check all links (k).
 """
 import time
@@ -78,9 +79,10 @@ def total_counts(all_counts: list[dict]) -> dict:
 
 class CollectScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "collect", "collect", COLLECT_COLUMNS, "company"
-    START_ACTIONS = ("collect",)
+    START_ACTIONS = ("collect", "collect_all")
     SETTING_ACTIONS = ("rss", "sites", "companies", "add", "links")
-    BINDINGS = [Binding("c", "collect", "Collect"), Binding("r", "rss", "RSS"),
+    BINDINGS = [Binding("c", "collect", "Collect"), Binding("e", "collect_all", "Collect, read every list again"),
+                Binding("r", "rss", "RSS"),
                 Binding("w", "sites", "Career sites"), Binding("o", "companies", "Companies"),
                 Binding("a", "add", "Add a company"), Binding("k", "links", "Check all links"),
                 Binding("l", "local", "Continue locally"), Binding("s", "stop", "Stop after this one"),
@@ -191,14 +193,19 @@ class CollectScreen(RunScreen):
         for checkbox in self.query(Checkbox):                # no change of the sources during a task
             checkbox.disabled = bool(self.app.task)
 
-    def action_collect(self) -> None:
+    def action_collect(self, read_all: bool = False) -> None:
+        """c: the lists read completely less than config.COLLECT_SKIP_HOURS ago are skipped; e (read_all): not."""
         if self.app.task or self.reason():
             return
         sources, ticked = self.ticked_sources(), self.ticked_companies()
         companies = ticked if len(ticked) < len(self.all_companies()) else None    # None: every company
         label = " and ".join({"rss": "RSS", "career_sites": f"{len(ticked)} career sites"}[s] for s in sources)
-        self.start(planned_steps(sources, companies), f"Collecting from {label}...",
-                   lambda: self.worker(sources, companies))
+        self.start(planned_steps(sources, companies, read_all),
+                   f"Collecting from {label}" + (", every list read again" if read_all else "") + "...",
+                   lambda: self.worker(sources, companies, read_all=read_all))
+
+    def action_collect_all(self) -> None:
+        self.action_collect(read_all=True)
 
     def action_local(self) -> None:
         """l: what is left of the collection stopped without Gemini, with the local model."""
@@ -269,17 +276,20 @@ class CollectScreen(RunScreen):
         ended = "Done" if every and not error else "Stopped"
         self.query_one("#run-summary", Static).update(Text(f"{ended}: {counts}"))
 
-    def worker(self, sources: list[str], companies: list[str] | None, local: bool = False) -> None:
-        """local: go on when only the local model is left."""
+    def worker(self, sources: list[str], companies: list[str] | None, local: bool = False,
+               read_all: bool = False) -> None:
+        """local: go on when only the local model is left; read_all: the lists read recently too."""
         call = self.app.call_from_thread
         report.open_log()
         report.note(f"run: terminal app, collect --sources {','.join(sources)}"
                     + (f" --companies {','.join(companies)}" if companies is not None else "")
-                    + (" --continue-local" if local else ""))
+                    + (" --continue-local" if local else "") + (" --all" if read_all else ""))
         state = {"offers": [], "sources": sources, "stop": self.stop_requested.is_set,
                  "on_step": lambda *event: call(self.step_event, *event)}
         if companies is not None:
             state["companies"] = companies
+        if read_all:
+            state["read_all"] = True
         before = llm.model_calls()
         try:
             found = checks.run(["gemini"])

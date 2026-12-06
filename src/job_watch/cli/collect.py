@@ -4,8 +4,12 @@ command line (the same as main.py before the terminal app).
     job-watch collect                                                  # RSS and every career site of the registry
     job-watch collect --sources rss                                    # RSS only
     job-watch collect --sources career_sites --companies "Lombard Odier,ICRC"
+    job-watch collect --all                                            # read again the lists read recently too
     job-watch collect --continue-local                                 # go on with the local model without Gemini
     job-watch collect --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
+
+A company whose list was read completely less than 20 h ago (config.COLLECT_SKIP_HOURS) is skipped, so
+that a stopped collection goes on where it stopped; --all reads every list again.
 
 When Gemini cannot answer (key missing or refused, quota spent, network), the collection stops after the
 current company and says why; what was collected is saved. With --continue-local it goes on, much slower, with a measured local model only (config.MEASURED_LOCAL_MODELS);
@@ -29,6 +33,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sources", default=",".join(SOURCES),
                         help="comma-separated: rss, career_sites (default: both)")
     parser.add_argument("--companies", help="comma-separated registry companies (default: every 'ok' entry)")
+    parser.add_argument("--all", action="store_true", dest="read_all",
+                        help="read again the lists read completely less than "
+                             f"{config.COLLECT_SKIP_HOURS:g} h ago (skipped by default)")
     parser.add_argument("--continue-local", action="store_true",
                         help="go on with the local model (slow) when Gemini cannot answer, instead of stopping")
     parser.add_argument("--db", type=Path, help=f"database file (default: {config.DB_PATH})")
@@ -118,6 +125,8 @@ def main(argv: list[str] | None = None) -> dict:
     state = {"offers": [], "sources": args.sources, "stop": stopping.stop_requested}
     if args.companies:
         state["companies"] = args.companies
+    if args.read_all:
+        state["read_all"] = True
     with stopping.ctrl_c() as stopped, llm.paced():      # spaced Gemini requests (limit per minute)
         result = build_graph().invoke(state)
     show(result)

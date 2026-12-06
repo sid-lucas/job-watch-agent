@@ -3,7 +3,7 @@ from langgraph.graph import StateGraph, START, END
 from job_watch import config
 from job_watch.registry.store import load_registry
 
-from job_watch.offers.career_sites import fetch_career_sites, registry_companies
+from job_watch.offers.career_sites import companies_to_read, fetch_career_sites
 from job_watch.offers.nodes import (check_links, deduplicate, fetch_missing_ads, fetch_rss, redo_local, save_results,
                                     score_offers, triage_rss)
 from job_watch.offers.state import JobState
@@ -44,10 +44,10 @@ def build_graph():
     return builder.compile()
 
 
-def planned_steps(sources: list[str], companies: list[str] | None = None) -> int:
+def planned_steps(sources: list[str], companies: list[str] | None = None, read_all: bool = False) -> int:
     """Steps of a run that end with "done" or "failed" whatever happens (progress of the terminal app):
-    each RSS feed, each career site collected (companies: only these), the criteria, the save, the
-    local results judged again, the link checks and the missing ad texts."""
+    each RSS feed, each career site collected (companies: only these; read_all: the ones read recently
+    too), the criteria, the save, the local results judged again, the link checks and the missing ad texts."""
     feeds = len(config.SETTINGS.rss_feeds) if "rss" in sources else 0
-    sites = len(registry_companies(load_registry(), companies)) if "career_sites" in sources else 0
+    sites = len(companies_to_read(load_registry(), companies, read_all)[0]) if "career_sites" in sources else 0
     return feeds + sites + 5

@@ -79,7 +79,7 @@ def test_collect_reads_only_the_ticked_sources_and_companies(databases, monkeypa
     graph, seen = _fake_graph()
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
     planned = []
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: planned.append(companies) or 4)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: planned.append(companies) or 4)
 
     async def run():
         app = JobWatchApp()
@@ -95,11 +95,35 @@ def test_collect_reads_only_the_ticked_sources_and_companies(databases, monkeypa
     asyncio.run(run())
 
 
+def test_collect_e_reads_every_list_again(databases, monkeypatch):
+    graph, seen = _fake_graph()
+    monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
+    planned = []
+    monkeypatch.setattr(tui_collect, "planned_steps",
+                        lambda sources, companies=None, read_all=False: planned.append(read_all) or 4)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            await pilot.press("c")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "read_all" not in seen                                        # c: recent lists skipped
+            seen.clear()
+            await pilot.press("e")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert seen["read_all"] is True and planned == [False, True]
+            assert screen.check_action("collect_all", ()) is True
+    asyncio.run(run())
+
+
 def test_collect_collect_shows_each_step_with_the_indicator_and_writes_the_journal(databases, monkeypatch):
     from job_watch import report
     graph, seen = _fake_graph()
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 5)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 5)
     monkeypatch.setattr(config, "LOG_DIR", config.DB_PATH.parent / "logs")
 
     async def run():
@@ -144,7 +168,7 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
             time.sleep(0.01)
     graph, seen = _fake_graph(gate)
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 4)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 4)
     app = JobWatchApp()
 
     async def run():
@@ -192,7 +216,7 @@ def test_collect_second_s_stops_now_and_says_what_is_kept(databases, monkeypatch
         seen_now.append(stopping.cancelled())
     graph, seen = _fake_graph(gate)
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 4)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 4)
     app = JobWatchApp()
 
     async def run():
@@ -229,7 +253,7 @@ def test_a_stop_now_that_comes_out_of_the_task_still_ends_it(databases, monkeypa
         raise stopping.Cancelled()
     graph, _seen = _fake_graph(gate)
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 4)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 4)
     app = JobWatchApp()
 
     async def run():
@@ -361,7 +385,7 @@ def test_the_footer_keys_are_normal_again_as_soon_as_a_collect_ends(databases, m
             raise RuntimeError("the graph failed")
         return {"offers": [], "new_offers": []}
     monkeypatch.setattr(tui_collect, "build_graph", lambda: SimpleNamespace(invoke=invoke))
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 3)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 3)
 
     def greyed(app):
         return {k.key: k.has_class("-disabled") for k in app.screen.query(FooterKey)}
@@ -407,7 +431,7 @@ def test_collect_and_match_never_scroll_at_usual_sizes(databases, three_waiting,
     shown next to the actions: neither the screen nor the body of the tab scrolls."""
     graph, _seen = _fake_graph()
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
-    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None: 5)
+    monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 5)
 
     def no_scroll(screen):
         return screen.max_scroll_y == 0 and screen.query_one(".run-body").max_scroll_y == 0
