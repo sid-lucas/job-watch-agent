@@ -224,6 +224,11 @@ COLLECT_SKIP_HOURS = USER.collect.reread_hours
 # When only the local model is left, a collection goes on with it (settings.toml, [collect]); else it stops after
 # the current company. job-watch collect --continue-local does it for one run.
 CONTINUE_LOCAL = USER.collect.continue_local
+# Pre-filter of the listed offers by the code, before any LLM call (offers/prefilter.py; settings.toml, [collect]):
+# the location names another country than these, or the title holds one of these words. Empty: no filter.
+COLLECT_COUNTRIES = USER.collect.countries
+SENIORITY_WORDS = USER.collect.seniority_words
+LIST_MAX_PAGES = USER.collect.max_pages   # pages read at most per job list: past it, the reading is not complete
 # Links of active offers checked at each collection, the ones checked the longest ago (matching/links.py)
 LINK_CHECK_PER_RUN = 15
 MISSING_DETAILS_PER_RUN = 10   # offers without ad text whose page is opened again at each collection

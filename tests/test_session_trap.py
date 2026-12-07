@@ -379,6 +379,8 @@ def test_collect_company_writes_nothing_and_save_collection_records_the_offers(s
     from job_watch.list_agent.run import AgentRun
     from job_watch.offers.listed import connect
     base, _ = site
+    monkeypatch.setattr(config, "COLLECT_COUNTRIES", [])                # no pre-filter: the domain and criteria here
+    monkeypatch.setattr(config, "SENIORITY_WORDS", [])
 
     def fake_agent(url, company):
         with BrowserSession(url, render_wait_ms=FAST_RENDER_MS) as s:
@@ -521,6 +523,8 @@ def test_main_runs_the_whole_career_site_pipeline(site, tmp_path, monkeypatch, c
     from job_watch.list_agent.extraction import ChunkOffer, ChunkOffers
     from job_watch.list_agent.run import AgentRun
     base, log = site
+    monkeypatch.setattr(config, "COLLECT_COUNTRIES", [])                # no pre-filter: the domain and criteria here
+    monkeypatch.setattr(config, "SENIORITY_WORDS", [])
     registry = tmp_path / "registry.json"
     registry.write_text(json.dumps({"Trap": {"status": "ok", "jobs_url": f"{base}/list_detail.html"},
                                     "Gone": {"status": "ok", "jobs_url": f"{base}/private/list2.html"}}))

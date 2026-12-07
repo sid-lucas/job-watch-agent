@@ -47,11 +47,31 @@ class LocalModelSettings(BaseModel):
 
 class CollectSettings(BaseModel):
     """The collection: how long a company list read completely is not read again (hours, 0: read every
-    time), and whether a collection goes on with the local model when Gemini cannot answer (else it stops
-    after the current company)."""
-    model_config = ConfigDict(extra="forbid")
+    time), whether a collection goes on with the local model when Gemini cannot answer (else it stops
+    after the current company), the pre-filter of the listed offers by the code (offers/prefilter.py:
+    countries, seniority words; empty: no filter) and the pages read at most per job list."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reread_hours: float = Field(default=20, ge=0)
     continue_local: StrictBool = False         # true or false only ("yes" would read as true)
+    countries: list[str] = []
+    seniority_words: list[str] = []
+    max_pages: int = Field(default=10, ge=1)
+
+    @field_validator("countries")
+    @classmethod
+    def _countries(cls, value: list[str]) -> list[str]:
+        from job_watch.offers.prefilter import country_code
+        unknown = [name for name in value if not country_code(name)]
+        if unknown:
+            raise ValueError(f"unknown country {', '.join(unknown)} (a name or an ISO code, as \"France\" or \"FR\")")
+        return value
+
+    @field_validator("seniority_words")
+    @classmethod
+    def _words(cls, value: list[str]) -> list[str]:
+        if any(not word.strip() for word in value):
+            raise ValueError("an empty word")
+        return [word.strip() for word in value]
 
 
 class MatchLabelSettings(BaseModel):

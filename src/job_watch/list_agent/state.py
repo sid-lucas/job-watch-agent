@@ -11,7 +11,7 @@ from typing import Annotated, Literal, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
-StopReason = Literal["finished", "llm_budget", "no_new_content", "navigation_refused", "error"]
+StopReason = Literal["finished", "llm_budget", "page_budget", "no_new_content", "navigation_refused", "error"]
 
 
 class ListAgentState(TypedDict):
@@ -24,6 +24,7 @@ class ListAgentState(TypedDict):
     llm_calls: int
     clicks_without_new_content: int     # consecutive pagination clicks whose observation brought no line never seen
     click_to_check: bool                # a pagination click was done: its next observation is checked
+    pages: int                          # list pages read: 1 + pagination clicks that brought lines never seen
     # None while running; set once, by code, when the agent stops
     stop_reason: StopReason | None
     # Agent decisions (the browser events stay in BrowserSession.trail). operator.add appends lists
@@ -32,4 +33,5 @@ class ListAgentState(TypedDict):
 
 def initial_state(company: str, start_url: str) -> ListAgentState:
     return ListAgentState(company=company, start_url=start_url, messages=[], llm_calls=0,
-                          clicks_without_new_content=0, click_to_check=False, stop_reason=None, trail=[])
+                          clicks_without_new_content=0, click_to_check=False, pages=1, stop_reason=None,
+                          trail=[])

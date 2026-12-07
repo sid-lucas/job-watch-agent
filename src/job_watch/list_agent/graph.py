@@ -100,10 +100,13 @@ def agent(state: ListAgentState) -> dict:
 
 
 def budgets(state: ListAgentState) -> dict:
-    """Node, in code: count the pagination clicks that bring no line never seen in this run.
+    """Node, in code: count the pagination clicks that bring no line never seen in this run, and the
+    list pages read.
 
     A click is checked on the next observation: lines seen in no earlier observation reset the
-    count, none adds one. Going back and forth between pages already read brings none.
+    count and add a page read, none adds one to the count. Going back and forth between pages already
+    read brings none. Past config.LIST_MAX_PAGES pages read, the run stops (page_budget): the reading
+    is then not complete (offers/listed.COMPLETE_STOPS), so no offer is closed because of it.
     """
     last = state["messages"][-1]
     if not isinstance(last, ToolMessage):
@@ -118,8 +121,12 @@ def budgets(state: ListAgentState) -> dict:
         return {}
     never_seen = (last.artifact or {}).get("never_seen", 0)
     count = 0 if never_seen else state["clicks_without_new_content"] + 1
-    update = {"click_to_check": False, "clicks_without_new_content": count}
-    if count >= config.AGENT_MAX_CLICKS_WITHOUT_NEW_CONTENT:
+    pages = state.get("pages", 1) + (1 if never_seen else 0)
+    update = {"click_to_check": False, "clicks_without_new_content": count, "pages": pages}
+    if never_seen and pages >= config.LIST_MAX_PAGES:
+        update["stop_reason"] = "page_budget"
+        update["trail"] = [f"budget: {pages} pages read (max_pages in settings.toml), stop"]
+    elif count >= config.AGENT_MAX_CLICKS_WITHOUT_NEW_CONTENT:
         update["stop_reason"] = "no_new_content"
         update["trail"] = [f"budget: {count} pagination clicks in a row without new content, stop"]
     return update

@@ -11,6 +11,13 @@ max_display = 10
 reread_hours = 20
 # true: go on with the local model (slow) when Gemini cannot answer; false: stop after the current company
 continue_local = false
+# Pre-filter by the code, before any Gemini call (an empty list: no filter). countries: an offer whose location
+# names only places in other countries is set aside; a location absent or unclear ("2 Locations", "Remote") is kept.
+countries = ["Switzerland"]
+# An offer whose title holds one of these words (whole word, any case) is set aside
+seniority_words = ["Senior", "Sr", "Staff", "Principal", "Lead", "Head", "Director", "Manager", "Distinguished"]
+# Pages read at most per job list: past it, the reading stops and does not count as complete (no offer closed)
+max_pages = 10
 
 # Local model (Ollama), the only one that reads your personal data: any model pulled with "ollama pull" that
 # supports reasoning ("thinking") and a context of 24576 tokens, e.g. "qwen3:8b" (lighter). job-watch doctor checks it.

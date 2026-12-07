@@ -24,15 +24,23 @@ def test_the_examples_are_valid_and_shipped_with_the_package():
     assert user_settings.CRITERIA_EXAMPLE.is_relative_to(paths.EXAMPLES_DIR)
 
 
+NEW_IN_3_5_2 = ("countries", "seniority_words", "max_pages")
+
+
 def test_the_two_examples_hold_the_same_values_as_the_former_one():
     old_user, old_found = parse(OLD)
     new_user, new_found = parse_files(SETTINGS, CRITERIA)
-    assert new_user.model_dump() == old_user.model_dump() and new_found == old_found
+    old_dump, new_dump = old_user.model_dump(), new_user.model_dump()
+    for key in NEW_IN_3_5_2:                       # not in the former file: no filter, 10 pages
+        assert old_dump["collect"].pop(key) == user_settings.CollectSettings().model_dump()[key]
+        new_dump["collect"].pop(key)
+    assert new_dump == old_dump and new_found == old_found
 
 
 def test_the_simple_settings_come_first_in_settings_toml():
     keys = [line.split()[0] for line in SETTINGS.splitlines() if line and not line.startswith(("#", " "))]
-    assert keys[:6] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", "[local_models]"]
+    assert keys[:9] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", *NEW_IN_3_5_2,
+                        "[local_models]"]
     assert "[[criteria]]" not in SETTINGS and "min_score" not in CRITERIA
 
 
@@ -60,8 +68,11 @@ COLLECT = "[collect]\n"
 def test_the_collect_settings_are_optional_and_checked():
     collect = settings().collect
     assert (collect.reread_hours, collect.continue_local) == (20, False)
-    section = SETTINGS[SETTINGS.index(COLLECT):SETTINGS.index("continue_local = false\n") + len("continue_local = false\n")]
-    assert settings(SETTINGS.replace(section, "")).collect == collect                     # optional
+    section = SETTINGS[SETTINGS.index(COLLECT):SETTINGS.index("max_pages = 10\n") + len("max_pages = 10\n")]
+    assert settings(SETTINGS.replace(section, "")).collect == user_settings.CollectSettings()   # optional: no filter
+    assert collect.countries == ["Switzerland"] and "Manager" in collect.seniority_words and collect.max_pages == 10
+    with pytest.raises(SystemExit, match="- collect.countries: "):
+        settings(SETTINGS.replace('countries = ["Switzerland"]', 'countries = ["Narnia"]'))
     assert settings(SETTINGS.replace("reread_hours = 20", "reread_hours = 0")).collect.reread_hours == 0
     assert settings(SETTINGS.replace("continue_local = false", "continue_local = true")).collect.continue_local
     with pytest.raises(SystemExit, match="Invalid settings.toml:\n- collect.reread_hours: "):

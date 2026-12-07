@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from job_watch import config
 from job_watch.offers import listed, storage
 from job_watch.offers.ask_criteria import OfferInput
+from job_watch.offers.prefilter import PREFILTERED
 from job_watch.offers.scoring import Asked, ask, domain_kept, full_ad_of, offer_query, offer_verdict, verdict
 
 
@@ -128,6 +129,9 @@ def rescore(write: bool = True, ask_missing: bool = False, log: Callable[[str], 
         listed_rows = conn.execute("SELECT * FROM listed_offers WHERE kept IS NOT NULL").fetchall()
         listed_changes, kept_without_detail, listed_updates, listed_skipped, listed_asked = [], [], [], 0, 0
         for row in listed_rows:
+            if (row["reject_reason"] or "").startswith(PREFILTERED):
+                listed_skipped += 1                 # set aside by the code, never asked: left as it is
+                continue
             query = _listed_query(row)
             found = _listed_verdict(row)
             if found is None and ask_missing and domain_kept(row["domain"]):

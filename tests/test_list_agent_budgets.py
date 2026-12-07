@@ -61,6 +61,7 @@ def run(tools, llm, monkeypatch):
 def limits(monkeypatch):
     monkeypatch.setattr(config, "AGENT_MAX_LLM_CALLS", 50)
     monkeypatch.setattr(config, "AGENT_MAX_CLICKS_WITHOUT_NEW_CONTENT", 3)
+    monkeypatch.setattr(config, "LIST_MAX_PAGES", 10)
 
 
 def test_clicks_that_bring_nothing_never_seen_stop_the_run(monkeypatch):
@@ -87,6 +88,17 @@ def test_the_llm_call_budget_stops_the_run_without_another_call(monkeypatch):
     final = run(fake_tools([40, 10]), llm, monkeypatch)        # always something new: only the LLM budget stops it
     assert final["stop_reason"] == "llm_budget"
     assert llm.calls == 7 and final["llm_calls"] == 7
+
+
+def test_the_page_budget_stops_the_run_and_the_reading_is_not_complete(monkeypatch):
+    from job_watch.offers.listed import complete_reading
+    monkeypatch.setattr(config, "LIST_MAX_PAGES", 3)
+    llm = ScriptedLLM()
+    final = run(fake_tools([40, 10]), llm, monkeypatch)        # always something new: only the page budget stops it
+    assert final["stop_reason"] == "page_budget" and final["pages"] == 3
+    assert llm.calls == 5                                      # observe, then 2 x (click, observe): pages 2 and 3
+    assert final["trail"][-1] == "budget: 3 pages read (max_pages in settings.toml), stop"
+    assert complete_reading("page_budget", None, 40, 0) == "the list agent stopped before the end (page_budget)"
 
 
 @pytest.mark.parametrize("purpose, click_result", [

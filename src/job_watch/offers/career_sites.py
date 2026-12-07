@@ -22,7 +22,8 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel
 
-from job_watch.list_agent.collect import CompanyCollection, DetailCollection, collect_company, collect_details
+from job_watch.list_agent.collect import (CompanyCollection, DetailCollection, collect_company, collect_details,
+                                         prefiltered)
 from job_watch.list_agent.detail import plan_details
 from job_watch.list_agent.extraction import CheckedOffer
 from job_watch.offers.ad_text import SKIPPED_WORDS, page_note
@@ -201,15 +202,17 @@ def open_missing_details(write: bool = True) -> MissingDetails:
 
 def source_counts(collection: CompanyCollection, to_store: int) -> dict:
     """Where the offers of one company list go (terminal app): already known, filtered out at the
-    listing (by reason: domain not kept, or a reject criterion), deferred to the next run, to store."""
+    listing (by reason: country or seniority by the pre-filter of the code, domain not kept, or a reject
+    criterion), deferred to the next run, to store."""
     new = set(collection.new_keys)
     aside = [o for o in collection.offers if o.key in new and o.rejected_by]
+    by_code = prefiltered(aside, new)
     domain = sum(o.rejected_by[0].startswith("rejected: domain not kept") for o in aside)
     deferred = len(set(collection.deferred))
     return {"listed": len(collection.offers),
             "known": len(collection.offers) - len(new | set(collection.deferred)),
-            "filtered": {"domain": domain, "criteria": len(aside) - domain}, "deferred": deferred,
-            "to_store": to_store}
+            "filtered": {**by_code, "domain": domain, "criteria": len(aside) - domain - sum(by_code.values())},
+            "deferred": deferred, "to_store": to_store}
 
 
 def log(line: str) -> None:

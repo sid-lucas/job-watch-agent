@@ -12,12 +12,14 @@ from collections.abc import Callable
 
 from pydantic import BaseModel
 
+from job_watch import config
 from job_watch.list_agent import run as agent_run
 from job_watch.list_agent.detail import DetailPage, Skipped, open_details, plan_details
 from job_watch.list_agent.extraction import CheckedOffer, extract_observations
 from job_watch.llm import calls_since, local_answered, model_calls
 from job_watch.offers.listed import save_reading, known_keys, now_iso, save_listed_offers
 from job_watch.offers.ask_criteria import OfferInput
+from job_watch.offers.prefilter import COUNTRY, SENIORITY, prefilter_reason
 from job_watch.offers.scoring import Asked, ask, domain_kept, screen_listed
 from job_watch.offers.triage import TriageInput, triage_offers
 
@@ -55,8 +57,14 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
     known = known_keys(conn, company)
     new_keys = [o.key for o in extraction.offers if o.key not in known]
     new = set(new_keys)
-    # Triage of the new offers only (known ones were triaged when first seen)
-    to_triage = [o for o in extraction.offers if o.key in new]
+    # Pre-filter by the code (no LLM call), then triage of the new offers left (known ones were judged when first seen)
+    for offer in extraction.offers:
+        if offer.key in new and (reason := prefilter_reason(offer.title, offer.location, config.COLLECT_COUNTRIES,
+                                                            config.SENIORITY_WORDS)):
+            offer.rejected_by = [reason]
+    if log and (filtered := prefiltered(extraction.offers, new)):
+        log("pre-filter: " + ", ".join(f"{n} filtered out ({why})" for why, n in filtered.items() if n))
+    to_triage = [o for o in extraction.offers if o.key in new and not o.rejected_by]
     verdicts = triage_offers([TriageInput(title=o.title, location=o.location, company=company) for o in to_triage],
                              log=log)
     for offer, verdict in zip(to_triage, verdicts):
@@ -81,6 +89,14 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
         failed_chunks=extraction.failed_chunks, model_calls=calls_since(before), seconds=run.seconds,
         stated_total=extraction.stated, read_model=read_model,
     )
+
+
+def prefiltered(offers: list[CheckedOffer], keys) -> dict[str, int]:
+    """New offers set aside by the pre-filter of the code, by reason ("country", "seniority")."""
+    chosen = [o for o in offers if o.key in keys and o.rejected_by]
+    counts = {"country": sum(o.rejected_by[0].startswith(COUNTRY) for o in chosen),
+              "seniority": sum(o.rejected_by[0].startswith(SENIORITY) for o in chosen)}
+    return counts if any(counts.values()) else {}
 
 
 def save_collection(conn: sqlite3.Connection, collection: CompanyCollection, commit: bool = True) -> list[str]:

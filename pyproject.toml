@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "job-watch"
-version = "3.5.1"
+version = "3.5.2"
 description = "An LLM agent that collects job offers, sorts them by the user's preferences, and helps prepare applications."
 readme = "README.md"
 license = "MIT"
@@ -20,6 +20,7 @@ dependencies = [
     "langgraph>=1.2.24",
     "ollama>=0.6.3",
     "playwright>=1.65.2",
+    "pycountry>=26.2.16",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
     "requests>=2.34.2",
