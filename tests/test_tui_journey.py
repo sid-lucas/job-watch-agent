@@ -72,7 +72,7 @@ def test_the_whole_journey_home_collect_match_offers_generate(monkeypatch, tmp_p
         app = JobWatchApp()
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause()
-            assert "Offers in the database" in _text(app.screen, "#numbers")    # Home, nothing yet
+            assert "To do\n" in _text(app.screen, "#numbers")    # Home, nothing yet
 
             await pilot.press("3")                                               # Collect: RSS only
             await pilot.pause()

@@ -93,14 +93,34 @@ def save_reading(conn: sqlite3.Connection, company: str, read_at: str, stop: str
                  (company, read_at, stop, stated_total, found, failed_chunks, int(not why), why, deferred))
 
 
-def read_recently(conn: sqlite3.Connection, hours: float, now: datetime | None = None) -> set[str]:
-    """The companies whose last reading was complete, left no offer for the next run, and is less than
-    hours old. A company stopped while it was read has no reading of that run: its last one counts."""
-    since = (now or datetime.now(timezone.utc)) - timedelta(hours=hours)
+def latest_readings(conn: sqlite3.Connection) -> dict[str, tuple[str, bool, bool]]:
+    """company -> (read_at, complete, deferred) of its last reading. A company stopped while it was read
+    has no reading of that run: its last one counts."""
     rows = conn.execute("SELECT company, read_at, complete, deferred FROM list_readings AS r WHERE read_at = "
                         "(SELECT MAX(read_at) FROM list_readings WHERE company = r.company)")
-    return {company for company, read_at, complete, deferred in rows
+    return {company: (read_at, bool(complete), bool(deferred)) for company, read_at, complete, deferred in rows}
+
+
+def read_recently(conn: sqlite3.Connection, hours: float, now: datetime | None = None) -> set[str]:
+    """The companies whose last reading was complete, left no offer for the next run, and is less than
+    hours old."""
+    since = (now or datetime.now(timezone.utc)) - timedelta(hours=hours)
+    return {company for company, (read_at, complete, deferred) in latest_readings(conn).items()
             if complete and not deferred and datetime.fromisoformat(read_at) >= since}
+
+
+def stored_readings_read_only(hours: float, now: datetime | None = None) -> tuple[dict[str, tuple[str, bool, bool]], set[str]]:
+    """latest_readings and read_recently of config.DB_PATH opened read only (nothing created or written):
+    empty without a database or a reading."""
+    if not config.DB_PATH.exists():
+        return {}, set()
+    conn = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True)
+    try:
+        return latest_readings(conn), read_recently(conn, hours, now)
+    except sqlite3.OperationalError:            # a database made before list_readings
+        return {}, set()
+    finally:
+        conn.close()
 
 
 def connect(path: Path | None = None) -> sqlite3.Connection:

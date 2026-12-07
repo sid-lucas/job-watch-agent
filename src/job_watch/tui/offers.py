@@ -106,7 +106,7 @@ class OffersScreen(TabScreen):
     COLUMNS = [Column(" "), Column("Label"), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
                Column("Title", config.TUI_TITLE_WIDTH, mark=2), Column("Age")]
     BINDINGS = [Binding("enter", "open_detail", "Open", show=True), Binding("space", "select", "Select"),
-                Binding("h", "hide", "Hide/restore"), Binding("l", "open_link", "Open link"),
+                Binding("h", "hide", "Hide"), Binding("l", "open_link", "Link"),
                 # / and o are written on the line above the table (and in the [?] panel): a footer short
                 # enough for 120 columns
                 Binding("slash", "search", "Search", show=False), Binding("f", "filter", "Filter"),

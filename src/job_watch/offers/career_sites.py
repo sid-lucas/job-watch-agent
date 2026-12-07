@@ -30,7 +30,7 @@ from job_watch import config, stopping
 from job_watch.llm import stop_cause
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
-from job_watch.offers.listed import connect as connect_listed, read_recently, stored_asked
+from job_watch.offers.listed import connect as connect_listed, read_recently, stored_asked, stored_readings_read_only
 from job_watch.offers.nodes import score_offers, step, wants
 from job_watch.report import failure, say
 from job_watch.offers.state import JobState, Offer
@@ -60,6 +60,23 @@ def companies_to_read(registry: dict, only: list[str] | None = None,
     finally:
         conn.close()
     return [c for c in companies if c[0] not in recent], [name for name, _ in companies if name in recent]
+
+
+class ListsState(BaseModel):
+    """Where the company lists of the registry stand (Home), read only."""
+    lists: int = 0              # companies that can be collected (status ok, a job list)
+    recent: int = 0             # of them, read completely less than COLLECT_SKIP_HOURS ago: skipped by r
+    incomplete: int = 0         # of them, never read, or not completely at their last reading
+    blocked: int = 0            # registry entries blocked (robots.txt or bot protection)
+
+
+def lists_state(registry: dict) -> ListsState:
+    """The lists of the registry and their last readings (no database created)."""
+    names = [name for name, _url in registry_companies(registry)]
+    latest, recent = stored_readings_read_only(config.COLLECT_SKIP_HOURS)
+    return ListsState(lists=len(names), recent=sum(name in recent for name in names) if config.COLLECT_SKIP_HOURS else 0,
+                      incomplete=sum(not latest.get(name, ("", False, False))[1] for name in names),
+                      blocked=sum(entry.get("status") == "blocked" for entry in registry.values()))
 
 
 def skipped_line(skipped: list[str]) -> str:

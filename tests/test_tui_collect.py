@@ -488,7 +488,7 @@ def test_collect_c_checks_every_link_and_the_closed_view_shows_them(databases, m
             await pilot.press("1")
             await pilot.pause()
             numbers = str(app.screen.query_one("#numbers").render())
-            assert "1 closed" in numbers and "Links last fully checked" in numbers and "never" not in numbers
+            assert "1 closed" in numbers and "Links checked     " in numbers and "never" not in numbers
             await pilot.press("2")
             await pilot.pause()
             await _set_filter(pilot, app, statuses=["closed"])                   # the closed offers

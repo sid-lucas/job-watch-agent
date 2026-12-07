@@ -199,7 +199,7 @@ def test_home_is_ready_without_the_optional_serper_key_and_says_what_it_is_for(d
             await app.workers.wait_for_complete()
             await pilot.pause()
             home = str(app.screen.query_one("#numbers").render())
-            assert "Setup                           ready" in home and "something is missing" not in home
+            assert "Setup             ready" in home and "something is missing" not in home
             assert "serper: missing: used for adding a company → add SERPER_API_KEY=..." in home
     asyncio.run(run())
 

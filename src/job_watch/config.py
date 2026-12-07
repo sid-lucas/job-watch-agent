@@ -39,9 +39,6 @@ TUI_NOTE_WIDTH = 40
 TUI_SOURCE_NOTE_WIDTH = 100
 # Offers tab: the preview panel (40 % of the width) is shown from this terminal width, hidden below
 TUI_PREVIEW_MIN_WIDTH = 110
-# Below this width for Company and Title together, the First seen column shows the relative date
-# only ("2 weeks ago") to leave them more room
-TUI_TEXT_MIN_WIDTH = 30
 
 # LLM chain for public web data, the same for every task (triage, list extraction, list agent,
 # criteria, page judge): tried in order, the first one is the preferred one. (provider, model, enabled).

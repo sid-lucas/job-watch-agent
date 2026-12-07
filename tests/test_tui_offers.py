@@ -238,7 +238,7 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
             assert marks(table) == [("", "Job [b]"), ("", "Job [c]"), ("●", "Job [a]")]
             await pilot.press("1")
             await pilot.pause()
-            assert "Shown offers by status          1 new · 2 seen · 0 dismissed" in \
+            assert "By status         1 new · 2 seen · 0 hidden · 0 closed" in \
                 str(app.screen.query_one("#numbers").render())
     asyncio.run(run())
 

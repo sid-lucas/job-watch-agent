@@ -12,7 +12,9 @@ from job_watch.application.document import Generated, generated_for
 from job_watch.application.run import Generation, What, generate
 from job_watch.matching import labels
 from job_watch.matching.requirements import stored_requirements
-from job_watch.matching.run import match_with_profile, redo_checker, stored_matching
+from job_watch.matching.run import match_with_profile, redo_checker, stored_matching, waiting_offers
+from job_watch.offers.career_sites import ListsState, lists_state
+from job_watch.registry.store import load_registry
 from job_watch.offers.ad_text import AdFetch, fetch_ad
 from job_watch.offers.provisional import local_model
 from job_watch.offers.rescore import score_one
@@ -54,8 +56,12 @@ class HomeNumbers(BaseModel):
     matched: int                    # shown offers with a match percent
     best: OfferRow | None = None    # best match among them labelled Apply or Long shot
     last_fetched: str | None = None
-    statuses: dict[str, int] = {}   # shown offers by status: new, seen, dismissed, closed
+    statuses: dict[str, int] = {}   # shown offers by status: new, seen, dismissed (shown "Hidden"), closed
     links_checked: str = ""         # the date every link was last checked ("" never)
+    new_apply: int = 0              # shown offers labelled Apply never opened
+    redo: int = 0                   # shown offers whose match must be done again (↻)
+    waiting: int = 0                # offers waiting to be matched (with ad text), as the Match tab
+    lists: ListsState = ListsState()    # the company lists of the registry and their last readings
 
 
 def offer_rows(min_score: int | None = None) -> list[OfferRow]:
@@ -124,6 +130,7 @@ def docs_words(generated: Generated) -> str:
 
 
 def home_numbers() -> HomeNumbers:
+    """Every number of the Home tab, read locally (databases, registry), no call."""
     counts, rows = storage.summary(), offer_rows()
     matched = [r for r in rows if r.match is not None]
     active = [r for r in matched if r.status in ACTIVE and r.label in (labels.APPLY, labels.LONG_SHOT)]
@@ -131,7 +138,10 @@ def home_numbers() -> HomeNumbers:
                        matched=len(matched), best=active[0] if active else None,
                        last_fetched=(counts["last_fetched"] or "")[:16] or None,
                        statuses={s: sum(r.status == s for r in rows) for s in ("new", "seen", "dismissed", "closed")},
-                       links_checked=meta("links_fully_checked"))
+                       links_checked=meta("links_fully_checked"),
+                       new_apply=sum(r.status == "new" and r.label == labels.APPLY for r in rows),
+                       redo=sum(r.redo for r in rows), waiting=len(waiting_offers()[0]),
+                       lists=lists_state(load_registry()))
 
 
 # The statuses of the active offers (the others: dismissed, shown "Hidden", and closed)

@@ -158,16 +158,13 @@ def text_len(cell, mark: int) -> int:
 
 class OfferTable(DataTable):
     """A table of offers: columns of fixed cells (Text, shown in full) and text columns (str, cut with
-    "…"). Drawn again on resize. narrow rows: other cells (e.g. shorter dates) used when the text
-    columns together would get less than TUI_TEXT_MIN_WIDTH."""
+    "…"). Drawn again on resize."""
 
     def __init__(self, columns: list[Column], **options):
         super().__init__(cursor_type="row", **options)
         self.spec = columns
         self.rows_data: list[tuple] = []
-        self.narrow_rows: list[tuple] | None = None
         self.keys: list[str] = []
-        self.showing_narrow = False             # the narrow rows are shown (a narrow terminal)
         self.full_widths = False                # text columns at their widest from the start (a growing list)
         self.followed_y = 0.0                   # the scroll the table set last (another one: the user scrolled)
         self.headers: dict[str, str] = {}       # column -> header shown in its place (e.g. "Score ▾", the sort)
@@ -176,19 +173,16 @@ class OfferTable(DataTable):
         label = self.spec[index].label
         return self.headers.get(label, label)
 
-    def show(self, rows: list[tuple], keys: list[str], narrow_rows: list[tuple] | None = None) -> None:
-        self.rows_data, self.keys, self.narrow_rows = list(rows), list(keys), narrow_rows
+    def show(self, rows: list[tuple], keys: list[str]) -> None:
+        self.rows_data, self.keys = list(rows), list(keys)
         self.draw()
 
-    def update_row(self, key: str, row: tuple, narrow: tuple | None = None) -> None:
+    def update_row(self, key: str, row: tuple) -> None:
         """Change every cell of one row in place (a row read again): the table is not built again, its
         cursor and scroll stay; a value longer than its column is cut, the widths are kept."""
         index = self.keys.index(key)
         self.rows_data[index] = row
-        if self.narrow_rows is not None and narrow is not None:
-            self.narrow_rows[index] = narrow
-        shown = narrow if self.showing_narrow and narrow is not None else row
-        for column, value in zip(self.spec, shown):
+        for column, value in zip(self.spec, row):
             self.update_cell(key, column.label, cut(value, self.columns[column.label].width) if column.widest
                              else value)
 
@@ -198,8 +192,6 @@ class OfferTable(DataTable):
         following = self.scroll_y >= self.max_scroll_y
         self.rows_data.append(row)
         self.keys.append(key)
-        if self.narrow_rows is not None:
-            self.narrow_rows.append(row)
         self.add_row(*(cut(value, self.columns[column.label].width) if column.widest else value
                        for column, value in zip(self.spec, row)), key=key)
         if following:
@@ -245,14 +237,10 @@ class OfferTable(DataTable):
                   min(self.spec[i].widest, max([cell_len(self.header(i)),
                                                 *(text_len(r[i], self.spec[i].mark) for r in self.rows_data)]))
                   for i in texts]
-        for rows in (self.rows_data, self.narrow_rows) if self.narrow_rows is not None else (self.rows_data,):
-            fixed = [max([cell_len(self.header(i)), self.spec[i].width, *(r[i].cell_len for r in rows)])
-                     for i in others]
-            widths = text_widths(self.available(), fixed, wanted, 2 * self.cell_padding) if self.available() \
-                else list(wanted)
-            if sum(widths) >= min(config.TUI_TEXT_MIN_WIDTH, sum(wanted)):
-                break
-        self.showing_narrow = rows is self.narrow_rows
+        rows = self.rows_data
+        fixed = [max([cell_len(self.header(i)), self.spec[i].width, *(r[i].cell_len for r in rows)]) for i in others]
+        widths = text_widths(self.available(), fixed, wanted, 2 * self.cell_padding) if self.available() \
+            else list(wanted)
         width = dict(zip(texts, widths)) | dict(zip(others, fixed))
         for i, column in enumerate(self.spec):
             self.add_column(self.header(i), width=width[i], key=column.label)

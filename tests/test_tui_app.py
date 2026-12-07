@@ -85,7 +85,7 @@ def test_the_app_shows_home_then_the_offers_tab_keyboard_only(databases):
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             home = str(app.screen.query_one("#numbers").render())
-            assert "Offers in the database" in home and "Apply 80%" in home and "Job [b] @ Bank" in home
+            assert "To do\n" in home and "Apply 80%" in home and "Job [b] @ Bank" in home
             await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
@@ -118,12 +118,6 @@ def test_dates_short_and_relative(days, text):
 def test_dates_missing_unreadable_or_in_the_future():
     assert when(None) == when("") == when("soon") == "-"
     assert when("2026-12-10", date(2026, 12, 3)) == "10 Dec 2026"
-    assert when("2026-12-10", date(2026, 12, 3), relative_only=True) == "10 Dec 2026"
-
-
-def test_relative_only_dates():
-    assert when("2026-11-19T10:00", date(2026, 12, 3), relative_only=True) == "2 weeks ago"
-    assert when(None, relative_only=True) == "-"
 
 
 def test_no_color_is_written_in_the_app_code():
@@ -169,7 +163,7 @@ def test_every_theme_draws_home_and_offers_even_after_a_change(databases, theme)
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
-            assert app.theme == theme and "Offers in the database" in str(app.screen.query_one("#numbers").render())
+            assert app.theme == theme and "To do\n" in str(app.screen.query_one("#numbers").render())
             await pilot.press("2")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 3
@@ -687,7 +681,7 @@ def test_every_footer_writes_its_keys_as_key_then_action(databases):
             await pilot.press("2")
             await pilot.pause()
             offers = [text for text, _ in _check_footer(app.screen)]
-            assert offers == ["[ENTER] Open", "[SPACE] Select", "[h] Hide/restore", "[l] Open link", "[f] Filter",
+            assert offers == ["[ENTER] Open", "[SPACE] Select", "[h] Hide", "[l] Link", "[f] Filter",
                               "[p] Preview", "[?] Keys", "[q] Quit", "[CTRL+P] Settings"]
             await pilot.press("enter")                                           # the detail
             await pilot.pause()
