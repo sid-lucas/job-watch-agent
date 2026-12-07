@@ -175,8 +175,8 @@ def new_task() -> None:
 
 
 def allow_local(unmeasured: bool = False) -> None:
-    """The collection of this task goes on when only local models are left (--continue-local, [l] in the
-    app), with a measured model (config.MEASURED_LOCAL_MODELS); unmeasured: any one, for the evaluations."""
+    """The collection of this task goes on when only local models are left (continue_local in
+    settings.toml, or job-watch collect --continue-local), with a measured model (config.MEASURED_LOCAL_MODELS); unmeasured: any one, for the evaluations."""
     global _local_allowed, _unmeasured_allowed
     _local_allowed, _unmeasured_allowed = True, unmeasured
 

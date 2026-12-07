@@ -111,6 +111,13 @@ def test_a_stopped_collection_goes_on_where_it_stopped(monkeypatch, capsys):
     assert read == ["Bank", "Watch", "Lab"] and result["companies_skipped"] == []
 
 
+def test_the_hours_come_from_the_settings_and_zero_reads_every_list(monkeypatch):
+    collect(monkeypatch)
+    monkeypatch.setattr(config, "COLLECT_SKIP_HOURS", 0)           # settings.toml: [collect] reread_hours = 0
+    read, result = collect(monkeypatch)
+    assert read == ["Bank", "Watch", "Lab"] and result["companies_skipped"] == []
+
+
 def test_a_company_with_offers_left_for_later_is_read_again(monkeypatch):
     collect(monkeypatch, deferred=["a"])
     read, _ = collect(monkeypatch)

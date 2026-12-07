@@ -5,7 +5,7 @@ verdict and its proof in the profile (personal data, shown locally only), and th
 Actions, in the order of their steps: score (the criteria, for an offer not scored) -> match -> CV,
 letter or both; an action whose step before is missing stays shown, greyed, with the reason ("Score
 first", "Match first"), and a key pressed anyway says it. One long task at a time in the app: an action
-runs in a worker thread as the task of the app (task bar), with its result shown here at its end; c
+runs in a worker thread as the task of the app (task bar), with its result shown here at its end; x
 cancels it at the next safe point (stopping.py): the step in progress is not written, the steps finished
 before are kept (an ad text read again stays when its match is cancelled)."""
 import subprocess
@@ -36,17 +36,21 @@ def open_folder(folder: str) -> None:
 
 # The actions of the detail: (action, key, label)
 ACTIONS = (("ad", "a", "Fetch ad text"), ("score", "s", "Score"), ("match", "m", "Match"), ("cv", "v", "CV"), ("letter", "t", "Letter"),
-           ("both", "b", "CV and letter"), ("link", "k", "Check link"))
+           ("both", "b", "CV and letter"), ("link", "c", "Check link"))
+# v, t and b in the footer: one entry, "[v][t][b] CV, letter, both" (as in the Generate tab)
+DOCS = Binding.Group("CV, letter, both")
 
 VERDICT_TONES = {"covered": "success", "partial": "warning", "missing": "error", "unknown": "foreground-muted"}
 
 
 class DetailScreen(TabScreen):
     TAB = "offers"
-    BINDINGS = [Binding("escape", "app.close", "Back"), Binding("l", "open_link", "Open link"),
-                Binding("x", "dismiss", "Dismiss/restore"), Binding("o", "open_folder", "Open folder"),
-                Binding("c", "cancel", "Cancel"),
-                *(Binding(key, f"act('{action}')", label) for action, key, label in ACTIONS)]
+    # In the footer: its actions, in the order of their steps, then the offer, then back
+    BINDINGS = [*(Binding(key, f"act('{action}')", label, group=DOCS if action in ("cv", "letter", "both") else None)
+                  for action, key, label in ACTIONS),
+                Binding("x", "cancel", "Cancel"), Binding("l", "open_link", "Open link"),
+                Binding("h", "dismiss", "Hide/restore"), Binding("d", "open_folder", "Docs folder"),
+                Binding("escape", "app.close", "Back")]
 
     def __init__(self, offer_id: int):
         super().__init__()
@@ -54,7 +58,7 @@ class DetailScreen(TabScreen):
         self.detail: Detail | None = None
         self.steps: Steps | None = None
         self.running = ""                           # the action running from this screen
-        self.cancel = threading.Event()             # c: stop it now
+        self.cancel = threading.Event()             # x: stop it now
         self.stage, self.tick = "", 0
 
     def body(self) -> ComposeResult:
@@ -263,7 +267,7 @@ class DetailScreen(TabScreen):
 
     def action_dismiss(self) -> None:
         status = toggle_dismissed(self.offer_id)
-        self.notify("Dismissed: hidden from the active offers." if status == "dismissed" else "Restored.", timeout=3)
+        self.notify("Hidden from the active offers." if status == "dismissed" else "Restored.", timeout=3)
         self.draw()
 
     def action_open_folder(self) -> None:
@@ -286,13 +290,13 @@ class DetailScreen(TabScreen):
         head = Text(offer.title + "\n", style="bold")
         head.append(" · ".join(p for p in (offer.company, offer.location, offer.source) if p), style=muted)
         head.append(f"\nFirst seen {when(offer.fetched)}", style=muted)
-        words, color = {"dismissed": ("Dismissed ([x] Dismiss/restore)", "warning")}.get(offer.status, ("", None))
+        words, color = {"dismissed": ("Hidden ([h] Hide/restore)", "warning")}.get(offer.status, ("", None))
         if words:
             head.append(f"\n{words}", style=tone(self.app, color))
         generated = offer.generated
         head.append(f"\n{docs_words(generated)}", style=tone(self.app, "success") if generated.folder else muted)
         if generated.folder:
-            head.append(f": {generated.short} (o to open)", style=muted)
+            head.append(f": {generated.short} ([d] to open)", style=muted)
         self.query_one("#detail-head", Static).update(head)
         self.query_one("#detail-link", Static).update(link_text(offer.link, self.app))
         self.query_one("#detail-actions", Static).update(self.actions_text())

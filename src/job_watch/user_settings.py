@@ -9,7 +9,7 @@ job-watch init splits it: settings_split.py).
 import tomllib
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
 
 from job_watch import paths
 from job_watch.offers.criteria import Settings, load_settings
@@ -45,6 +45,15 @@ class LocalModelSettings(BaseModel):
         return getattr(self, task) or self.default
 
 
+class CollectSettings(BaseModel):
+    """The collection: how long a company list read completely is not read again (hours, 0: read every
+    time), and whether a collection goes on with the local model when Gemini cannot answer (else it stops
+    after the current company)."""
+    model_config = ConfigDict(extra="forbid")
+    reread_hours: float = Field(default=20, ge=0)
+    continue_local: StrictBool = False         # true or false only ("yes" would read as true)
+
+
 class MatchLabelSettings(BaseModel):
     """The label of a matched offer (matching/labels.py): the match percent from which it is Apply, and the
     share of must requirements (soft skills apart) left unknown above which it is Check."""
@@ -75,6 +84,7 @@ class UserConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     min_score: int
     max_display: int = Field(ge=1)
+    collect: CollectSettings = CollectSettings()
     profile: str
     kept_domains: list
     rss_feeds: list = []

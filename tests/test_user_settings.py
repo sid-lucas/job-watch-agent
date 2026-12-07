@@ -32,7 +32,7 @@ def test_the_two_examples_hold_the_same_values_as_the_former_one():
 
 def test_the_simple_settings_come_first_in_settings_toml():
     keys = [line.split()[0] for line in SETTINGS.splitlines() if line and not line.startswith(("#", " "))]
-    assert keys[:4] == ["min_score", "max_display", "[local_models]", "default"]
+    assert keys[:6] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", "[local_models]"]
     assert "[[criteria]]" not in SETTINGS and "min_score" not in CRITERIA
 
 
@@ -52,6 +52,22 @@ def test_one_local_model_does_every_task_unless_a_task_has_its_own():
 
 LABELS = "[match_labels]\napply_min = 70\nunknown_max = 0.25\n"
 LEVELS = SETTINGS[SETTINGS.index("[match_levels]"):SETTINGS.index('"léger" = 0.6\n') + len('"léger" = 0.6\n')]
+
+
+COLLECT = "[collect]\n"
+
+
+def test_the_collect_settings_are_optional_and_checked():
+    collect = settings().collect
+    assert (collect.reread_hours, collect.continue_local) == (20, False)
+    section = SETTINGS[SETTINGS.index(COLLECT):SETTINGS.index("continue_local = false\n") + len("continue_local = false\n")]
+    assert settings(SETTINGS.replace(section, "")).collect == collect                     # optional
+    assert settings(SETTINGS.replace("reread_hours = 20", "reread_hours = 0")).collect.reread_hours == 0
+    assert settings(SETTINGS.replace("continue_local = false", "continue_local = true")).collect.continue_local
+    with pytest.raises(SystemExit, match="Invalid settings.toml:\n- collect.reread_hours: "):
+        settings(SETTINGS.replace("reread_hours = 20", "reread_hours = -1"))
+    with pytest.raises(SystemExit, match="- collect.continue_local: "):
+        settings(SETTINGS.replace("continue_local = false", 'continue_local = "yes"'))
 
 
 def test_the_thresholds_of_the_labels_are_optional_and_checked():

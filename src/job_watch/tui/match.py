@@ -52,8 +52,8 @@ class MatchScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "match", "match", MATCH_COLUMNS, "offer"
     GEMINI_CHAIN = "REQUIREMENTS_CHAIN"         # the requirements of the ads (the comparison is local)
     START_ACTIONS = ("match",)
-    BINDINGS = [Binding("m", "match", "Match"), Binding("s", "stop", "Stop after this offer"),
-                Binding("s", "stop_now", "Stop now")]
+    BINDINGS = [Binding("r", "match", "Run"), Binding("x", "stop", "Stop after this offer"),
+                Binding("x", "stop_now", "Stop now")]
 
     def __init__(self):
         super().__init__()
@@ -162,4 +162,4 @@ class MatchScreen(RunScreen):
         if self.without_text:
             line += f"; {self.without_text} without ad text cannot be matched"
         self.query_one("#run-what", Static).update(Text(
-            f"{line}\n[m] Match them, best score first, against your profile (local models only)"))
+            f"{line}\n[r] Match them, best score first, against your profile (local models only)"))

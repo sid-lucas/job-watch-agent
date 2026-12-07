@@ -148,7 +148,7 @@ def test_the_app_says_what_is_missing_and_greys_only_the_keys_that_need_it(datab
             assert str(collect.query_one("#run-blocked").render()) == \
                 "chromium: not installed. Run: job-watch setup-browser (or untick Career sites)"
             assert collect.check_action("add", ()) is None                     # Chromium too
-            await pilot.press("w")                                              # RSS only: needs nothing
+            collect.query_one("#source-sites").value = False                    # RSS only: needs nothing
             await pilot.pause()
             assert collect.check_action("collect", ()) is True
             await pilot.press("4")
@@ -252,5 +252,5 @@ def test_doctor_says_that_a_collection_stops_without_gemini(chains, monkeypatch,
     monkeypatch.setattr(checks, "_probe", fake({"gemini": ("refused by Google", "check GEMINI_API_KEY")}))
     doctor.main([])
     out = capsys.readouterr().out
-    assert "stops without Gemini (--continue-local: local model, slow)" in out
+    assert "stops without Gemini (continue_local = true in settings.toml: local model, slow)" in out
     assert "✓ Match                           ready (without gemini)" in out

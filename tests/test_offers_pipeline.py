@@ -800,3 +800,10 @@ def test_the_command_says_why_it_stopped_and_how_to_go_on(three_sites, capsys):
     three_sites.clear()
     collect.main(["--sources", "career_sites", "--continue-local"])
     assert three_sites == ["Bank", "Watch", "Lab"] and "Stopped" not in capsys.readouterr().out
+
+
+def test_the_command_goes_on_with_the_local_model_when_the_settings_say_so(three_sites, monkeypatch, capsys):
+    from job_watch.cli import collect
+    monkeypatch.setattr(config, "CONTINUE_LOCAL", True)            # settings.toml: [collect] continue_local = true
+    collect.main(["--sources", "career_sites"])
+    assert three_sites == ["Bank", "Watch", "Lab"] and "Stopped" not in capsys.readouterr().out

@@ -6,6 +6,12 @@ min_score = 20
 # Offers printed at most by job-watch collect
 max_display = 10
 
+[collect]
+# A company list read completely less than this many hours ago is skipped (0: every list is read each time)
+reread_hours = 20
+# true: go on with the local model (slow) when Gemini cannot answer; false: stop after the current company
+continue_local = false
+
 # Local model (Ollama), the only one that reads your personal data: any model pulled with "ollama pull" that
 # supports reasoning ("thinking") and a context of 24576 tokens, e.g. "qwen3:8b" (lighter). job-watch doctor checks it.
 [local_models]

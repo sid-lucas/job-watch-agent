@@ -222,8 +222,11 @@ AGENT_MAX_CLICKS_WITHOUT_NEW_CONTENT = 3  # consecutive pagination clicks that b
 MAX_DETAIL_PAGES = 20   # offer pages opened per career-site run (detail phase)
 # A company whose list was read completely, with no offer left for later, less than this many hours ago is
 # skipped by a collection (offers/career_sites.companies_to_read): a stopped collection goes on where it
-# stopped. job-watch collect --all, or [e] in the Collect tab, reads every list again.
-COLLECT_SKIP_HOURS = 20
+# stopped. job-watch collect --all, or [R] in the Collect tab, reads every list again (settings.toml, [collect])
+COLLECT_SKIP_HOURS = USER.collect.reread_hours
+# When only the local model is left, a collection goes on with it (settings.toml, [collect]); else it stops after
+# the current company. job-watch collect --continue-local does it for one run.
+CONTINUE_LOCAL = USER.collect.continue_local
 # Links of active offers checked at each collection, the ones checked the longest ago (matching/links.py)
 LINK_CHECK_PER_RUN = 15
 MISSING_DETAILS_PER_RUN = 10   # offers without ad text whose page is opened again at each collection

@@ -53,7 +53,7 @@ If Ollama does not run at its default address, set `OLLAMA_HOST` in `~/job-watch
 
 Files to fill in, all in `~/job-watch/`:
 
-- `settings.toml`: general settings (minimum score, local model, labels, letter).
+- `settings.toml`: general settings (minimum score, collection, local model, labels, letter).
 - `criteria.toml`: what to look for (criteria, RSS feeds, companies).
 
 A former `user_config.toml` is split into these two files by `job-watch init` (a copy is kept).
@@ -65,7 +65,7 @@ A former `user_config.toml` is split into these two files by `job-watch init` (a
 job-watch
 ```
 
-A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown on screen; `[CTRL+P]` opens the settings. Companies to follow are added in Collect with `[a]`.
+A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown at the bottom of the screen, `[?]` explains them, `[CTRL+P]` opens the settings. The same letter does the same thing everywhere: `[r]` runs the task of the tab, `[x]` stops it, `[h]` hides an offer. Companies to follow are added in Collect with `[n]`.
 
 Every step is also available from the command line: `job-watch --help`.
 

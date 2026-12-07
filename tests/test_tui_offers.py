@@ -205,7 +205,7 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
             await pilot.press("escape")
             await pilot.pause()
             assert marks(table)[0] == ("", "Job [b]")
-            await pilot.press("down", "x")                                       # dismiss c
+            await pilot.press("down", "h")                                       # dismiss c
             await pilot.pause()
             assert marks(table) == [("", "Job [b]"), ("●", "Job [a]")]          # hidden from the active view
             assert table.cursor_row == 1 and app._notifications
@@ -215,7 +215,7 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
             await pilot.pause()
             assert marks(table) == [("", "Job [c]")]                             # dismissed: no longer new
             assert str(table.get_row_at(0)[1]) == "-"                            # greyed, no match colors
-            assert "Dismissed ([x] Dismiss/restore)" in str(offers.query_one("#preview-text").render())
+            assert "Hidden ([h] Hide/restore)" in str(offers.query_one("#preview-text").render())
             assert str(offers.query_one("#count").render()).startswith("Showing 1 dismissed offer")
             await pilot.press("f")                                               # the closed ones: none
             await pilot.pause()
@@ -223,7 +223,7 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
             await pilot.press("f")                                               # all
             await pilot.pause()
             assert [m[1] for m in marks(table)] == ["Job [b]", "Job [c]", "Job [a]"]
-            await pilot.press("down", "x")                                       # restore c: seen
+            await pilot.press("down", "h")                                       # restore c: seen
             await pilot.pause()
             await pilot.press("f")                                               # active again
             await pilot.pause()
@@ -243,9 +243,9 @@ def test_dismiss_from_the_detail_and_an_opened_dismissed_offer_stays_dismissed(d
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.press("2", "enter")
             await pilot.pause()
-            await pilot.press("x")
+            await pilot.press("h")
             await pilot.pause()
-            assert "Dismissed ([x] Dismiss/restore)" in str(app.screen.query_one("#detail-head").render())
+            assert "Hidden ([h] Hide/restore)" in str(app.screen.query_one("#detail-head").render())
             await pilot.press("escape")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 2                 # gone from the active view
@@ -311,7 +311,7 @@ def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(datab
             screen = app.screen
             assert _actions(screen) == ("Actions   [a] Fetch ad text (Already stored)  [s] Score  [m] Match (Score first)  "
                                         "[v] CV (Match first)  "
-                                        "[t] Letter (Match first)  [b] CV and letter (Match first)  [k] Check link")
+                                        "[t] Letter (Match first)  [b] CV and letter (Match first)  [c] Check link")
             assert screen.check_action("act", ("score",)) is True and screen.check_action("act", ("cv",)) is None
             await pilot.press("v")                                               # greyed: said, nothing runs
             await pilot.pause()
@@ -398,8 +398,8 @@ def test_c_cancels_the_action_of_the_detail_at_its_next_safe_point(monkeypatch, 
             await pilot.press("b")
             while not started:
                 await pilot.pause(0.01)
-            assert screen.check_action("cancel", ()) is True and screen.active_bindings["c"].binding.description == "Cancel"
-            await pilot.press("c")
+            assert screen.check_action("cancel", ()) is True and screen.active_bindings["x"].binding.description == "Cancel"
+            await pilot.press("x")
             assert screen.check_action("cancel", ()) is False                    # asked once
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -418,7 +418,7 @@ def test_a_generation_for_an_offer_not_matched_writes_nothing(databases, monkeyp
     assert not (tmp_path / "applications").exists()
 
 
-def test_the_folder_of_the_documents_once_short_and_o_opens_it(databases, monkeypatch, tmp_path):
+def test_the_folder_of_the_documents_once_short_and_d_opens_it(databases, monkeypatch, tmp_path):
     from job_watch.tui import detail
     monkeypatch.setattr(config, "PERSONAL_DIR", tmp_path / "personal")
     monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "personal" / "applications")
@@ -435,10 +435,10 @@ def test_the_folder_of_the_documents_once_short_and_o_opens_it(databases, monkey
             await pilot.pause()
             screen = app.screen
             head = str(screen.query_one("#detail-head").render())
-            assert "CV generated: applications/2026-12-01_watch_job (o to open)" in head
+            assert "CV generated: applications/2026-12-01_watch_job ([d] to open)" in head
             assert str(tmp_path) not in head and head.count("applications/") == 1   # once, short
             assert screen.check_action("open_folder", ()) is True
-            await pilot.press("o")
+            await pilot.press("d")
             await pilot.pause()
             assert opened == [str(folder)]                                       # the whole path
             await pilot.press("escape", "up", "enter")                           # b: no folder
@@ -645,13 +645,13 @@ def test_space_and_one_row_changes_never_build_the_table_again(databases, monkey
             await pilot.pause()
             assert len(builds) == built + 3 and batches                          # in one rendering each
             built = len(builds)
-            await pilot.press("x")                                               # dismissed, still in "all"
+            await pilot.press("h")                                               # dismissed, still in "all"
             await pilot.pause()
             assert len(builds) == built and str(table.get_row_at(31)[1]) == "-"  # its row in place, greyed
             await pilot.press("f")                                               # active
             await pilot.pause()
             built, rows = len(builds), table.row_count
-            await pilot.press("x")                                               # dismissed: it leaves the view
+            await pilot.press("h")                                               # dismissed: it leaves the view
             await pilot.pause()
             assert len(builds) == built + 1 and table.row_count == rows - 1
     asyncio.run(run())

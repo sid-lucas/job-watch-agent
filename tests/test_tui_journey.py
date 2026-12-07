@@ -74,7 +74,11 @@ def test_the_whole_journey_home_collect_match_offers_generate(monkeypatch, tmp_p
             await pilot.pause()
             assert "Offers in the database" in _text(app.screen, "#numbers")    # Home, nothing yet
 
-            await pilot.press("3", "w", "c")                                     # Collect: RSS only
+            await pilot.press("3")                                               # Collect: RSS only
+            await pilot.pause()
+            app.screen.query_one("#source-sites").value = False
+            await pilot.pause()
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert _text(app.screen, "#run-summary") == \
@@ -83,7 +87,7 @@ def test_the_whole_journey_home_collect_match_offers_generate(monkeypatch, tmp_p
             await pilot.press("4")                                               # Match: the new offer
             await pilot.pause()
             assert _text(app.screen, "#run-what").startswith("1 offer waiting")
-            await pilot.press("m")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert _row(app.screen.query_one("#run-results"), 0)[:3] == ["Apply 100%", "Bank", "Python Engineer"]

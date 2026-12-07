@@ -150,7 +150,7 @@ def _fake_identify(monkeypatch, *answers):
 async def _add_form(app, pilot):
     from job_watch.tui.add_company import AddCompanyScreen
     await _collect(app, pilot)
-    await pilot.press("a")
+    await pilot.press("n")
     await pilot.pause()
     assert isinstance(app.screen, AddCompanyScreen)
     return app.screen
@@ -302,13 +302,24 @@ def _count_builds(monkeypatch):
     return builds
 
 
-KEY_FORMAT = re.compile(r"\[([a-z0-9]|[A-Z]+(\+[A-Z0-9]+)*)\]")
+KEY_FORMAT = re.compile(r"\[([a-zA-Z0-9?/]|[A-Z]+(\+[A-Z0-9]+)*)\]")
 
 
 def _footer(screen) -> list[tuple[str, bool]]:
-    """The keys of a footer as drawn ("[x] Dismiss/restore"), and whether each one is greyed."""
-    from textual.widgets._footer import FooterKey
-    return [(str(key.render()).strip(), key.has_class("-disabled")) for key in screen.query(FooterKey)]
+    """The keys of a footer as drawn ("[h] Hide/restore"), and whether each one is greyed; the keys of a
+    group as one entry ("[v][t][b] CV, letter, both", greyed when all of them are)."""
+    from textual.widgets import Footer
+    from textual.widgets._footer import FooterKey, FooterLabel, KeyGroup
+    shown, group = [], []
+    for widget in screen.query_one(Footer).children:
+        if isinstance(widget, KeyGroup):
+            group = list(widget.query(FooterKey))
+        elif isinstance(widget, FooterLabel):
+            shown.append(("".join(str(key.render()).strip() for key in group) + f" {widget.render()}".rstrip(),
+                          all(key.has_class("-disabled") for key in group)))
+        elif isinstance(widget, FooterKey):
+            shown.append((str(widget.render()).strip(), widget.has_class("-disabled")))
+    return shown
 
 
 def _check_footer(screen) -> list[tuple[str, bool]]:
@@ -316,7 +327,8 @@ def _check_footer(screen) -> list[tuple[str, bool]]:
     assert keys, f"no footer on {type(screen).__name__}"
     for text, _greyed in keys:
         shown_key, _, action = text.partition(" ")
-        assert KEY_FORMAT.fullmatch(shown_key) and action and action[0].isupper(), text
+        assert all(KEY_FORMAT.fullmatch(key) for key in re.findall(r"\[[^\]]*\]", shown_key)), text
+        assert "".join(re.findall(r"\[[^\]]*\]", shown_key)) == shown_key and action and action[0].isupper(), text
         assert "^" not in text and "⏎" not in text and "escape" not in text, text
     assert keys[-1] == ("[CTRL+P] Settings", False)                             # the palette, at the right
     return keys

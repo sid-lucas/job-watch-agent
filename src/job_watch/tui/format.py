@@ -6,11 +6,15 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 # Special keys written by name in capitals ("escape" -> "[ESC]")
 KEY_NAMES = {"escape": "ESC", "enter": "ENTER", "space": "SPACE", "tab": "TAB", "up": "UP", "down": "DOWN",
              "left": "LEFT", "right": "RIGHT", "backspace": "BACKSPACE", "delete": "DEL"}
+# Punctuation keys written as their character ("question_mark" -> "[?]")
+KEY_CHARACTERS = {"question_mark": "?", "slash": "/"}
 
 
 def key_label(key: str) -> str:
     """One key as the app writes it everywhere (footer, tab bar, action lines, messages): a letter or a
-    digit in lower case ("[x]", "[1]"), a special key or a combination in capitals ("[ESC]", "[CTRL+P]")."""
+    digit as typed ("[x]", "[R]", "[1]", "[?]"), a special key or a combination in capitals ("[ESC]", "[CTRL+P]")."""
+    if key in KEY_CHARACTERS:
+        return f"[{KEY_CHARACTERS[key]}]"
     *modifiers, name = key.split("+")
     name = KEY_NAMES.get(name, name if len(name) == 1 else name.upper())
     if modifiers:

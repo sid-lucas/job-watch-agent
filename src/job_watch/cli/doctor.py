@@ -16,6 +16,17 @@ STEPS = (("collect", "Collect (RSS and career sites)", {}), ("match", "Match", {
          ("generate", "Generate CV and letter", {}), ("add_company", "Add a company", {}))
 
 
+def collect_without_gemini() -> str:
+    """What a collection does when Gemini cannot answer (settings.toml, [collect] continue_local)."""
+    from job_watch import config
+    from job_watch.llm import measured_local_models
+    if not measured_local_models():
+        return "stops without Gemini"
+    if config.CONTINUE_LOCAL:
+        return "goes on with the local model without Gemini (slow; continue_local in settings.toml)"
+    return "stops without Gemini (continue_local = true in settings.toml: local model, slow)"
+
+
 def line(ok: bool, name: str, detail: str, fix: str = "", indent: str = "", optional: bool = False) -> str:
     text = f"  {'✓' if ok else '!' if optional else '✗'} {indent}{name:<{18 - len(indent)}}{detail}"
     return text + (f"\n      → {fix}" if fix else "")
@@ -49,7 +60,6 @@ def main(argv: list[str] | None = None) -> None:
     print(line(ready, "job-watch folder", paths.shown(paths.HOME), "" if ready else "run: job-watch init"))
     if not ready:
         raise SystemExit(1)
-    from job_watch.llm import measured_local_models
     from job_watch import checks                # reads and checks the settings (a problem stops here)
     if len(files) == 1:                         # the former single file
         print(line(False, "Settings", f"{paths.shown(files[0])} (former single file, read until the next "
@@ -72,8 +82,7 @@ def main(argv: list[str] | None = None) -> None:
         blocked |= bool(needed)
         state = ("blocked: " + ", ".join(c.name for c in needed) if needed
                  else "off without " + ", ".join(c.name for c in failed) + " (optional)" if failed
-                 else "stops without Gemini" + (" (--continue-local: local model, slow)" if measured_local_models() else "")
-                 if warnings and step == "collect"
+                 else collect_without_gemini() if warnings and step == "collect"
                  else "ready" + (f" (without {', '.join(c.name for c in warnings)})" if warnings else ""))
         print(f"  {'✗' if needed else '!' if failed else '✓'} {label:<32}{state}")
     if blocked:

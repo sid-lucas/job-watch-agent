@@ -61,6 +61,9 @@ class JobWatchApp(App):
     BINDINGS = [*(Binding(str(number), f"app.switch_mode('{mode}')", label, show=False)
                   for number, (mode, label) in enumerate(TABS, 1)),
                 Binding("escape", "close", "Back", show=False),
+                # After the keys of the screen, the same on every screen: the keys of the screen, explained
+                # (Textual's help panel, at the right), and quit
+                Binding("question_mark", "keys", "Keys"),
                 Binding("q", "quit", "Quit"),
                 # The command palette, shown as "Settings" at the right of the footer: the theme, the
                 # Gemini quotas, the files edited by hand
@@ -111,6 +114,12 @@ class JobWatchApp(App):
     #companies-help { height: auto; margin-bottom: 1; color: $foreground-muted; }
     #companies { height: 1fr; }
     CompaniesScreen { align: center middle; }
+    #choose-sources { height: 1; margin-bottom: 1; }
+    #choose-sources Checkbox { width: auto; height: 1; margin-right: 2; }
+    ConfirmScreen { align: center middle; }
+    #confirm-box { width: 64; max-width: 100%; height: auto; padding: 1 2; background: $surface; border: round $accent; }
+    #confirm-detail { margin-top: 1; }
+    #confirm-help { margin-top: 1; color: $foreground-muted; }
     #run-progress { margin: 1 2 0 2; }
     #task-bar { height: 1; padding: 0 2; color: $foreground-muted; }
     /* A greyed key of the footer: visibly greyed (the default "dim" does not reach the key and its label) */
@@ -199,6 +208,13 @@ class JobWatchApp(App):
         """Every key of every footer (greyed ones included) as format.key_label writes it: "[x]", "[ESC]",
         "[CTRL+P]" (the palette key at the right too), never Textual's "^p" or "⏎"."""
         return key_label(binding.key)
+
+    def action_keys(self) -> None:
+        """?: show or hide the panel of the keys of the screen (Textual's help panel, at the right)."""
+        if self.screen.query("HelpPanel"):
+            self.action_hide_help_panel()
+        else:
+            self.action_show_help_panel()
 
     def action_close(self) -> None:
         """Esc: close a screen opened on top of a tab, never the tab itself."""

@@ -5,7 +5,7 @@ finished item.
 
 The reporter lines go to the screen while a task runs (report.echo_to), never to the terminal.
 
-s stops after the current item; pressed again ("Stop now"), the item in progress is dropped at the next
+x stops after the current item; pressed again ("Stop now"), the item in progress is dropped at the next
 safe point (stopping.py) and nothing of it is written.
 """
 import threading
@@ -41,8 +41,9 @@ def duration(seconds: float) -> Text:
 
 class RunScreen(TabScreen):
     """A tab that runs one long task (KIND) in a worker thread. The app runs one long task at a time
-    (app.task): while one runs, the actions of every run tab are greyed; s stops the task of this tab after
-    its current item, s again (Stop now) at once. Each tab binds both: s "stop" then s "stop_now"."""
+    (app.task): while one runs, the actions that start a task are greyed in every run tab, and those that
+    change its settings are hidden; x stops the task of this tab after its current item, x again (Stop now)
+    at once. Each tab binds both: x "stop" then x "stop_now"."""
     KIND = ""
     COLUMNS: list[Column] = []
     STOP_AFTER = ""                             # "offer", "company": what s lets finish
@@ -124,8 +125,8 @@ class RunScreen(TabScreen):
             self.notify(reason, severity="warning", timeout=4, markup=False)
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
-        """Keys shown greyed when they do nothing now: one long task at a time in the app, no change of
-        its settings while it runs, no stop without a task of this tab."""
+        """Keys shown greyed when they do nothing now (one long task at a time in the app), hidden when they
+        make no sense now (no change of its settings while a task runs, no stop without a task of this tab)."""
         if action == "stop":                    # then hidden: the same key stops now
             return None if not self.running else not self.stop_requested.is_set()
         if action == "stop_now":
@@ -133,11 +134,11 @@ class RunScreen(TabScreen):
         if action in self.START_ACTIONS:
             return None if self.app.task or self.reason() else True
         if action in self.SETTING_ACTIONS:
-            return None if self.app.task else True
+            return not self.app.task
         return True
 
     START_ACTIONS: tuple[str, ...] = ()         # start the task: greyed during a task, or with nothing to do
-    SETTING_ACTIONS: tuple[str, ...] = ()       # change its settings: greyed during a task only
+    SETTING_ACTIONS: tuple[str, ...] = ()       # change its settings: hidden during a task
 
     def action_stop(self) -> None:
         if self.running:

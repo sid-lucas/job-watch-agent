@@ -18,6 +18,8 @@ from job_watch.tui.table import Column, OfferTable, spinner_cell, tone
 GENERATE_COLUMNS = [Column("State"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
                     Column("Time", width=TIME_WIDTH), Column("Note", config.TUI_SOURCE_NOTE_WIDTH)]       # a long note, as in Collect
 WHAT_WORDS = {"cv": "CV", "letter": "Letter", "both": "CV and letter"}
+# v, t and b in the footer: one entry, "[v][t][b] CV, letter, both" (as in the detail of an offer)
+DOCS = Binding.Group("CV, letter, both")
 
 
 def stopped_note(make: str, stages: list[str]) -> str:
@@ -32,9 +34,9 @@ class GenerateScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "generate", "queue", GENERATE_COLUMNS, "offer"
     GEMINI_CHAIN = "LETTER_PUBLIC_CHAIN"        # the public texts of the letter (the rest is local)
     START_ACTIONS = ("cv", "letter", "both")
-    BINDINGS = [Binding("v", "cv", "CV only"), Binding("t", "letter", "Letter only"),
-                Binding("b", "both", "CV and letter"), Binding("s", "stop", "Stop after this offer"),
-                Binding("s", "stop_now", "Stop now")]
+    BINDINGS = [Binding("v", "cv", "CV only", group=DOCS), Binding("t", "letter", "Letter only", group=DOCS),
+                Binding("b", "both", "CV and letter", group=DOCS), Binding("x", "stop", "Stop after this offer"),
+                Binding("x", "stop_now", "Stop now")]
 
     def __init__(self):
         super().__init__()

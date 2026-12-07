@@ -13,25 +13,30 @@ from job_watch.tui.table import SPINNER
 from tests.tui_helpers import _offer, _match, _collect, _fake_graph, _fake_links
 
 
-def test_collect_sources_are_checkboxes_and_c_is_greyed_with_nothing_ticked(databases):
+async def _sources(screen, pilot, rss: bool = True, sites: bool = True) -> None:
+    """Tick the two sources of the tab (the checkboxes; f changes them on top of the tab, a click too)."""
+    screen.query_one("#source-rss").value, screen.query_one("#source-sites").value = rss, sites
+    await pilot.pause()
+
+
+def test_collect_sources_are_checkboxes_and_r_is_greyed_with_nothing_ticked(databases):
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
             rss, sites = screen.query_one("#source-rss"), screen.query_one("#source-sites")
-            assert rss.value and sites.value and str(rss.label) == "RSS [r]" and str(sites.label) == "Career sites [w]:"
-            assert str(screen.query_one("#companies-count").render()) == \
-                "2 of 2 companies [o]"                                               # "ok" companies only
+            assert rss.value and sites.value and str(rss.label) == "RSS" and str(sites.label) == "Career sites:"
+            assert str(screen.query_one("#companies-count").render()) == "2 of 2 companies"     # "ok" companies only
+            assert str(screen.query_one(".sources-label").render()) == "Sources [f]:"
             assert screen.ticked_sources() == ["rss", "career_sites"] and screen.check_action("collect", ()) is True
-            await pilot.press("r")
-            assert not rss.value and screen.ticked_sources() == ["career_sites"]
-            await pilot.press("w")
-            await pilot.pause()
+            await _sources(screen, pilot, rss=False)
+            assert screen.ticked_sources() == ["career_sites"]
+            await _sources(screen, pilot, rss=False, sites=False)
             blocked = screen.query_one("#run-blocked")
             assert screen.check_action("collect", ()) is None and blocked.display
             assert str(blocked.render()) == "Nothing to collect: tick RSS or Career sites."
-            assert screen.check_action("rss", ()) is True                       # the settings stay usable
-            await pilot.press("c")
+            assert screen.check_action("companies", ()) is True                 # the settings stay usable
+            await pilot.press("r")
             await pilot.pause()
             assert not screen.running and [n.message for n in app._notifications] == [
                 "Nothing to collect: tick RSS or Career sites."]
@@ -41,14 +46,14 @@ def test_collect_sources_are_checkboxes_and_c_is_greyed_with_nothing_ticked(data
     asyncio.run(run())
 
 
-def test_collect_companies_are_ticked_in_a_list_on_top_of_the_tab(databases):
+def test_collect_sources_and_companies_are_ticked_on_top_of_the_tab(databases):
     from job_watch.tui.companies import CompaniesScreen
 
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("o")
+            await pilot.press("f")
             await pilot.pause()
             assert isinstance(app.screen, CompaniesScreen)
             companies = app.screen.query_one("#companies")
@@ -58,18 +63,19 @@ def test_collect_companies_are_ticked_in_a_list_on_top_of_the_tab(databases):
             await pilot.press("escape")
             await pilot.pause()
             assert app.screen is screen and screen.unticked == {"Bank"} and screen.ticked_companies() == ["Watch"]
-            assert str(screen.query_one("#companies-count").render()) == "1 of 2 companies [o]"
-            await pilot.press("o")
+            assert str(screen.query_one("#companies-count").render()) == "1 of 2 companies"
+            await pilot.press("f")
             await pilot.pause()
             assert set(app.screen.query_one("#companies").selected) == {"Watch"}     # kept in memory
             await pilot.press("ctrl+n", "escape")                                # untick all
             await pilot.pause()
             assert screen.ticked_companies() == [] and screen.ticked_sources() == ["rss"]
-            await pilot.press("r")
+            await pilot.press("f", "up", "space", "escape")                     # the sources: untick RSS
             await pilot.pause()
+            assert not screen.query_one("#source-rss").value and screen.query_one("#source-sites").value
             assert str(screen.query_one("#run-blocked").render()) == \
-                "Nothing to collect: no company ticked (o to choose them)."
-            await pilot.press("o", "ctrl+a", "escape")                           # tick all again
+                "Nothing to collect: no company ticked ([f] Sources to choose them)."
+            await pilot.press("f", "ctrl+a", "escape")                           # tick all again
             await pilot.pause()
             assert screen.ticked_companies() == ["Bank", "Watch"] and screen.check_action("collect", ()) is True
     asyncio.run(run())
@@ -86,7 +92,8 @@ def test_collect_reads_only_the_ticked_sources_and_companies(databases, monkeypa
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
             screen.unticked = {"Bank"}
-            await pilot.press("r", "c")
+            await _sources(screen, pilot, rss=False)
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert seen["sources"] == ["career_sites"] and seen["companies"] == ["Watch"]
@@ -95,7 +102,8 @@ def test_collect_reads_only_the_ticked_sources_and_companies(databases, monkeypa
     asyncio.run(run())
 
 
-def test_collect_e_reads_every_list_again(databases, monkeypatch):
+def test_collect_shift_r_reads_every_list_again_once_confirmed(databases, monkeypatch):
+    from job_watch.tui.confirm import ConfirmScreen
     graph, seen = _fake_graph()
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
     planned = []
@@ -106,12 +114,19 @@ def test_collect_e_reads_every_list_again(databases, monkeypatch):
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("c")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert "read_all" not in seen                                        # c: recent lists skipped
+            assert "read_all" not in seen                                        # r: recent lists skipped
             seen.clear()
-            await pilot.press("e")
+            await pilot.press("R")
+            await pilot.pause()
+            assert isinstance(app.screen, ConfirmScreen) and "2 company lists, including those read completely " \
+                "less than 20 h ago" in str(app.screen.query_one("#confirm-detail").render())
+            await pilot.press("n")                                               # no: nothing runs
+            await pilot.pause()
+            assert app.screen is screen and not seen and planned == [False]
+            await pilot.press("R", "y")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert seen["read_all"] is True and planned == [False, True]
@@ -130,18 +145,18 @@ def test_collect_collect_shows_each_step_with_the_indicator_and_writes_the_journ
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("c")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             table = screen.query_one("#run-results")
             assert [str(c.label) for c in table.columns.values()] == ["State", "Source", "Time", "Note"]
             rows = [[str(c) for c in table.get_row_at(i)] for i in range(table.row_count)]
-            assert [(r[0], r[1], r[3]) for r in rows] == [
-                ("✓", "RSS jobs", "10 listed, 0 new stored: 0 scored, 0 rejected (10 already known)"),
+            assert [(r[0], r[1], r[3]) for r in rows] == [                       # the sources only, latest first
+                ("✗", "Watch", "RuntimeError: no job list"),
                 ("✓", "Bank", "13 listed, 11 filtered out (domain), 2 new stored: 1 scored, 1 rejected (0 already known)"),
-                ("✗", "Watch", "RuntimeError: no job list")]                        # the sources only
-            assert table.get_row_at(0)[0].style == tone(app, "success")
-            assert table.get_row_at(2)[0].style == tone(app, "error")
+                ("✓", "RSS jobs", "10 listed, 0 new stored: 0 scored, 0 rejected (10 already known)")]
+            assert table.get_row_at(2)[0].style == tone(app, "success")
+            assert table.get_row_at(0)[0].style == tone(app, "error")
             progress = screen.query_one("#run-progress")
             assert (progress.total, progress.progress) == (5, 5)
             assert str(screen.query_one("#run-now").render()) == "Done."
@@ -174,19 +189,20 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
     async def run():
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("r")                                               # career sites only
-            await pilot.press("c")
+            await _sources(screen, pilot, rss=False)                            # career sites only
+            await pilot.press("r")
             while not holding.is_set():
                 await pilot.pause(0.01)
             table = screen.query_one("#run-results")
             assert table.keys[0] == "current" and str(table.get_row_at(0)[1]) == "Bank"
             assert str(table.get_row_at(0)[0]) in SPINNER and str(table.get_row_at(0)[3]) == "reading the job list..."
-            for key in ("collect", "rss", "sites", "companies"):
-                assert screen.check_action(key, ()) is None                     # one run at a time
-            assert screen.query_one("#source-rss").disabled                     # no change of the sources
-            await pilot.press("s")
+            assert screen.check_action("collect", ()) is None                   # one run at a time: greyed
+            for key in ("companies", "add", "links"):
+                assert screen.check_action(key, ()) is False                    # no change of the sources: hidden
+            assert screen.query_one("#source-rss").disabled
+            await pilot.press("x")
             assert str(screen.query_one("#run-now").render()) == "Stopping after the current company..."
-            assert screen.check_action("stop", ()) is False                    # asked once: s now stops now
+            assert screen.check_action("stop", ()) is False                    # asked once: x now stops now
             assert screen.check_action("stop_now", ()) is True
             release.set()
             await app.workers.wait_for_complete()
@@ -200,8 +216,8 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
     assert seen["sources"] == ["career_sites"]
 
 
-def test_collect_second_s_stops_now_and_says_what_is_kept(databases, monkeypatch):
-    """s then s again (Stop now): the task runs with both stop events (stopping.watch), the footer shows
+def test_collect_second_x_stops_now_and_says_what_is_kept(databases, monkeypatch):
+    """x then x again (Stop now): the task runs with both stop events (stopping.watch), the footer shows
     the second step, and the end says what is kept and what waits for the next run."""
     import threading
     import time
@@ -222,22 +238,23 @@ def test_collect_second_s_stops_now_and_says_what_is_kept(databases, monkeypatch
     async def run():
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("r", "c")
+            await _sources(screen, pilot, rss=False)
+            await pilot.press("r")
             while not holding:
                 await pilot.pause(0.01)
             assert screen.check_action("stop", ()) is True and screen.check_action("stop_now", ()) is False
-            assert screen.active_bindings["s"].binding.description == "Stop after this one"
-            await pilot.press("s")
-            assert screen.active_bindings["s"].binding.description == "Stop now"
-            await pilot.press("s")
+            assert screen.active_bindings["x"].binding.description == "Stop after this one"
+            await pilot.press("x")
+            assert screen.active_bindings["x"].binding.description == "Stop now"
+            await pilot.press("x")
             assert str(screen.query_one("#run-now").render()) == \
                 "Stopping now: the company in progress is dropped, nothing of it written..."
-            assert screen.check_action("stop_now", ()) is False and "s" not in screen.active_bindings
+            assert screen.check_action("stop_now", ()) is False and "x" not in screen.active_bindings
             release.set()
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert str(screen.query_one("#run-now").render()) == f"Stopped now: {tui_collect.STOPPED_NOW}"
-            await pilot.press("r", "c")                                          # a new run: no stop left
+            await pilot.press("r")                                               # a new run: no stop left
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert str(screen.query_one("#run-now").render()) == "Done."
@@ -259,7 +276,8 @@ def test_a_stop_now_that_comes_out_of_the_task_still_ends_it(databases, monkeypa
     async def run():
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("r", "c")
+            await _sources(screen, pilot, rss=False)
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert str(screen.query_one("#run-now").render()) == "Stopped now."
@@ -277,8 +295,8 @@ def test_collect_collect_through_the_real_graph_without_network(databases, monke
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _collect(app, pilot)
-            await pilot.press("w")                                               # RSS only
-            await pilot.press("c")
+            await _sources(screen, pilot, sites=False)                          # RSS only
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             table = screen.query_one("#run-results")
@@ -303,7 +321,7 @@ def test_collect_companies_search_by_name_or_alias_with_counter(databases):
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             collect = await _collect(app, pilot)
-            await pilot.press("o")
+            await pilot.press("f")
             await pilot.pause()
             screen = app.screen
             assert isinstance(screen, CompaniesScreen) and isinstance(screen.focused, Input)   # type at once
@@ -394,20 +412,21 @@ def test_the_footer_keys_are_normal_again_as_soon_as_a_collect_ends(databases, m
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             await _collect(app, pilot)
-            await pilot.press("c")
+            await pilot.press("r")
             while not holding.is_set():
                 await pilot.pause(0.01)
             await pilot.pause()
-            assert greyed(app)["c"] and not greyed(app)["s"]                     # during the task
+            keys = greyed(app)                                                   # during the task
+            assert keys["r"] and not keys["x"] and not {"f", "n", "c"} & set(keys)   # the settings hidden
             if ending == "stopped":
-                await pilot.press("s")
+                await pilot.press("x")
             app.app_focus = False                                    # the keyboard is in another window
             release.set()
             await app.workers.wait_for_complete()
             await pilot.pause()
             await pilot.pause()
             keys = greyed(app)                                                   # still in the other window
-            assert not keys["c"] and not keys["r"] and not keys["w"] and not keys["o"] and keys["s"]
+            assert not keys["r"] and not keys["R"] and not keys["f"] and not keys["n"] and not keys["c"] and keys["x"]
     asyncio.run(run())
 
 
@@ -420,7 +439,7 @@ def test_the_sources_fit_on_one_line(databases):
             assert line.region.height == 1
             parts = [str(w.render()) if w.id != "source-rss" and w.id != "source-sites" else str(w.label)
                      for w in line.children]
-            assert parts == ["Sources:", "RSS [r]", "Career sites [w]:", "2 of 2 companies [o]"]
+            assert parts == ["Sources [f]:", "RSS", "Career sites:", "2 of 2 companies"]
             assert all(w.region.y == line.region.y for w in line.children)      # side by side
     asyncio.run(run())
 
@@ -443,18 +462,17 @@ def test_collect_and_match_never_scroll_at_usual_sizes(databases, three_waiting,
             assert no_scroll(match)
             collect = await _collect(app, pilot)
             assert no_scroll(collect)
-            await pilot.press("c")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert str(collect.query_one("#run-summary").render()).startswith("Done: ")
             assert no_scroll(collect) and collect.query_one("#run-results").region.height >= 4
-            await pilot.press("r", "w")                                          # a reason is shown
-            await pilot.pause()
+            await _sources(collect, pilot, rss=False, sites=False)               # a reason is shown
             assert collect.query_one("#run-blocked").display and no_scroll(collect)
     asyncio.run(run())
 
 
-def test_collect_k_checks_every_link_and_the_closed_view_shows_them(databases, monkeypatch):
+def test_collect_c_checks_every_link_and_the_closed_view_shows_them(databases, monkeypatch):
     calls = _fake_links(monkeypatch)
     monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
 
@@ -462,7 +480,7 @@ def test_collect_k_checks_every_link_and_the_closed_view_shows_them(databases, m
         app = JobWatchApp()
         async with app.run_test(size=(160, 40)) as pilot:
             collect = await _collect(app, pilot)
-            await pilot.press("k")
+            await pilot.press("c")
             await app.workers.wait_for_complete()
             await pilot.pause()
             summary = str(collect.query_one("#run-summary").render())
@@ -479,7 +497,7 @@ def test_collect_k_checks_every_link_and_the_closed_view_shows_them(databases, m
     asyncio.run(run())
 
 
-def test_detail_k_checks_the_link_of_its_offer(databases, monkeypatch):
+def test_detail_c_checks_the_link_of_its_offer(databases, monkeypatch):
     calls = _fake_links(monkeypatch, closed_first=0)
 
     async def run():
@@ -487,7 +505,7 @@ def test_detail_k_checks_the_link_of_its_offer(databases, monkeypatch):
         async with app.run_test(size=(140, 40)) as pilot:
             await pilot.press("2", "enter")
             await pilot.pause()
-            await pilot.press("k")
+            await pilot.press("c")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert len(calls) == 1
@@ -495,11 +513,10 @@ def test_detail_k_checks_the_link_of_its_offer(databases, monkeypatch):
     asyncio.run(run())
 
 
-def test_collect_k_adds_one_row_per_link_in_the_order_they_end(databases, monkeypatch):
-    """5 links: the link in progress in the first row (fixed at the top), each link checked added below in
-    the order the checks end, the rows shown never rebuilt, reordered or removed during the task."""
+def test_collect_c_shows_the_link_in_progress_then_the_links_checked_latest_first(databases, monkeypatch):
+    """5 links: the link in progress in the first row (fixed at the top), each link checked right under it,
+    pushing the ones checked before down, never removed during the task."""
     import threading
-    from job_watch.tui import table as table_module
     from job_watch.web.link_check import LinkCheck
     storage.save_offers([_offer(f"l{i}", f"Co{i}", 50, "2026-11-30") for i in range(5)])
     gates = [threading.Event() for _ in range(5)]
@@ -513,9 +530,6 @@ def test_collect_k_adds_one_row_per_link_in_the_order_they_end(databases, monkey
             on_done(offer, LinkCheck(result=results[index], note=f"note {index}"))
         return len(offers), True
     monkeypatch.setattr(tui_collect, "check_all_links", check_all)
-    builds = []
-    real = table_module.OfferTable.show
-    monkeypatch.setattr(table_module.OfferTable, "show", lambda self, *a, **k: builds.append(1) or real(self, *a, **k))
 
     def rows(table):
         return [(str(table.get_row_at(i)[0]).strip(), str(table.get_row_at(i)[3])) for i in range(table.row_count)]
@@ -525,59 +539,56 @@ def test_collect_k_adds_one_row_per_link_in_the_order_they_end(databases, monkey
         async with app.run_test(size=(120, 30)) as pilot:
             collect = await _collect(app, pilot)
             table = collect.query_one("#run-results")
-            await pilot.press("k")
+            await pilot.press("c")
             await pilot.pause(0.2)
             assert table.row_count == 1 and rows(table)[0][1].endswith("checking...") and table.fixed_rows == 1
-            built, shown = len(builds), []
+            shown = []
             for index in range(4):
                 gates[index].set()
                 await pilot.pause(0.2)
                 now = rows(table)
                 assert now[0][1] == f"Job [l{index + 1}]: checking..."     # the next one, at the top
-                assert now[1:len(shown) + 1] == shown                        # the rows shown never move
-                assert now[len(shown) + 1][1].endswith(f"note {index}")      # one more, at the end
+                assert now[1][1].endswith(f"note {index}")                   # the latest checked, right under it
+                assert now[2:] == shown                                      # the others pushed down
                 shown = now[1:]
-            assert len(builds) == built                                      # never rebuilt meanwhile
             gates[4].set()
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert [mark for mark, _ in rows(table)] == ["✓", "✗", "?", "✓", "✗"] and table.fixed_rows == 0
+            assert [mark for mark, _ in rows(table)] == ["✗", "✓", "?", "✗", "✓"] and table.fixed_rows == 0
             assert str(collect.query_one("#run-summary").render()) == "Done: 5 checked, 2 closed, 1 unknown"
             assert str(collect.query_one("#run-now").render()) == "Done."
     asyncio.run(run())
 
 
 @pytest.mark.parametrize("size", [(80, 24), (140, 30)])
-def test_a_collection_stopped_without_gemini_goes_on_with_l(databases, monkeypatch, size):
+@pytest.mark.parametrize("continue_local", [False, True])
+def test_without_gemini_a_collection_stops_or_goes_on_as_the_settings_say(databases, monkeypatch, size, continue_local):
+    """settings.toml, [collect] continue_local: false, it stops after the current company and says how to go
+    on; true, the local model goes on from the start. No key for it."""
     from types import SimpleNamespace
-    from job_watch import llm, quota
+    from job_watch import llm
     runs = []
 
     def invoke(state):
-        runs.append((state["sources"], state.get("companies"), llm.local_allowed()))
+        runs.append(llm.local_allowed())
         if llm.local_allowed():
             return {"offers": [], "new_offers": []}
         llm.gemini_off("key")
         llm.local_takes_over("gemma4:12b")
         return {"offers": [], "new_offers": [], "stopped": llm.stop_cause(), "companies_left": ["Watch"]}
     monkeypatch.setattr(tui_collect, "build_graph", lambda: SimpleNamespace(invoke=invoke))
+    monkeypatch.setattr(config, "CONTINUE_LOCAL", continue_local)
 
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=size) as pilot:
             screen = await _collect(app, pilot)
-            assert screen.check_action("local", ()) is False                     # hidden: nothing to go on with
-            await pilot.press("l", "c")
+            assert "l" not in screen.active_bindings
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert runs == [(["rss", "career_sites"], None, False)]
-            assert str(screen.query_one("#run-now").render()) == \
-                "Stopped: Gemini key refused. [l] Continue with the local model (slow)"
-            assert screen.check_action("local", ()) is True
-            await pilot.press("l")
-            await app.workers.wait_for_complete()
-            await pilot.pause()
-            assert runs[1:] == [(["rss", "career_sites"], ["Watch"], True)]
-            assert str(screen.query_one("#run-now").render()) == "Done." and screen.check_action("local", ()) is False
-            assert not llm.only_local_left() and quota.local_now() is None       # tried again at each task
+            assert runs == [continue_local]
+            assert str(screen.query_one("#run-now").render()) == ("Done." if continue_local else
+                "Stopped: Gemini key refused. What is left waits for the next run (continue_local = true in "
+                "settings.toml goes on with the local model, slow).")
     asyncio.run(run())

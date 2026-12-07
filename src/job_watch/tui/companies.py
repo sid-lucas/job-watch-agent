@@ -1,19 +1,20 @@
-"""The list of the career sites that a collection may read: one checkbox per company of the registry
-that can be collected (status "ok", with a job list), opened on top of the Collect tab, with a search
-on the names and aliases. The choice is kept in memory only (lost when the app quits).
+"""The sources of a collection ([f] in the Collect tab, on top of it): the two sources (RSS feeds, career
+sites), then one checkbox per company of the registry that can be collected (status "ok", with a job list),
+with a search on the names and aliases. The choice is kept in memory only (lost when the app quits).
 
 Keys: letters always go to the search (the list follows as you type, without case or accents); down or
 Enter moves to the list, where space ticks or unticks the highlighted company; up on its first line, or
-a letter, goes back to the search. Ctrl+A / Ctrl+N tick / untick the companies shown (the filtered
-ones). Esc clears the search, a second Esc closes the list.
+a letter, goes back to the search; up from the search goes to the two sources (space ticks, down comes
+back). Ctrl+A / Ctrl+N tick / untick the companies shown (the filtered ones). Esc clears the search, a
+second Esc closes the screen.
 """
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.events import Key
 from textual.screen import ModalScreen
-from textual.widgets import Footer, Input, SelectionList, Static
+from textual.widgets import Checkbox, Footer, Input, SelectionList, Static
 from textual.widgets.selection_list import Selection
 
 from job_watch.text import fold
@@ -42,24 +43,44 @@ class CompanyList(SelectionList[str]):
             search.focus()
 
 
-class CompaniesScreen(ModalScreen[set[str]]):
-    """Gives, when closed, the companies left unticked."""
+class SourceBox(Checkbox):
+    """One of the two sources: down, or a letter, goes back to the search."""
+
+    def on_key(self, event: Key) -> None:
+        search = self.screen.query_one("#company-search", Input)
+        typed = event.is_printable and event.character and event.character != " "
+        if event.key == "down" or typed:
+            event.stop()
+            event.prevent_default()
+            if typed:
+                search.value += event.character
+                search.cursor_position = len(search.value)
+            search.focus()
+
+
+class CompaniesScreen(ModalScreen[tuple[bool, bool, set[str]]]):
+    """Gives, when closed: (RSS ticked, career sites ticked, the companies left unticked)."""
     BINDINGS = [Binding("escape", "back", "Clear search / back"),
                 Binding("ctrl+a", "all", "Tick shown", priority=True),
                 Binding("ctrl+n", "none", "Untick shown", priority=True)]
 
-    def __init__(self, companies: list[tuple[str, list[str]]], unticked: set[str]):
-        """companies: (name, aliases) in registry order."""
+    def __init__(self, companies: list[tuple[str, list[str]]], unticked: set[str], rss: bool = True,
+                 sites: bool = True):
+        """companies: (name, aliases) in registry order; rss, sites: the sources ticked."""
         super().__init__()
+        self.rss, self.sites = rss, sites
         self.companies = companies
         self.ticked = {name for name, _aliases in companies if name not in unticked}
         self.shown: list[str] = [name for name, _aliases in companies]
 
     def compose(self) -> ComposeResult:
         with Vertical(id="companies-box"):
+            with Horizontal(id="choose-sources"):
+                yield SourceBox(Text("RSS"), self.rss, id="choose-rss", compact=True)
+                yield SourceBox(Text("Career sites"), self.sites, id="choose-sites", compact=True)
             yield Static(id="companies-selected")
             yield Input(placeholder="Search a name or an alias", id="company-search")
-            yield Static(Text("Type to search; [DOWN] the list, [SPACE] tick or untick; "
+            yield Static(Text("Type to search; [UP] the sources, [DOWN] the list, [SPACE] tick or untick; "
                               "[CTRL+A] / [CTRL+N] tick / untick the companies shown; [ESC] clear, then back."),
                          id="companies-help")
             yield CompanyList(id="companies")
@@ -93,6 +114,9 @@ class CompaniesScreen(ModalScreen[set[str]]):
         if event.key == "down" and isinstance(self.focused, Input):
             event.stop()
             self.to_the_list()
+        elif event.key == "up" and isinstance(self.focused, Input):
+            event.stop()
+            self.query_one("#choose-rss", SourceBox).focus()
 
     def to_the_list(self) -> None:
         companies = self.query_one("#companies", CompanyList)
@@ -128,4 +152,5 @@ class CompaniesScreen(ModalScreen[set[str]]):
             search.value = ""
             search.focus()
         else:
-            self.dismiss({name for name, _aliases in self.companies if name not in self.ticked})
+            self.dismiss((self.query_one("#choose-rss", SourceBox).value, self.query_one("#choose-sites", SourceBox).value,
+                          {name for name, _aliases in self.companies if name not in self.ticked}))

@@ -1,5 +1,5 @@
 """The Offers tab: the table of the kept offers (best match first), the preview of the selected one,
-the selection for Generate (Space), dismiss / restore (x), the filter (f), and the detail (Enter)."""
+the selection for Generate (Space), hide / restore (h), the filter (f), and the detail (Enter)."""
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -18,7 +18,7 @@ from job_watch.tui.tabs import TabScreen
 
 # How a status is said in the preview and the detail: (words, theme color or None)
 STATUS_WORDS = {"new": ("New: not opened yet", "accent"), "seen": ("Seen", None),
-                "dismissed": ("Dismissed ([x] Dismiss/restore)", "warning"), "closed": ("Closed: no longer online", "warning")}
+                "dismissed": ("Hidden ([h] Hide/restore)", "warning"), "closed": ("Closed: no longer online", "warning")}
 
 
 def preview_text(app: App, found: Preview | None, selected: bool = False, working: str = "") -> Text:
@@ -88,10 +88,9 @@ class OffersScreen(TabScreen):
     TAB = "offers"
     COLUMNS = [Column(" "), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
                Column("Title", config.TUI_TITLE_WIDTH), Column("Docs"), Column("Source"), Column("First seen")]
-    BINDINGS = [Binding("enter", "open_detail", "Open", show=True), Binding("l", "open_link", "Open link"),
-                Binding("space", "select", "Select"), Binding("x", "dismiss", "Dismiss/restore"),
-                Binding("f", "filter", "Filter"),
-                Binding("p", "preview", "Preview")]
+    BINDINGS = [Binding("enter", "open_detail", "Open", show=True), Binding("space", "select", "Select"),
+                Binding("h", "dismiss", "Hide/restore"), Binding("l", "open_link", "Open link"),
+                Binding("f", "filter", "Filter"), Binding("p", "preview", "Preview")]
 
     def __init__(self):
         super().__init__()
@@ -205,12 +204,12 @@ class OffersScreen(TabScreen):
         table.move_cursor(row=min(table.cursor_row + 1, table.row_count - 1))
 
     def action_dismiss(self) -> None:
-        """x: dismiss the selected offer, or restore it; the selection stays at the same place."""
+        """h: hide the selected offer (status "dismissed"), or restore it; the selection stays at the same place."""
         if self.selected() is None:
             return
         offer_id = self.selected()
         status = toggle_dismissed(offer_id)
-        self.notify("Dismissed: hidden from the active offers ([f] Filter to see them)." if status == "dismissed"
+        self.notify("Hidden from the active offers ([f] Filter to see them)." if status == "dismissed"
                     else "Restored.", timeout=3, markup=False)
         self.refresh_row(offer_id)                  # its row only, unless it leaves the view
 

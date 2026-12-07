@@ -397,13 +397,13 @@ def test_one_long_task_at_a_time_in_the_whole_app(databases, three_waiting, monk
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             collect = await _collect(app, pilot)
-            await pilot.press("c")
+            await pilot.press("r")
             while not holding.is_set():
                 await pilot.pause(0.01)
             match = await _match(app, pilot)
             assert app.task == "collect" and match.check_action("match", ()) is None
             assert match.check_action("stop", ()) is None                       # not its task
-            await pilot.press("m")
+            await pilot.press("r")
             assert not match.running                                            # nothing started
             release.set()
             await app.workers.wait_for_complete()
@@ -439,10 +439,10 @@ def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_show
         app = JobWatchApp()
         async with app.run_test(size=(140, 30)) as pilot:
             match = await _match(app, pilot)
-            enabled = label_color(app, "m")
+            enabled = label_color(app, "r")
             assert not match.query_one("#run-blocked").display and str(app.screen.query_one("#task-bar").render()) == ""
             await _collect(app, pilot)
-            await pilot.press("c")
+            await pilot.press("r")
             while not holding.is_set():
                 await pilot.pause(0.01)
             await pilot.pause(0.2)
@@ -452,12 +452,12 @@ def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_show
                 bar = str(app.screen.query_one("#task-bar").render())
                 assert bar[0] in SPINNER and bar[1:] == " Collecting… 1/4", key
             match = await _match(app, pilot)
-            key = footer_key(app, "m")
-            assert key.has_class("-disabled") and label_color(app, "m") != enabled       # visibly greyed
+            key = footer_key(app, "r")
+            assert key.has_class("-disabled") and label_color(app, "r") != enabled       # visibly greyed
             blocked = match.query_one("#run-blocked")
             assert blocked.display and str(blocked.render()) == reason                   # the reason in clear
             assert tone(app, "warning").lower() in str(blocked.render().spans[0].style).lower()  # theme warning
-            await pilot.press("m")
+            await pilot.press("r")
             await pilot.pause()
             assert not match.running and [n.message for n in app._notifications] == [reason]    # said again
             collect = await _collect(app, pilot)
@@ -467,7 +467,7 @@ def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_show
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert not match.query_one("#run-blocked").display                   # updated at once in Match
-            assert not footer_key(app, "m").has_class("-disabled") and label_color(app, "m") == enabled
+            assert not footer_key(app, "r").has_class("-disabled") and label_color(app, "r") == enabled
             assert str(app.screen.query_one("#task-bar").render()) == ""
     asyncio.run(run())
 
@@ -503,7 +503,7 @@ def test_the_gemini_badge_shows_the_first_model_with_quota_of_the_tab_chain(data
             assert has_color(app, badge(app), "warning")                         # 80 % and more
             await _match(app, pilot)                                             # ...Match: its own chain
             assert str(badge(app).render()) == "Gemini b 19/20" and has_color(app, badge(app), "warning")
-            await pilot.press("m")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             badge(app).draw()
@@ -691,38 +691,46 @@ def test_every_footer_writes_its_keys_as_key_then_action(databases):
         app = JobWatchApp()
         async with app.run_test(size=(200, 40)) as pilot:
             await pilot.pause()
-            assert _check_footer(app.screen) == [("[q] Quit", False), ("[CTRL+P] Settings", False)]    # Home
+            assert _check_footer(app.screen) == [("[?] Keys", False), ("[q] Quit", False), ("[CTRL+P] Settings", False)]
             await pilot.press("2")
             await pilot.pause()
             offers = [text for text, _ in _check_footer(app.screen)]
-            assert offers[:6] == ["[ENTER] Open", "[l] Open link", "[SPACE] Select", "[x] Dismiss/restore",
-                                  "[f] Filter", "[p] Preview"]
+            assert offers == ["[ENTER] Open", "[SPACE] Select", "[h] Hide/restore", "[l] Open link", "[f] Filter",
+                              "[p] Preview", "[?] Keys", "[q] Quit", "[CTRL+P] Settings"]
             await pilot.press("enter")                                           # the detail
             await pilot.pause()
             detail = [text for text, _ in _check_footer(app.screen)]
-            assert detail[0] == "[ESC] Back"
+            assert detail[:2] == ["[a] Fetch ad text", "[s] Score"] and "[v][t][b] CV, letter, both" in detail
+            assert detail[-4:] == ["[ESC] Back", "[?] Keys", "[q] Quit", "[CTRL+P] Settings"]
             assert all(KEY_FORMAT.fullmatch(key) for key in re.findall(r"\[[^\]]*\]", _actions(app.screen)))
             await pilot.press("escape", "3")                                     # Collect, then its forms
             await pilot.pause()
-            assert "[c] Collect" in [text for text, _ in _check_footer(app.screen)]
-            await pilot.press("o")
+            collect = [text for text, _ in _check_footer(app.screen)]
+            assert collect == ["[r] Run", "[R] Run, re-read all", "[f] Sources", "[n] Add company", "[c] Check links",
+                               "[x] Stop after this one", "[?] Keys", "[q] Quit", "[CTRL+P] Settings"]
+            await pilot.press("f")
             await pilot.pause()
             assert ("[ESC] Clear search / back", False) in _footer(app.screen)
             assert all(KEY_FORMAT.fullmatch(key) for key in
                        re.findall(r"\[[^\]]*\]", str(app.screen.query_one("#companies-help").render())))
             await pilot.press("escape")
             await pilot.pause()
-            await pilot.press("a")
+            await pilot.press("R")                                               # the yes / no question
+            await pilot.pause()
+            assert [text for text, _ in _footer(app.screen)][:3] == ["[y] Yes", "[n] No", "[ESC] Back"]
+            await pilot.press("n")
+            await pilot.pause()
+            await pilot.press("n")
             await pilot.pause()
             assert ("[ESC] Back", False) in _footer(app.screen)
             assert str(app.screen.query_one("#add-help").render()) == "[ENTER] Check · [ESC] Back"
             await pilot.press("escape", "4")                                     # Match
             await pilot.pause()
-            assert "[m] Match" in [text for text, _ in _check_footer(app.screen)]
+            assert "[r] Run" in [text for text, _ in _check_footer(app.screen)]
             await pilot.press("5")                                               # Generate: keys greyed
             await pilot.pause()
             generate = _check_footer(app.screen)
-            assert ("[b] CV and letter", True) in generate and ("[v] CV only", True) in generate
+            assert ("[v][t][b] CV, letter, both", True) in generate
             app.show_quotas()                                                    # Gemini quotas
             await pilot.pause()
             assert ("[ESC] Back", False) in _footer(app.screen)
@@ -730,6 +738,30 @@ def test_every_footer_writes_its_keys_as_key_then_action(databases):
             await pilot.pause()
             assert isinstance(app.screen, CommandPalette)
             _check_footer(app.screen_stack[-2])
+    asyncio.run(run())
+
+
+def test_question_mark_shows_then_hides_the_keys_of_the_screen(databases):
+    from textual.widgets import HelpPanel
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("3", "question_mark")
+            await pilot.pause()
+            panel = app.screen.query_one(HelpPanel)
+            keys = panel.query_one("#keys-help")
+            await pilot.pause()
+            from rich.console import Console
+            console = Console(width=200)
+            with console.capture() as captured:
+                for widget in keys.walk_children():
+                    console.print(widget.render())
+            shown = captured.get()
+            assert "Run, re-read all" in shown and "[R]" in shown
+            await pilot.press("question_mark")
+            await pilot.pause()
+            assert not app.screen.query(HelpPanel)
     asyncio.run(run())
 
 

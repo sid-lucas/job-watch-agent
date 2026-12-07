@@ -1,9 +1,12 @@
-"""The Collect tab: the collection of job-watch collect (RSS feeds, career sites), the sources and the
-companies ticked here (in memory only); one row per feed and company; stopped after the current company
-on request (s), or at once (s again: the company in progress dropped, read again on the next run); what
-was collected before is still saved. A company whose list was read completely less than
-config.COLLECT_SKIP_HOURS ago is skipped (said on the lines of the run); e collects reading every list again. Written to the run journal (public run information),
-which is closed at its end. Stopped too when only the local model is left; l then goes on with it. Also: Add a company (a), Check all links (k).
+"""The Collect tab: the collection of job-watch collect (RSS feeds, career sites), r to run it, with the sources
+and the companies ticked here (f, in memory only); one row per feed and company, the one in progress at the
+top, then the finished ones, the latest first; stopped after the current company on request (x), or at
+once (x again: the company in progress dropped, read again on the next run); what was collected before is
+still saved. A company whose list was read completely less than config.COLLECT_SKIP_HOURS ago is skipped
+(said on the lines of the run); R collects reading every list again, after a yes / no question (it spends
+quota). Written to the run journal (public run information), which is closed at its end. When only the
+local model is left, it goes on with it or stops, as config.CONTINUE_LOCAL says (settings.toml). Also: Add
+a company (n), Check all links (c).
 """
 import time
 
@@ -19,6 +22,7 @@ from job_watch.offers.graph import STOPPED_NOW, build_graph, planned_steps
 from job_watch.registry.store import load_registry
 from job_watch.tui.add_company import AddCompanyScreen
 from job_watch.tui.companies import CompaniesScreen
+from job_watch.tui.confirm import ConfirmScreen
 from job_watch.tui.data import check_all_links, links_to_check
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
 from job_watch.tui.table import Column, OfferTable, spinner_cell, tone
@@ -80,35 +84,31 @@ def total_counts(all_counts: list[dict]) -> dict:
 class CollectScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "collect", "collect", COLLECT_COLUMNS, "company"
     START_ACTIONS = ("collect", "collect_all")
-    SETTING_ACTIONS = ("rss", "sites", "companies", "add", "links")
-    BINDINGS = [Binding("c", "collect", "Collect"), Binding("e", "collect_all", "Collect, read every list again"),
-                Binding("r", "rss", "RSS"),
-                Binding("w", "sites", "Career sites"), Binding("o", "companies", "Companies"),
-                Binding("a", "add", "Add a company"), Binding("k", "links", "Check all links"),
-                Binding("l", "local", "Continue locally"), Binding("s", "stop", "Stop after this one"),
-                Binding("s", "stop_now", "Stop now")]
+    SETTING_ACTIONS = ("companies", "add", "links")
+    BINDINGS = [Binding("r", "collect", "Run"), Binding("R", "collect_all", "Run, re-read all"),
+                Binding("f", "companies", "Sources"), Binding("n", "add", "Add company"),
+                Binding("c", "links", "Check links"), Binding("x", "stop", "Stop after this one"),
+                Binding("x", "stop_now", "Stop now")]
 
     def __init__(self):
         super().__init__()
         self.unticked: set[str] = set()         # companies left out of the next collection (in memory)
         self.steps: dict[str, dict] = {}        # each step by key: label, status, note, start, seconds
         self.finished_steps: list[str] = []     # finished keys, in order
-        # What is left of a collection stopped without Gemini: (sources, companies), for l
-        self.left: tuple[list[str], list[str]] | None = None
 
     def reset(self) -> None:
-        self.current, self.steps, self.finished_steps, self.left = None, {}, [], None
+        self.current, self.steps, self.finished_steps = None, {}, []
         self.query_one("#run-summary", Static).update("")
         if self.app.task != "links":
             self.query_one("#run-results", OfferTable).full_widths = False
 
     def settings(self) -> ComposeResult:
-        """One compact line: "Sources: [x] RSS [r]  [x] Career sites [w]: 1 of 39 companies [o]" (labels as
-        Text: "[r]" would be read as markup)."""
+        """One compact line: "Sources [f]: [x] RSS  [x] Career sites: 1 of 39 companies" (labels as Text: "[f]"
+        would be read as markup); f changes them, a click too."""
         with Horizontal(id="sources"):
-            yield Static("Sources:", classes="sources-label")
-            yield Checkbox(Text("RSS [r]"), True, id="source-rss", compact=True)
-            yield Checkbox(Text("Career sites [w]:"), True, id="source-sites", compact=True)
+            yield Static(Text("Sources [f]:"), classes="sources-label")
+            yield Checkbox(Text("RSS"), True, id="source-rss", compact=True)
+            yield Checkbox(Text("Career sites:"), True, id="source-sites", compact=True)
             yield Static(id="companies-count")
 
     def all_companies(self) -> list[str]:
@@ -139,37 +139,29 @@ class CollectScreen(RunScreen):
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         if action == "add" and self.add_reason():
             return None
-        if action == "local":                   # in the footer only after a collection stopped without Gemini
-            return self.left is not None and not self.app.task
         return super().check_action(action, parameters)
 
     def key_reason(self, key: str) -> str:
-        return self.add_reason() if key == "a" else super().key_reason(key)
+        return self.add_reason() if key == "n" else super().key_reason(key)
 
     def nothing_to_do(self) -> str:
         rss, sites = (self.query_one(f"#source-{name}", Checkbox).value for name in ("rss", "sites"))
         if not rss and not sites:
             return "Nothing to collect: tick RSS or Career sites."
         if not rss and not self.ticked_companies():
-            return "Nothing to collect: no company ticked (o to choose them)."
+            return "Nothing to collect: no company ticked ([f] Sources to choose them)."
         return ""
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
         self.show_what()
         self.task_changed()
 
-    def action_rss(self) -> None:
-        checkbox = self.query_one("#source-rss", Checkbox)
-        checkbox.value = not checkbox.value
-
-    def action_sites(self) -> None:
-        checkbox = self.query_one("#source-sites", Checkbox)
-        checkbox.value = not checkbox.value
-
     def action_companies(self) -> None:
+        """f: the two sources and the companies, on top of the tab."""
         registry = load_registry()
         companies = [(name, registry[name].get("aliases") or []) for name in self.all_companies()]
-        self.app.push_screen(CompaniesScreen(companies, set(self.unticked)), self.companies_chosen)
+        rss, sites = (self.query_one(f"#source-{name}", Checkbox).value for name in ("rss", "sites"))
+        self.app.push_screen(CompaniesScreen(companies, set(self.unticked), rss, sites), self.companies_chosen)
 
     def action_add(self) -> None:
         self.app.push_screen(AddCompanyScreen(), self.company_added)
@@ -182,9 +174,11 @@ class CollectScreen(RunScreen):
             self.start(planned_steps(["career_sites"], [company]), f"Collecting from {company}...",
                        lambda: self.worker(["career_sites"], [company]))
 
-    def companies_chosen(self, unticked: set[str] | None) -> None:
-        if unticked is not None:
-            self.unticked = unticked
+    def companies_chosen(self, chosen: tuple[bool, bool, set[str]] | None) -> None:
+        if chosen is not None:
+            rss, sites, self.unticked = chosen
+            self.query_one("#source-rss", Checkbox).value = rss
+            self.query_one("#source-sites", Checkbox).value = sites
         self.show_what()
         self.task_changed()
 
@@ -194,7 +188,7 @@ class CollectScreen(RunScreen):
             checkbox.disabled = bool(self.app.task)
 
     def action_collect(self, read_all: bool = False) -> None:
-        """c: the lists read completely less than config.COLLECT_SKIP_HOURS ago are skipped; e (read_all): not."""
+        """r: the lists read completely less than config.COLLECT_SKIP_HOURS ago are skipped; R (read_all): not."""
         if self.app.task or self.reason():
             return
         sources, ticked = self.ticked_sources(), self.ticked_companies()
@@ -205,18 +199,19 @@ class CollectScreen(RunScreen):
                    lambda: self.worker(sources, companies, read_all=read_all))
 
     def action_collect_all(self) -> None:
-        self.action_collect(read_all=True)
-
-    def action_local(self) -> None:
-        """l: what is left of the collection stopped without Gemini, with the local model."""
-        if self.app.task or self.left is None:
+        """R: every list read again, the ones read recently too, once confirmed (it spends quota)."""
+        if self.app.task or self.reason():
             return
-        sources, companies = self.left
-        self.start(planned_steps(sources, companies), "Collecting what is left with the local model (slow)...",
-                   lambda: self.worker(sources, companies, local=True))
+        sites = "career_sites" in self.ticked_sources()
+        lists = f"{len(self.ticked_companies())} company lists" if sites else "the RSS feeds"
+        self.app.push_screen(
+            ConfirmScreen("Read every list again?",
+                          f"{lists}, including those read completely less than {config.COLLECT_SKIP_HOURS:g} h ago. "
+                          "Each list read spends Gemini quota."),
+            lambda yes: self.action_collect(read_all=True) if yes else None)
 
     def action_links(self) -> None:
-        """k: check the link of every active offer (closed when its page is gone), the longest ago first."""
+        """c: check the link of every active offer (closed when its page is gone), the longest ago first."""
         if self.app.task:
             return
         offers = links_to_check()
@@ -251,7 +246,7 @@ class CollectScreen(RunScreen):
             self.draw_results()                 # the first link: the table starts with its row
 
     def link_done(self, offer: dict, check) -> None:
-        """A link checked: one row added at the end, in the order the checks end; the others never move."""
+        """A link checked: its row under the one in progress, the latest first."""
         key = str(offer["id"])
         step = self.steps[key]
         step.update(status=check.result, note=f"{offer['title'][:50]}: {check.note}",
@@ -259,7 +254,7 @@ class CollectScreen(RunScreen):
         self.finished_steps.append(key)
         self.current = None
         self.advance()
-        self.query_one("#run-results", OfferTable).append_row(key, self.step_cells(key))
+        self.draw_results()
 
     def links_finished(self, checked: int, every: bool, error: str) -> None:
         results = [self.steps[key]["status"] for key in self.finished_steps]
@@ -276,9 +271,10 @@ class CollectScreen(RunScreen):
         ended = "Done" if every and not error else "Stopped"
         self.query_one("#run-summary", Static).update(Text(f"{ended}: {counts}"))
 
-    def worker(self, sources: list[str], companies: list[str] | None, local: bool = False,
-               read_all: bool = False) -> None:
-        """local: go on when only the local model is left; read_all: the lists read recently too."""
+    def worker(self, sources: list[str], companies: list[str] | None, read_all: bool = False) -> None:
+        """read_all: the lists read recently too. Goes on when only the local model is left as
+        config.CONTINUE_LOCAL says (settings.toml)."""
+        local = config.CONTINUE_LOCAL
         call = self.app.call_from_thread
         report.open_log()
         report.note(f"run: terminal app, collect --sources {','.join(sources)}"
@@ -302,7 +298,7 @@ class CollectScreen(RunScreen):
             report.note(llm.calls_line(before))
             if result.get("stopped"):
                 report.note(f"stopped: {result['stopped']}")
-            call(self.finished, result, "", sources)
+            call(self.finished, result, "")
         except (Exception, SystemExit) as error:
             call(self.finished, None, f"{type(error).__name__}: {error}")
         finally:
@@ -328,7 +324,7 @@ class CollectScreen(RunScreen):
             self.advance()
         self.draw_results()
 
-    def finished(self, result: dict | None, error: str, sources: list[str] = ()) -> None:
+    def finished(self, result: dict | None, error: str) -> None:
         """Each source row says where its offers went once saved, the summary under the table adds them
         up; the progress line says how the run ended."""
         summary = ""
@@ -345,17 +341,14 @@ class CollectScreen(RunScreen):
             scored = sum(o.get("status") == "new" for o in new)
             summary = where_offers_go(total_counts([counts for counts, _ in saved]), (scored, len(new) - scored))
         no_gemini = result.get("stopped", "") if result is not None else ""
-        if no_gemini:
-            companies = result.get("companies_left", [])
-            if llm.measured_local_models():     # never a local model that was not measured
-                self.left = ([s for s in sources if s != "career_sites" or companies], companies)
+        go_on = (" (continue_local = true in settings.toml goes on with the local model, slow)"
+                 if llm.measured_local_models() and not config.CONTINUE_LOCAL else "")
         if error:
             self.end(f"Stopped: {error}")
         elif self.stopped_now():
             self.end(f"Stopped now: {STOPPED_NOW}")
         elif no_gemini:
-            self.end(f"Stopped: {no_gemini}."
-                     + (" [l] Continue with the local model (slow)" if self.left else " What is left waits."))
+            self.end(f"Stopped: {no_gemini}. What is left waits for the next run{go_on}.")
         elif self.stop_requested.is_set():
             self.end("Stopped after the current company: the companies left wait for the next run.")
         else:
@@ -379,9 +372,10 @@ class CollectScreen(RunScreen):
         return state, step["label"], duration(seconds), step["note"]
 
     def draw_results(self) -> None:
-        """The step in progress first (indicator, time so far, note), then the finished ones in order."""
-        rows = [self.step_cells(key) for key in self.finished_steps]
-        keys = list(self.finished_steps)
+        """The step in progress first (indicator, time so far, note), then the finished ones, the latest first:
+        each new row pushes the others down."""
+        keys = self.finished_steps[::-1]
+        rows = [self.step_cells(key) for key in keys]
         if self.current is not None:
             rows.insert(0, self.step_cells(self.current))
             keys.insert(0, "current")
@@ -391,6 +385,6 @@ class CollectScreen(RunScreen):
 
     def show_what(self) -> None:
         total, ticked = len(self.all_companies()), len(self.ticked_companies())
-        self.query_one("#run-what", Static).update(Text("[c] Collect new offers from the ticked sources   "
-                                                        "[k] Check all links"))
-        self.query_one("#companies-count", Static).update(Text(f"{ticked} of {total} companies [o]"))
+        self.query_one("#run-what", Static).update(Text("[r] Collect new offers from the ticked sources   "
+                                                        "[c] Check all links"))
+        self.query_one("#companies-count", Static).update(Text(f"{ticked} of {total} companies"))

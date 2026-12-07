@@ -50,9 +50,9 @@ def registry_companies(registry: dict, only: list[str] | None = None) -> list[tu
 def companies_to_read(registry: dict, only: list[str] | None = None,
                       read_all: bool = False) -> tuple[list[tuple[str, str]], list[str]]:
     """(company, jobs_url) to read, and the companies skipped: read completely less than
-    config.COLLECT_SKIP_HOURS ago (offers/listed.read_recently); read_all: none skipped."""
+    config.COLLECT_SKIP_HOURS ago (offers/listed.read_recently); read_all, or 0 hours: none skipped."""
     companies = registry_companies(registry, only)
-    if read_all or not companies:
+    if read_all or not companies or not config.COLLECT_SKIP_HOURS:
         return companies, []
     conn = connect_listed()
     try:

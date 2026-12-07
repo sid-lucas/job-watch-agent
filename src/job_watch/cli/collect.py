@@ -8,11 +8,12 @@ command line (the same as main.py before the terminal app).
     job-watch collect --continue-local                                 # go on with the local model without Gemini
     job-watch collect --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
 
-A company whose list was read completely less than 20 h ago (config.COLLECT_SKIP_HOURS) is skipped, so
-that a stopped collection goes on where it stopped; --all reads every list again.
+A company whose list was read completely less than 20 h ago (settings.toml, [collect] reread_hours) is skipped,
+so that a stopped collection goes on where it stopped; --all reads every list again.
 
 When Gemini cannot answer (key missing or refused, quota spent, network), the collection stops after the
-current company and says why; what was collected is saved. With --continue-local it goes on, much slower, with a measured local model only (config.MEASURED_LOCAL_MODELS);
+current company and says why; what was collected is saved. With continue_local = true in settings.toml
+([collect]), or --continue-local for one run, it goes on, much slower, with a measured local model only (config.MEASURED_LOCAL_MODELS);
 what it decides is provisional: the offers it keeps are marked "local", and Gemini judges all of them later.
 """
 import argparse
@@ -37,7 +38,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="read again the lists read completely less than "
                              f"{config.COLLECT_SKIP_HOURS:g} h ago (skipped by default)")
     parser.add_argument("--continue-local", action="store_true",
-                        help="go on with the local model (slow) when Gemini cannot answer, instead of stopping")
+                        help="go on with the local model (slow) when Gemini cannot answer, instead of stopping "
+                             "(always: continue_local = true in settings.toml, [collect])")
     parser.add_argument("--db", type=Path, help=f"database file (default: {config.DB_PATH})")
     parser.add_argument("--registry", type=Path, help=f"career sites registry (default: {config.REGISTRY_PATH})")
     args = parser.parse_args(argv)
@@ -119,7 +121,7 @@ def main(argv: list[str] | None = None) -> dict:
     open_log()
     note(f"run: job-watch collect {' '.join(argv or [])}".rstrip())
     checks.skip_gemini(found)
-    if args.continue_local:
+    if args.continue_local or config.CONTINUE_LOCAL:
         llm.allow_local()
     before = llm.model_calls()
     state = {"offers": [], "sources": args.sources, "stop": stopping.stop_requested}
@@ -134,7 +136,8 @@ def main(argv: list[str] | None = None) -> dict:
     show_rejected_after_detail(result)
     say(f"\n{llm.calls_line(before)}")
     if result.get("stopped"):
-        go_on = ("; job-watch collect --continue-local goes on with the local model (slow, provisional results)"
+        go_on = ("; job-watch collect --continue-local (or continue_local = true in settings.toml) goes on with "
+                 "the local model (slow, provisional results)"
                  if llm.measured_local_models() else "")
         say(f"Stopped: {result['stopped']}. The offers and companies left wait for the next run{go_on}")
     if stopped.is_set():

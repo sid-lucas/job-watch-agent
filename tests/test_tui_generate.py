@@ -92,7 +92,7 @@ def test_generate_turns_the_row_in_offers_and_stops_after_the_current_offer(data
                 frames.add(str(offers.get_row_at(row)[5]))                       # the Docs column turns
             assert frames <= set(SPINNER) and len(frames) > 1
             await pilot.press("5")
-            await pilot.press("s")                                               # stop after the current offer
+            await pilot.press("x")                                               # stop after the current offer
             release.set()
             await app.workers.wait_for_complete()
             await pilot.pause()

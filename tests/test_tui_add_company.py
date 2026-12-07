@@ -28,7 +28,7 @@ def test_add_a_company_found_in_the_registry_needs_no_web_search(databases, monk
             await pilot.pause()
             assert app.screen is collect
             app.set_task("match", 3)
-            assert collect.check_action("add", ()) is None                       # greyed during a task
+            assert collect.check_action("add", ()) is False                      # hidden during a task
     asyncio.run(run())
 
 

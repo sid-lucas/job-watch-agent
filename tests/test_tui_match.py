@@ -22,7 +22,7 @@ def test_match_counts_the_offers_waiting_and_greys_m_when_all_are_matched(databa
             what = str(screen.query_one("#run-what").render())
             assert what.splitlines() == [
                 "1 offer waiting to be matched (score >= 20); 1 without ad text cannot be matched",
-                "[m] Match them, best score first, against your profile (local models only)"]
+                "[r] Match them, best score first, against your profile (local models only)"]
             assert screen.check_action("match", ()) is True and not screen.query_one("#run-blocked").display
             assert [o["key"] for o in screen.waiting] == ["f"]
             store.save("Bank", "f", {}, "m", "p", 75.0, [])                      # matched meanwhile
@@ -33,7 +33,7 @@ def test_match_counts_the_offers_waiting_and_greys_m_when_all_are_matched(databa
             assert screen.check_action("match", ()) is None and blocked.display
             assert str(blocked.render()) == "All offers with score >= 20 are matched."
             assert tone(app, "success").lower() in str(blocked.render().spans[0].style).lower()
-            await pilot.press("m")
+            await pilot.press("r")
             await pilot.pause()
             assert not screen.running and [n.message for n in app._notifications] == [
                 "All offers with score >= 20 are matched."]
@@ -48,7 +48,7 @@ def test_match_match_runs_in_a_worker_with_progress_last_three_lines_and_results
         async with app.run_test(size=(120, 30)) as pilot:
             screen = await _match(app, pilot)
             assert screen.check_action("stop", ()) is None and screen.check_action("match", ()) is True
-            await pilot.press("m")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             progress = screen.query_one("#run-progress")
@@ -83,7 +83,7 @@ def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
     async def run():
         async with app.run_test(size=(120, 30)) as pilot:
             screen = await _match(app, pilot)
-            await pilot.press("m")
+            await pilot.press("r")
             while not holding.is_set():
                 await pilot.pause(0.01)
             assert screen.running and screen.check_action("match", ()) is None
@@ -98,7 +98,7 @@ def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
                 frames.add(str(table.get_row_at(0)[0]))
             assert len(frames) > 1 and frames <= set(SPINNER)                    # it turns
             assert screen.check_action("stop", ()) is True
-            await pilot.press("s")
+            await pilot.press("x")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert screen.query_one("#run-results").keys == ["1"]              # the current offer finished
@@ -118,7 +118,7 @@ def test_match_shows_why_a_match_cannot_run(databases, three_waiting, monkeypatc
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
             screen = await _match(app, pilot)
-            await pilot.press("m")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert str(screen.query_one("#run-now").render()).startswith("Stopped: CloudModelRefused: MATCH_CHAIN")
@@ -144,7 +144,7 @@ def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
         app = JobWatchApp()
         async with app.run_test(size=(120, 30)) as pilot:
             screen = await _match(app, pilot)
-            await pilot.press("m")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             await pilot.pause()
             row = [str(c) for c in screen.query_one("#run-results").get_row_at(0)]
@@ -182,7 +182,7 @@ def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypat
         async with app.run_test(size=(140, 30)) as pilot:
             screen = await _match(app, pilot)
             table = screen.query_one("#run-results")
-            await pilot.press("m")
+            await pilot.press("r")
             await pilot.pause(0.2)
             assert _rows(table)[0][1] == "Job [m0]" and table.fixed_rows == 1
             built, shown = len(builds), []
