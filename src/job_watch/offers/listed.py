@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS list_readings (
 )
 """
 COMPLETE_STOPS = ("finish: last_page_reached", "finish: no_pagination")
+LOCAL_READING = "read by the local model"
 
 
 def complete_reading(stop: str, stated_total: int | None, found: int, failed_chunks: int, read_model: str = "") -> str:
@@ -67,7 +68,7 @@ def complete_reading(stop: str, stated_total: int | None, found: int, failed_chu
     at the last page or on a list without pagination, no chunk failed, and at least the total the page
     states. read_model: the local model that read it, even in part: never complete."""
     if read_model:
-        return f"read by the local model {read_model.partition(':')[2]}"
+        return f"{LOCAL_READING} {read_model.partition(':')[2]}"
     if stop not in COMPLETE_STOPS:
         return f"the list agent stopped before the end ({stop})"
     if failed_chunks:
@@ -75,6 +76,20 @@ def complete_reading(stop: str, stated_total: int | None, found: int, failed_chu
     if stated_total is not None and found < stated_total:
         return f"{found} offers found for {stated_total} stated on the page"
     return ""
+
+
+def site_or_budget_stop(stop: str) -> bool:
+    """A stop of the list agent by the site, or by one of its own budgets (LLM calls, pages, steps, nothing new):
+    neither Gemini nor an unclear error ("error", "session error: ...", "no tool call")."""
+    return (stop.startswith("finish:") or stop in ("llm_budget", "page_budget", "no_new_content")
+            or stop.startswith("recursion_limit"))
+
+
+def partly_read(stop: str, found: int, failed_chunks: int, read_model: str = "", deferred: int = 0) -> bool:
+    """A reading that is not complete, or would not be, that still counts as an attempt (skipped for
+    COLLECT_SKIP_HOURS): offers found, stopped by the site or a budget, Gemini all along (no local model, no
+    chunk failed, no offer left for the next run)."""
+    return found > 0 and site_or_budget_stop(stop) and not failed_chunks and not read_model and not deferred
 
 
 def _readings_table(conn: sqlite3.Connection) -> None:
@@ -103,11 +118,19 @@ def latest_readings(conn: sqlite3.Connection) -> dict[str, tuple[str, bool, bool
 
 
 def read_recently(conn: sqlite3.Connection, hours: float, now: datetime | None = None) -> set[str]:
-    """The companies whose last reading was complete, left no offer for the next run, and is less than
-    hours old."""
+    """The companies whose last reading is less than hours old, left no offer for the next run, and was
+    complete or partly read (partly_read: offers found, stopped by the site or a budget)."""
     since = (now or datetime.now(timezone.utc)) - timedelta(hours=hours)
-    return {company for company, (read_at, complete, deferred) in latest_readings(conn).items()
-            if complete and not deferred and datetime.fromisoformat(read_at) >= since}
+    rows = conn.execute("SELECT company, read_at, complete, stop, found, failed_chunks, why_not, deferred "
+                        "FROM list_readings AS r WHERE read_at = "
+                        "(SELECT MAX(read_at) FROM list_readings WHERE company = r.company)")
+    recent = set()
+    for company, read_at, complete, stop, found, failed_chunks, why_not, deferred in rows:
+        local = "local" if (why_not or "").startswith(LOCAL_READING) else ""
+        attempt = complete or partly_read(stop or "", found or 0, failed_chunks or 0, local)
+        if attempt and not deferred and datetime.fromisoformat(read_at) >= since:
+            recent.add(company)
+    return recent
 
 
 def stored_readings_read_only(hours: float, now: datetime | None = None) -> tuple[dict[str, tuple[str, bool, bool]], set[str]]:

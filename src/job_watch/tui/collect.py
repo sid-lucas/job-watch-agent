@@ -3,8 +3,8 @@ and the companies ticked here (f; kept between launches in the UI settings, key 
 later is ticked, a name no longer in the registry is dropped); one row per feed and company, the one in progress at the
 top, then the finished ones, the latest first; stopped after the current company on request (x), or at
 once (x again: the company in progress dropped, read again on the next run); what was collected before is
-still saved. A company whose list was read completely less than config.COLLECT_SKIP_HOURS ago is skipped
-(said on the lines of the run); R collects reading every list again, after a yes / no question (it spends
+still saved. A company whose list was read completely, or in part with offers found ("partly read"), less
+than config.COLLECT_SKIP_HOURS ago is skipped (said on the lines of the run); R collects reading every list again, after a yes / no question (it spends
 quota). Written to the run journal (public run information), which is closed at its end. When only the
 local model is left, it goes on with it or stops, as config.CONTINUE_LOCAL says (settings.toml). Also: Add
 a company (n), Check all links (c).
@@ -42,7 +42,8 @@ def where_offers_go(counts: dict, stored: tuple[int, int] | None = None) -> str:
     """Where the offers of a source (or of the whole collection) went, in the same words everywhere:
     "13 listed, 11 filtered out (domain), 2 new stored: 1 scored, 1 rejected (0 already known)".
     filtered out: set aside at the listing, never stored; stored: (scored, rejected), the new offers
-    stored with their verdict (scored: kept with a score), None before the save ("new to score")."""
+    stored with their verdict (scored: kept with a score), None before the save ("new to score"). A list not
+    read to its end that counts as an attempt adds "; partly read (25 of 69), next try after 20 h"."""
     parts = [f"{counts['listed']} listed"]
     filtered = {reason: n for reason, n in counts["filtered"].items() if n}
     if filtered:
@@ -54,7 +55,7 @@ def where_offers_go(counts: dict, stored: tuple[int, int] | None = None) -> str:
         parts.append(f"{counts['to_store']} new to score")
     else:
         parts.append(f"{sum(stored)} new stored: {stored[0]} scored, {stored[1]} rejected")
-    return ", ".join(parts) + f" ({counts['known']} already known)"
+    return ", ".join(parts) + f" ({counts['known']} already known)" + (f"; {counts['partly']}" if counts.get("partly") else "")
 
 
 def stored_from(key: str, result: dict) -> tuple[int, int]:

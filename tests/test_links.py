@@ -201,6 +201,14 @@ def test_incomplete_reading_closes_nothing(offers, web):
     assert web.asked == [] and "not read completely" in lines[0]
 
 
+@pytest.mark.parametrize("stop, stated", [("finish: cannot_continue", 69), ("llm_budget", None),
+                                          ("finish: last_page_reached", 3)])
+def test_an_offer_unseen_in_a_list_read_in_part_is_never_closed(offers, web, stop, stated):
+    web.answers["https://bank.ch/jobs/b"] = _response(404)
+    assert links.close_missing([_reading("a", stop=stop, stated=stated)]) == 0
+    assert _status("b") == "new" and web.asked == [] and store.link_states().get(("Bank", "b"), {}).get("absences", 0) == 0
+
+
 def test_missing_and_page_gone_closed_at_once(offers, web):
     web.answers["https://bank.ch/jobs/b"] = _response(404)
     assert links.close_missing([_reading("a")]) == 1

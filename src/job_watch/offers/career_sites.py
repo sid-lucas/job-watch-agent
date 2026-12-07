@@ -33,9 +33,10 @@ from job_watch import llm
 from job_watch.llm import stop_cause
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
-from job_watch.offers.listed import (SET_ASIDE_AFTER, clear_site_failures, connect as connect_listed,
-                                     failures_read_only, read_recently, record_site_failure, site_failures,
-                                     stored_asked, stored_readings_read_only)
+from job_watch.offers.listed import (SET_ASIDE_AFTER, clear_site_failures, complete_reading,
+                                     connect as connect_listed, failures_read_only, partly_read, read_recently,
+                                     record_site_failure, site_failures, site_or_budget_stop, stored_asked,
+                                     stored_readings_read_only)
 from job_watch.offers.nodes import score_offers, step, wants
 from job_watch.report import failure, say
 from job_watch.offers.state import JobState, Offer
@@ -55,8 +56,8 @@ def registry_companies(registry: dict, only: list[str] | None = None) -> list[tu
 
 def companies_to_read(registry: dict, only: list[str] | None = None, read_all: bool = False
                       ) -> tuple[list[tuple[str, str]], list[str], dict[str, str]]:
-    """(company, jobs_url) to read, the companies skipped: read completely, or failed because of the site
-    (site_failure), less than config.COLLECT_SKIP_HOURS ago; and the companies set aside, to check: failed
+    """(company, jobs_url) to read, the companies skipped: read completely or partly (listed.partly_read), or
+    failed because of the site (site_failure), less than config.COLLECT_SKIP_HOURS ago; and the companies set aside, to check: failed
     SET_ASIDE_AFTER times in a row on their job list URL, with their last error. read_all: none skipped or set
     aside; 0 hours: none skipped."""
     companies = registry_companies(registry, only)
@@ -110,6 +111,39 @@ def site_failure(stop: str = "", error: BaseException | None = None) -> str:
     if not failed_stop(stop) or _OWN_NETWORK.search(stop) or access.UNREADABLE in stop:
         return ""
     return stop if stop != "error" else "the list agent stopped before the end (error)"
+
+
+def reading_outcome(collection: CompanyCollection) -> tuple[str, bool]:
+    """(failure of the site, success) of a reading, for the failures in a row (counted). Gemini lost or a stop
+    by the user: neither. Offers found: a success, even when the list was not read to its end. No offer and a
+    stop by the site or a budget of the list agent: a failure of the site."""
+    if stopping.cancelled() or llm.local_only_cause():
+        return "", False
+    if collection.offers:
+        return "", True
+    if failed := site_failure(collection.stop):
+        return failed, False
+    empty_list = not complete_reading(collection.stop, collection.stated_total, 0, collection.failed_chunks,
+                                      collection.read_model)            # read to its end: no offer today
+    gemini_all_along = not collection.failed_chunks and not collection.read_model
+    if not empty_list and gemini_all_along and site_or_budget_stop(collection.stop):
+        return f"no offer found: the list agent stopped before the end ({collection.stop})", False
+    return "", not failed_stop(collection.stop)
+
+
+def partly_read_note(collection: CompanyCollection) -> str:
+    """"partly read (25 of 69), next try after 20 h" for a reading that is not complete but counts as an
+    attempt (listed.partly_read), "" otherwise."""
+    found = len(collection.offers)
+    if not complete_reading(collection.stop, collection.stated_total, found, collection.failed_chunks,
+                            collection.read_model):
+        return ""
+    if not partly_read(collection.stop, found, collection.failed_chunks, collection.read_model,
+                       len(set(collection.deferred))):
+        return ""
+    count = f"{found} of {collection.stated_total}" if collection.stated_total else f"{found} found"
+    after = f"after {config.COLLECT_SKIP_HOURS:g} h" if config.COLLECT_SKIP_HOURS else "on the next run"
+    return f"partly read ({count}), next try {after}"
 
 
 class ListsState(BaseModel):
@@ -319,8 +353,7 @@ def fetch_career_sites(state: JobState) -> dict:
                 offers += found
                 collections.append(collection)
                 overloaded = 0
-                counted(conn, company, url, site_failure(collection.stop),
-                        success=not failed_stop(collection.stop))
+                counted(conn, company, url, *reading_outcome(collection))
                 # Offers left for later, or Gemini lost while its list was read: read again on the next run
                 if collection.deferred or (stop_cause() and (collection.stop == "error" or collection.failed_chunks)):
                     left.append(company)
@@ -377,7 +410,11 @@ def read_company(state: JobState, key: str, company: str, url: str, conn, fetche
     collection.new_kept = [o for o in collection.new_kept if o.key not in details.deferred]
     found = to_offers(collection, details, fetched)
     log(f"{len(details.details)} detailed, {len(found) - len(details.details)} without detail")
+    partly = partly_read_note(collection)
+    if partly:
+        log(partly)
+    counts = source_counts(collection, len(found)) | ({"partly": partly} if partly else {})
     step(state, key, company, "done", f"{len(collection.offers)} listed, {len(collection.new_keys)} new, "
-         f"{len(collection.new_kept)} kept, {len(details.details)} detailed",
-         source_counts(collection, len(found)))
+         f"{len(collection.new_kept)} kept, {len(details.details)} detailed" + (f"; {partly}" if partly else ""),
+         counts)
     return collection, details, found

@@ -626,7 +626,7 @@ def _two_companies(monkeypatch):
         listed = [SimpleNamespace(key="a", rejected_by=["rejected: domain not kept | 'HR'"]),    # filtered out
                   SimpleNamespace(key="b", rejected_by=[]), SimpleNamespace(key="c", rejected_by=[])]   # c: known
         return SimpleNamespace(offers=listed, new_keys=["a", "b"], new_kept=[listed[1]], stop="finish",
-                               failed_chunks=0, deferred=[])
+                               failed_chunks=0, deferred=[], stated_total=None, read_model="")
     monkeypatch.setattr(career_sites, "collect_company", collect_company)
     monkeypatch.setattr(career_sites, "collect_details", lambda c, log: SimpleNamespace(details=[], deferred=[]))
     monkeypatch.setattr(career_sites, "to_offers", lambda collection, details, fetched: [{"key": "b"}])
@@ -822,7 +822,8 @@ def _companies_overloaded(monkeypatch, overloaded: set[str], names=("A", "B", "C
         read.append(company)
         if company in overloaded:
             raise llm.OverloadedTooLong()
-        collection = SimpleNamespace(company=company, deferred=[], stop="finish", failed_chunks=0)
+        collection = SimpleNamespace(company=company, deferred=[], stop="finish", failed_chunks=0, offers=[],
+                                     stated_total=None, read_model="")
         return collection, None, [{"key": company}]
     monkeypatch.setattr(career_sites, "read_company", read_company)
     return read
@@ -852,7 +853,8 @@ SESSION_ERROR = "session error: start URL not allowed"
 
 
 def _sites(monkeypatch, outcomes: dict, urls: dict | None = None):
-    """Companies A and B; outcomes: company -> list stop of the reading, or an error to raise (the last repeats)."""
+    """Companies A and B; outcomes: company -> list of outcomes of the readings (the last repeats): a stop, a
+    (stop, offers found), or an error to raise."""
     from types import SimpleNamespace
     urls = urls or {"A": "https://a.example/jobs", "B": "https://b.example/jobs"}
     config.REGISTRY_PATH.write_text(json.dumps({name: {"status": "ok", "jobs_url": url} for name, url in urls.items()}))
@@ -864,7 +866,9 @@ def _sites(monkeypatch, outcomes: dict, urls: dict | None = None):
         outcome = found.pop(0) if len(found) > 1 else found[0]
         if isinstance(outcome, BaseException):
             raise outcome
-        return SimpleNamespace(company=company, deferred=[], stop=outcome, failed_chunks=0), None, []
+        stop, found = outcome if isinstance(outcome, tuple) else (outcome, 0)
+        return SimpleNamespace(company=company, deferred=[], stop=stop, failed_chunks=0, offers=[object()] * found,
+                               stated_total=None, read_model=""), None, []
     monkeypatch.setattr(career_sites, "read_company", read_company)
     return read
 
@@ -964,3 +968,105 @@ def test_a_database_made_before_the_failures_is_read_and_completed(tmp_path):
     conn = connect_listed()
     assert site_failures(conn) == {}                                          # table created
     conn.close()
+
+
+# ---------- Lists read in part (v3.5.8) ----------
+
+def _reading(company: str, stop: str, found: int, hours_ago: float = 1, stated: int | None = None,
+             failed_chunks: int = 0, read_model: str = "", deferred: int = 0) -> None:
+    from datetime import datetime, timedelta, timezone
+    from job_watch.offers.listed import connect as connect_listed, save_reading
+    conn = connect_listed()
+    read_at = (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).isoformat()
+    save_reading(conn, company, read_at, stop, stated, found, failed_chunks, read_model, deferred)
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("stop, found, stated", [("finish: cannot_continue", 25, 69), ("llm_budget", 332, None),
+                                                 ("page_budget", 21, None), ("finish: last_page_reached", 21, 30)])
+def test_a_list_read_in_part_with_offers_is_skipped_for_reread_hours_and_r_reads_it(monkeypatch, stop, found, stated):
+    _sites(monkeypatch, {})
+    _reading("A", stop, found, stated=stated)
+    assert to_read() == ["B"]
+    from job_watch.registry.store import load_registry
+    assert [name for name, _ in career_sites.companies_to_read(load_registry(), read_all=True)[0]] == ["A", "B"]
+    _reading("A", stop, found, hours_ago=config.COLLECT_SKIP_HOURS + 1, stated=stated)
+    _reading("A", "finish: last_page_reached", 3, hours_ago=config.COLLECT_SKIP_HOURS + 2)
+    assert to_read() == ["B"]                                                # the last reading counts
+    from datetime import datetime, timedelta, timezone
+    from job_watch.offers.listed import connect as connect_listed
+    since = datetime.now(timezone.utc) - timedelta(hours=config.COLLECT_SKIP_HOURS)
+    conn = connect_listed()
+    conn.execute("DELETE FROM list_readings WHERE read_at > ?", (since.isoformat(),))
+    conn.commit()
+    conn.close()
+    assert to_read() == ["A", "B"]                                           # older than reread_hours
+
+
+@pytest.mark.parametrize("reading", [
+    {"stop": "error", "found": 12}, {"stop": "no tool call", "found": 12}, {"stop": "finish: cannot_continue", "found": 0},
+    {"stop": "llm_budget", "found": 12, "failed_chunks": 1}, {"stop": "llm_budget", "found": 12, "read_model": "ollama:m"},
+    {"stop": "finish: cannot_continue", "found": 12, "deferred": 2}])
+def test_a_reading_cut_by_gemini_an_unclear_stop_or_without_offers_is_read_again(monkeypatch, reading):
+    _sites(monkeypatch, {})
+    _reading("A", **reading)
+    assert to_read() == ["A", "B"]
+
+
+def test_a_reading_with_offers_never_counts_as_a_failure_and_starts_the_count_again(monkeypatch):
+    from job_watch.offers.listed import connect as connect_listed, site_failures
+    monkeypatch.setattr(config, "COLLECT_SKIP_HOURS", 0)                    # every list read each time
+    _sites(monkeypatch, {"A": [SESSION_ERROR, SESSION_ERROR, ("finish: cannot_continue", 25), ("llm_budget", 21)]})
+    collect()
+    collect()
+    conn = connect_listed()
+    assert site_failures(conn)["A"].failures == 2
+    collect()                                                                # partly read, offers found: reset
+    assert site_failures(conn) == {}
+    collect()                                                                # stopped by our own budget: still none
+    assert site_failures(conn) == {}
+    conn.close()
+
+
+@pytest.mark.parametrize("stop", ["finish: cannot_continue", "llm_budget", "no_new_content"])
+def test_a_reading_cut_without_any_offer_counts_as_a_failure_of_the_site(monkeypatch, stop):
+    from job_watch.offers.listed import connect as connect_listed, site_failures
+    _sites(monkeypatch, {"A": [(stop, 0)], "B": [("finish: no_pagination", 0)]})   # B: an empty list read whole
+    collect()
+    conn = connect_listed()
+    assert {name: (f.failures, f.last_error) for name, f in site_failures(conn).items()} == {
+        "A": (1, f"no offer found: the list agent stopped before the end ({stop})")}
+    conn.close()
+
+
+def test_a_reading_cut_while_gemini_is_lost_leaves_the_count_as_it_is(monkeypatch):
+    from job_watch import llm
+    from job_watch.offers.listed import connect as connect_listed, site_failures
+    monkeypatch.setattr(config, "COLLECT_SKIP_HOURS", 0)
+    _sites(monkeypatch, {"A": [SESSION_ERROR, ("llm_budget", 0), ("finish: cannot_continue", 9)]})
+    collect()
+    llm.gemini_off("daily")
+    monkeypatch.setattr(career_sites, "stop_cause", lambda: "")              # the run goes on (continue_local)
+    collect()
+    collect()
+    conn = connect_listed()
+    assert site_failures(conn)["A"].failures == 1                            # neither counted nor reset
+    conn.close()
+
+
+def test_the_note_of_a_list_read_in_part_says_when_it_is_read_again(monkeypatch):
+    from types import SimpleNamespace
+    from job_watch.tui.collect import where_offers_go
+    monkeypatch.setattr(config, "COLLECT_SKIP_HOURS", 20)
+    reading = dict(stop="finish: cannot_continue", stated_total=69, failed_chunks=0, read_model="", deferred=[])
+    note = career_sites.partly_read_note(SimpleNamespace(offers=[object()] * 25, **reading))
+    assert note == "partly read (25 of 69), next try after 20 h"
+    assert career_sites.partly_read_note(SimpleNamespace(**{**reading, "stated_total": None, "stop": "llm_budget"},
+                                                         offers=[object()] * 21)) == \
+        "partly read (21 found), next try after 20 h"
+    assert career_sites.partly_read_note(SimpleNamespace(**{**reading, "stop": "error"}, offers=[object()] * 25)) == ""
+    complete = {**reading, "stop": "finish: last_page_reached", "stated_total": 25}
+    assert career_sites.partly_read_note(SimpleNamespace(**complete, offers=[object()] * 25)) == ""
+    counts = {"listed": 25, "known": 20, "filtered": {}, "deferred": 0, "to_store": 5, "partly": note}
+    assert where_offers_go(counts) == "25 listed, 5 new to score (20 already known); " + note

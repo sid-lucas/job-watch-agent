@@ -8,8 +8,9 @@ command line (the same as main.py before the terminal app).
     job-watch collect --continue-local                                 # go on with the local model without Gemini
     job-watch collect --db /tmp/try.db --registry /tmp/registry.json   # other database and registry
 
-A company whose list was read completely less than 20 h ago (settings.toml, [collect] reread_hours) is skipped,
-so that a stopped collection goes on where it stopped; --all reads every list again.
+A company whose list was read completely, or in part with offers found (stopped by the site or a budget),
+less than 20 h ago (settings.toml, [collect] reread_hours) is skipped, so that a stopped collection goes on
+where it stopped; --all reads every list again.
 
 When Gemini cannot answer (key missing or refused, quota spent, network), the collection stops after the
 current company and says why; what was collected is saved. With continue_local = true in settings.toml
@@ -35,7 +36,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="comma-separated: rss, career_sites (default: both)")
     parser.add_argument("--companies", help="comma-separated registry companies (default: every 'ok' entry)")
     parser.add_argument("--all", action="store_true", dest="read_all",
-                        help="read again the lists read completely less than "
+                        help="read again the lists read (completely, or in part with offers found) less than "
                              f"{config.COLLECT_SKIP_HOURS:g} h ago (skipped by default)")
     parser.add_argument("--continue-local", action="store_true",
                         help="go on with the local model (slow) when Gemini cannot answer, instead of stopping "
