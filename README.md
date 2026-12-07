@@ -61,6 +61,8 @@ A former `user_config.toml` is split into these two files by `job-watch init` (a
 - `data/personal/catalog.md`: projects, skills and sentences, used to generate the CV and the letter.
 - `data/personal/templates/`: the CV and letter templates, in Typst. Keep the format of the examples, including the `{{...}}` tags.
 
+`data/ui_settings.json` is written by the app only: theme, Offers filter and sort, Collect sources and companies ticked.
+
 ```bash
 job-watch
 ```

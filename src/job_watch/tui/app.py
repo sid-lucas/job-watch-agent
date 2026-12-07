@@ -25,7 +25,7 @@ from job_watch.tui.generate import GenerateScreen
 from job_watch.tui.match import MatchScreen
 from job_watch.tui.table import match_cell
 from job_watch.tui.tabs import TABS
-from job_watch.tui.ui_settings import read_ui, save_ui
+from job_watch.tui.ui_settings import read_ui, save_ui, ui_problem
 
 
 def saved_theme(available: set[str]) -> str:
@@ -144,6 +144,9 @@ class JobWatchApp(App):
         self.setup: dict | None = None          # checks.Check by name (Chromium, Ollama...), None until checked
 
     def on_mount(self) -> None:
+        if problem := ui_problem():             # said once; the defaults are used, a change writes it again
+            self.notify(f"{config.UI_SETTINGS_PATH.name} {problem}: default display and sources used; "
+                        "the next change writes it again.", severity="warning", timeout=10, markup=False)
         self.theme = saved_theme(set(self.available_themes))
         if not self.theme_renders():
             self.theme = config.UI_THEME_DEFAULT

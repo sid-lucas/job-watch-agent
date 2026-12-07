@@ -1,6 +1,6 @@
 """The sources of a collection ([f] in the Collect tab, on top of it): the two sources (RSS feeds, career
 sites), then one checkbox per company of the registry that can be collected (status "ok", with a job list),
-with a search on the names and aliases. The choice is kept in memory only (lost when the app quits).
+with a search on the names and aliases. The Collect tab keeps the choice between launches (tui/collect.py).
 
 Keys: letters always go to the search (the list follows as you type, without case or accents); down or
 Enter moves to the list, where space ticks or unticks the highlighted company; up on its first line, or

@@ -1,5 +1,6 @@
 """The Collect tab: the collection of job-watch collect (RSS feeds, career sites), r to run it, with the sources
-and the companies ticked here (f, in memory only); one row per feed and company, the one in progress at the
+and the companies ticked here (f; kept between launches in the UI settings, key "collect": a company added
+later is ticked, a name no longer in the registry is dropped); one row per feed and company, the one in progress at the
 top, then the finished ones, the latest first; stopped after the current company on request (x), or at
 once (x again: the company in progress dropped, read again on the next run); what was collected before is
 still saved. A company whose list was read completely less than config.COLLECT_SKIP_HOURS ago is skipped
@@ -10,6 +11,7 @@ a company (n), Check all links (c).
 """
 import time
 
+from pydantic import BaseModel, ConfigDict, ValidationError
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -26,6 +28,7 @@ from job_watch.tui.confirm import ConfirmScreen
 from job_watch.tui.data import check_all_links, links_to_check
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
 from job_watch.tui.table import Column, OfferTable, spinner_cell, tone
+from job_watch.tui.ui_settings import read_ui, save_ui
 
 
 COLLECT_COLUMNS = [Column("State"), Column("Source", config.TUI_COMPANY_WIDTH), Column("Time", width=TIME_WIDTH),
@@ -81,6 +84,27 @@ def total_counts(all_counts: list[dict]) -> dict:
     return total
 
 
+class SourcesChoice(BaseModel):
+    """The sources ticked in the Collect tab, kept between launches: the companies by name, unticked ones only
+    (a company added later is ticked)."""
+    model_config = ConfigDict(extra="ignore")
+    rss: bool = True
+    career_sites: bool = True
+    unticked: list[str] = []
+
+
+def load_sources() -> SourcesChoice:
+    """The choice kept in the UI settings; the default one (all ticked) when missing or invalid."""
+    try:
+        return SourcesChoice.model_validate(read_ui().get("collect") or {})
+    except ValidationError:
+        return SourcesChoice()
+
+
+def save_sources(choice: SourcesChoice) -> None:
+    save_ui("collect", choice.model_dump(mode="json"))
+
+
 class CollectScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "collect", "collect", COLLECT_COLUMNS, "company"
     START_ACTIONS = ("collect", "collect_all")
@@ -92,7 +116,8 @@ class CollectScreen(RunScreen):
 
     def __init__(self):
         super().__init__()
-        self.unticked: set[str] = set()         # companies left out of the next collection (in memory)
+        self.kept = load_sources()
+        self.unticked: set[str] = set(self.kept.unticked)  # companies left out of the next collection
         self.steps: dict[str, dict] = {}        # each step by key: label, status, note, start, seconds
         self.finished_steps: list[str] = []     # finished keys, in order
 
@@ -107,8 +132,8 @@ class CollectScreen(RunScreen):
         would be read as markup); f changes them, a click too."""
         with Horizontal(id="sources"):
             yield Static(Text("Sources [f]:"), classes="sources-label")
-            yield Checkbox(Text("RSS"), True, id="source-rss", compact=True)
-            yield Checkbox(Text("Career sites:"), True, id="source-sites", compact=True)
+            yield Checkbox(Text("RSS"), self.kept.rss, id="source-rss", compact=True)
+            yield Checkbox(Text("Career sites:"), self.kept.career_sites, id="source-sites", compact=True)
             yield Static(id="companies-count")
 
     def all_companies(self) -> list[str]:
@@ -153,8 +178,15 @@ class CollectScreen(RunScreen):
         return ""
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        self.keep_sources()
         self.show_what()
         self.task_changed()
+
+    def keep_sources(self) -> None:
+        """Keep the ticks for the next launch; the names no longer in the registry are dropped."""
+        rss, sites = (self.query_one(f"#source-{name}", Checkbox).value for name in ("rss", "sites"))
+        unticked = [company for company in self.all_companies() if company in self.unticked]
+        save_sources(SourcesChoice(rss=rss, career_sites=sites, unticked=unticked))
 
     def action_companies(self) -> None:
         """f: the two sources and the companies, on top of the tab."""
@@ -180,6 +212,7 @@ class CollectScreen(RunScreen):
             rss, sites, self.unticked = chosen
             self.query_one("#source-rss", Checkbox).value = rss
             self.query_one("#source-sites", Checkbox).value = sites
+            self.keep_sources()
         self.show_what()
         self.task_changed()
 

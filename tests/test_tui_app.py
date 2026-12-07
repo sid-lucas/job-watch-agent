@@ -141,7 +141,7 @@ def test_default_theme_then_the_chosen_one_is_kept_and_colors_follow_it(database
             cell = app.screen.query_one("#offers").get_row_at(0)[1]           # 80%: success
             assert str(cell.style) == tone(app, "success")
     asyncio.run(run("tokyo-night", new_theme="nord"))
-    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": "nord"}
+    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": "nord", "version": 1}
     asyncio.run(run("nord"))
 
 
@@ -174,7 +174,7 @@ def test_every_theme_draws_home_and_offers_even_after_a_change(databases, theme)
             await pilot.pause()
             assert app.screen.query("#numbers")
     asyncio.run(run())                    # an error in the app is raised again here
-    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": other}
+    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": other, "version": 1}
 
 
 def test_ansi_values_give_no_color_instead_of_failing(databases):
@@ -783,3 +783,33 @@ def test_the_app_says_when_the_local_model_answers_in_place_of_gemini(databases)
             badge.draw()
             assert str(badge.render()) == "Local, no Gemini"                     # the check of the key failed
     asyncio.run(run())
+
+
+def test_the_ui_settings_keep_each_value_with_a_version_and_unknown_keys(databases):
+    from job_watch.tui.ui_settings import read_ui, save_ui, ui_problem
+    assert read_ui() == {} and ui_problem() == ""                              # no file yet: no problem
+    config.UI_SETTINGS_PATH.write_text('{"later": {"x": 1}, "version": 7}', encoding="utf-8")
+    save_ui("theme", "nord")
+    save_ui("collect", {"rss": False})
+    assert read_ui() == {"later": {"x": 1}, "version": 1, "theme": "nord", "collect": {"rss": False}}
+    assert [p.name for p in config.UI_SETTINGS_PATH.parent.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_a_corrupt_ui_settings_file_gives_the_defaults_says_it_once_and_is_written_again(databases):
+    from job_watch.tui.ui_settings import read_ui, ui_problem
+    config.UI_SETTINGS_PATH.write_text("{broken", encoding="utf-8")
+    assert read_ui() == {} and ui_problem() == "not valid JSON"
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause()
+            assert app.theme == config.UI_THEME_DEFAULT
+            assert [n.message for n in app._notifications] == [
+                "ui_settings.json not valid JSON: default display and sources used; the next change writes it again."]
+            app.theme = "nord"
+            await pilot.pause()
+    asyncio.run(run())
+    assert ui_problem() == "" and read_ui() == {"theme": "nord", "version": 1}
+    config.UI_SETTINGS_PATH.write_text("[1, 2]", encoding="utf-8")
+    assert ui_problem() == "not a JSON object"

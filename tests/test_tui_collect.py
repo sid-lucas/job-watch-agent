@@ -591,3 +591,48 @@ def test_a_company_set_aside_says_to_check_with_its_last_error():
                              to_check={"Watch": "session error: start URL not allowed"})
     assert screen.label("Bank").plain == "Bank"
     assert screen.label("Watch").plain == "Watch  to check, [R] reads it again: session error: start URL not allowed"
+
+
+def test_the_ticked_sources_and_companies_are_kept_for_the_next_launch(databases):
+    import json
+
+    async def untick():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            await pilot.press("f", "down", "space", "escape")                    # untick Bank
+            await pilot.pause()
+            screen.query_one("#source-rss").value = False                        # a click on RSS in the tab
+            await pilot.pause()
+    asyncio.run(untick())
+    assert json.loads(config.UI_SETTINGS_PATH.read_text())["collect"] == {
+        "rss": False, "career_sites": True, "unticked": ["Bank"]}
+
+    async def again(ticked: list[str], count: str):
+        app = JobWatchApp()                                                      # a new launch: the same ticks
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _collect(app, pilot)
+            assert not screen.query_one("#source-rss").value and screen.query_one("#source-sites").value
+            assert sorted(screen.ticked_companies()) == ticked and screen.ticked_sources() == ["career_sites"]
+            assert str(screen.query_one("#companies-count").render()) == count
+            await pilot.press("f")
+            await pilot.pause()
+            assert sorted(app.screen.query_one("#companies").selected) == ticked
+            await pilot.press("escape")
+            await pilot.pause()
+    asyncio.run(again(["Watch"], "1 of 2 companies"))
+    # Bank removed from the registry, Clock added: Bank is ignored, then dropped; Clock is ticked
+    config.REGISTRY_PATH.write_text(json.dumps({
+        "Watch": {"status": "ok", "jobs_url": "https://watch.example/jobs"},
+        "Clock": {"status": "ok", "jobs_url": "https://clock.example/jobs"}}))
+    asyncio.run(again(["Clock", "Watch"], "2 of 2 companies"))
+    assert json.loads(config.UI_SETTINGS_PATH.read_text())["collect"]["unticked"] == []
+
+
+def test_a_wrong_collect_choice_gives_every_source_ticked(databases):
+    from job_watch.tui.collect import SourcesChoice, load_sources
+    for wrong in ('{"collect": {"rss": "maybe"}}', '{"collect": {"unticked": 3}}', '{"collect": [1]}'):
+        config.UI_SETTINGS_PATH.write_text(wrong, encoding="utf-8")
+        assert load_sources() == SourcesChoice()
+    config.UI_SETTINGS_PATH.write_text('{"collect": {"rss": false, "later": 1}}', encoding="utf-8")
+    assert load_sources() == SourcesChoice(rss=False)
