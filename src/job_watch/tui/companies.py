@@ -58,6 +58,9 @@ class SourceBox(Checkbox):
             search.focus()
 
 
+TO_CHECK_ERROR_CHARS = 60
+
+
 class CompaniesScreen(ModalScreen[tuple[bool, bool, set[str]]]):
     """Gives, when closed: (RSS ticked, career sites ticked, the companies left unticked)."""
     BINDINGS = [Binding("escape", "back", "Clear search / back"),
@@ -65,9 +68,11 @@ class CompaniesScreen(ModalScreen[tuple[bool, bool, set[str]]]):
                 Binding("ctrl+n", "none", "Untick shown", priority=True)]
 
     def __init__(self, companies: list[tuple[str, list[str]]], unticked: set[str], rss: bool = True,
-                 sites: bool = True):
-        """companies: (name, aliases) in registry order; rss, sites: the sources ticked."""
+                 sites: bool = True, to_check: dict[str, str] | None = None):
+        """companies: (name, aliases) in registry order; rss, sites: the sources ticked; to_check: the companies
+        set aside after failures of their site, with the last error (shown after the name)."""
         super().__init__()
+        self.to_check = to_check or {}
         self.rss, self.sites = rss, sites
         self.companies = companies
         self.ticked = {name for name, _aliases in companies if name not in unticked}
@@ -96,8 +101,15 @@ class CompaniesScreen(ModalScreen[tuple[bool, bool, set[str]]]):
         self.shown = [name for name, aliases in self.companies if matches(query, name, aliases)]
         companies = self.query_one("#companies", CompanyList)
         companies.clear_options()
-        companies.add_options([Selection(Text(name), name, name in self.ticked) for name in self.shown])
+        companies.add_options([Selection(self.label(name), name, name in self.ticked) for name in self.shown])
         self.count()
+
+    def label(self, name: str) -> Text:
+        """The name, and "to check" with the last error for a company set aside ([R] reads it again)."""
+        error = self.to_check.get(name)
+        if error is None:
+            return Text(name)
+        return Text.assemble(name, (f"  to check, [R] reads it again: {error[:TO_CHECK_ERROR_CHARS]}", "italic"))
 
     def count(self) -> None:
         total, selected = len(self.companies), len(self.ticked)

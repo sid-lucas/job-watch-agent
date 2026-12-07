@@ -12,6 +12,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 from job_watch import config
 from job_watch.list_agent.extraction import CheckedOffer
@@ -123,10 +124,70 @@ def stored_readings_read_only(hours: float, now: datetime | None = None) -> tupl
         conn.close()
 
 
+# Readings of a company list that failed because of the site, in a row (career_sites.site_failure): the last
+# one is skipped for COLLECT_SKIP_HOURS as a complete reading, and SET_ASIDE_AFTER of them set the company aside
+# ("to check") until a reading with read_all or another job list URL. A successful reading deletes the row.
+ATTEMPTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS list_failures (
+    company       TEXT PRIMARY KEY,
+    url           TEXT NOT NULL,        -- the job list read: another URL (a new import) starts again from zero
+    attempted_at  TEXT NOT NULL,        -- time of the last failure (UTC, ISO)
+    failures      INTEGER NOT NULL,     -- failures in a row
+    last_error    TEXT NOT NULL
+)
+"""
+SET_ASIDE_AFTER = 3
+
+
+class Failures(NamedTuple):
+    url: str
+    attempted_at: str
+    failures: int
+    last_error: str
+
+
+def site_failures(conn: sqlite3.Connection) -> dict[str, Failures]:
+    """company -> its failures in a row (empty for a database made before them)."""
+    try:
+        rows = conn.execute("SELECT company, url, attempted_at, failures, last_error FROM list_failures")
+    except sqlite3.OperationalError:
+        return {}
+    return {company: Failures(*values) for company, *values in rows}
+
+
+def record_site_failure(conn: sqlite3.Connection, company: str, url: str, error: str,
+                        now: datetime | None = None) -> int:
+    """One more failure of the company list (one again from zero on another URL); returns the failures in a row."""
+    before = site_failures(conn).get(company)
+    failures = before.failures + 1 if before and before.url == url else 1
+    conn.execute("INSERT OR REPLACE INTO list_failures (company, url, attempted_at, failures, last_error) "
+                 "VALUES (?, ?, ?, ?, ?)",
+                 (company, url, (now or datetime.now(timezone.utc)).isoformat(), failures, error))
+    conn.commit()
+    return failures
+
+
+def clear_site_failures(conn: sqlite3.Connection, companies: list[str]) -> None:
+    conn.executemany("DELETE FROM list_failures WHERE company = ?", [(name,) for name in companies])
+    conn.commit()
+
+
+def failures_read_only() -> dict[str, Failures]:
+    """site_failures of config.DB_PATH opened read only (nothing created): empty without a database."""
+    if not config.DB_PATH.exists():
+        return {}
+    conn = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True)
+    try:
+        return site_failures(conn)
+    finally:
+        conn.close()
+
+
 def connect(path: Path | None = None) -> sqlite3.Connection:
     """Open the database (config.DB_PATH by default, read at call time) and create the tables if needed."""
     conn = sqlite3.connect(path or config.DB_PATH)
     conn.execute(SCHEMA)
+    conn.execute(ATTEMPTS_SCHEMA)
     _readings_table(conn)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(listed_offers)")}
     for name, kind in ADDED_COLUMNS.items():        # table created before the triage: add the columns

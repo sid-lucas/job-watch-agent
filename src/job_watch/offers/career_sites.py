@@ -17,8 +17,9 @@ current company, unless the user allowed the local model (llm.stop_cause). Stopp
 again on the next run), the companies finished before are kept.
 """
 import difflib
+import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from pydantic import BaseModel
 
@@ -32,7 +33,9 @@ from job_watch import llm
 from job_watch.llm import stop_cause
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
-from job_watch.offers.listed import connect as connect_listed, read_recently, stored_asked, stored_readings_read_only
+from job_watch.offers.listed import (SET_ASIDE_AFTER, clear_site_failures, connect as connect_listed,
+                                     failures_read_only, read_recently, record_site_failure, site_failures,
+                                     stored_asked, stored_readings_read_only)
 from job_watch.offers.nodes import score_offers, step, wants
 from job_watch.report import failure, say
 from job_watch.offers.state import JobState, Offer
@@ -49,19 +52,62 @@ def registry_companies(registry: dict, only: list[str] | None = None) -> list[tu
             and (wanted is None or company.casefold() in wanted)]
 
 
-def companies_to_read(registry: dict, only: list[str] | None = None,
-                      read_all: bool = False) -> tuple[list[tuple[str, str]], list[str]]:
-    """(company, jobs_url) to read, and the companies skipped: read completely less than
-    config.COLLECT_SKIP_HOURS ago (offers/listed.read_recently); read_all, or 0 hours: none skipped."""
+def companies_to_read(registry: dict, only: list[str] | None = None, read_all: bool = False
+                      ) -> tuple[list[tuple[str, str]], list[str], dict[str, str]]:
+    """(company, jobs_url) to read, the companies skipped: read completely, or failed because of the site
+    (site_failure), less than config.COLLECT_SKIP_HOURS ago; and the companies set aside, to check: failed
+    SET_ASIDE_AFTER times in a row on their job list URL, with their last error. read_all: none skipped or set
+    aside; 0 hours: none skipped."""
     companies = registry_companies(registry, only)
-    if read_all or not companies or not config.COLLECT_SKIP_HOURS:
-        return companies, []
+    if read_all or not companies:
+        return companies, [], {}
     conn = connect_listed()
     try:
-        recent = read_recently(conn, config.COLLECT_SKIP_HOURS)
+        failures = {name: found for name, found in site_failures(conn).items()
+                    if found.url == dict(companies).get(name)}           # another URL: from zero
+        recent = read_recently(conn, config.COLLECT_SKIP_HOURS) if config.COLLECT_SKIP_HOURS else set()
     finally:
         conn.close()
-    return [c for c in companies if c[0] not in recent], [name for name, _ in companies if name in recent]
+    to_check = {name: found.last_error for name, found in failures.items() if found.failures >= SET_ASIDE_AFTER}
+    if config.COLLECT_SKIP_HOURS:
+        since = datetime.now(timezone.utc) - timedelta(hours=config.COLLECT_SKIP_HOURS)
+        recent |= {name for name, found in failures.items() if datetime.fromisoformat(found.attempted_at) >= since}
+    recent -= set(to_check)
+    return ([c for c in companies if c[0] not in recent and c[0] not in to_check],
+            [name for name, _ in companies if name in recent], to_check)
+
+
+def companies_to_check(registry: dict) -> dict[str, str]:
+    """The companies set aside (failed SET_ASIDE_AFTER times in a row on their URL) with their last error,
+    read only (the Sources list of the app)."""
+    urls = dict(registry_companies(registry))
+    return {name: found.last_error for name, found in failures_read_only().items()
+            if found.url == urls.get(name) and found.failures >= SET_ASIDE_AFTER}
+
+
+# Errors of a page that say the network of this computer is down, not the site
+_OWN_NETWORK = re.compile(r"ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_NETWORK_ACCESS_DENIED"
+                          r"|ERR_PROXY_CONNECTION_FAILED")
+
+
+def failed_stop(stop: str) -> bool:
+    """A stop of the list agent that is a failure (of the site or not): the browser session, or an error."""
+    return stop.startswith("session error:") or stop == "error"
+
+
+def site_failure(stop: str = "", error: BaseException | None = None) -> str:
+    """Why a reading failed because of the site ("" when it did not fail, or not clearly because of the site):
+    the browser session refused (start URL not allowed, robots.txt...), the list agent stopped on an error
+    with Gemini still there, or an error while the list was read. Never: Gemini lost for the run (billing,
+    quotas, key, network), a stop by the user, the network of this computer."""
+    if stopping.cancelled() or llm.local_only_cause():
+        return ""
+    if error is not None:
+        text = f"{type(error).__name__}: {error}"
+        return "" if _OWN_NETWORK.search(text) else text
+    if not failed_stop(stop) or _OWN_NETWORK.search(stop):
+        return ""
+    return stop if stop != "error" else "the list agent stopped before the end (error)"
 
 
 class ListsState(BaseModel):
@@ -239,13 +285,18 @@ def fetch_career_sites(state: JobState) -> dict:
         say("fetch_career_sites: skipped")
         return {"offers": offers}
     registry = load_registry()
-    companies, skipped = companies_to_read(registry, state.get("companies"), bool(state.get("read_all")))
-    say(f"fetch_career_sites: {len(companies)} companies" + (f", {skipped_line(skipped)}" if skipped else ""))
+    companies, skipped, to_check = companies_to_read(registry, state.get("companies"), bool(state.get("read_all")))
+    say(f"fetch_career_sites: {len(companies)} companies" + (f", {skipped_line(skipped)}" if skipped else "")
+        + (f", {len(to_check)} set aside (to check)" if to_check else ""))
+    for company, error in to_check.items():
+        step(state, f"site:{company}", company, "stopped", f"to check ({SET_ASIDE_AFTER} failures in a row): {error}")
     for line in why_not_collected(registry, state.get("companies") or []):
         say(f"  not collected: {line}")
     fetched = datetime.now(timezone.utc).isoformat()
     collections = list(state.get("collections", []))
     conn, left = connect_listed(), []
+    if state.get("read_all"):                   # [R], --all: the failures in a row start again from zero
+        clear_site_failures(conn, [name for name, _ in companies])
     overloaded, stopped = 0, ""          # companies in a row left for an overload; why the run stopped there
     try:
         for number, (company, url) in enumerate(companies, 1):
@@ -266,6 +317,8 @@ def fetch_career_sites(state: JobState) -> dict:
                 offers += found
                 collections.append(collection)
                 overloaded = 0
+                counted(conn, company, url, site_failure(collection.stop),
+                        success=not failed_stop(collection.stop))
                 # Offers left for later, or Gemini lost while its list was read: read again on the next run
                 if collection.deferred or (stop_cause() and (collection.stop == "error" or collection.failed_chunks)):
                     left.append(company)
@@ -289,11 +342,23 @@ def fetch_career_sites(state: JobState) -> dict:
                     break
                 failure(f"  [{number}/{len(companies)}] {company}: FAILED {type(error).__name__}: {error}")
                 step(state, key, company, "failed", f"{type(error).__name__}: {error}")
+                counted(conn, company, url, site_failure(error=error), success=False)
     finally:
         conn.close()
     # listed_offers is written by save_results, with the offers (one transaction)
     return {"offers": offers, "collections": collections, "companies_left": left,
             "companies_skipped": skipped, "stopped": stopped or state.get("stopped") or (stop_cause() if left else "")}
+
+
+def counted(conn, company: str, url: str, failed: str, success: bool = True) -> None:
+    """The outcome of a reading kept for the next runs: a failure of the site counts (set aside after
+    SET_ASIDE_AFTER in a row, said once); a reading that did not fail starts the count again (success False:
+    a failure not clearly of the site, left as it is)."""
+    if failed:
+        if record_site_failure(conn, company, url, failed) == SET_ASIDE_AFTER:
+            say(f"  {company}: failed {SET_ASIDE_AFTER} times in a row, set aside; fix its URL or re-read with [R]")
+    elif success:
+        clear_site_failures(conn, [company])
 
 
 def read_company(state: JobState, key: str, company: str, url: str, conn, fetched: str) -> tuple:

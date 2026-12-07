@@ -844,3 +844,117 @@ def test_three_companies_overloaded_in_a_row_stop_the_collection(monkeypatch, ca
     assert read == ["A", "B", "C", "D"] and result["companies_left"] == ["B", "C", "D", "E"]
     assert result["stopped"] == llm.OVERLOADED_TOO_LONG
     assert llm.special_stop(result["stopped"]) == "Stopped: Gemini overloaded for a long time, run again later."
+
+
+# ---------- a company list that fails because of the site ----------
+
+SESSION_ERROR = "session error: start URL not allowed"
+
+
+def _sites(monkeypatch, outcomes: dict, urls: dict | None = None):
+    """Companies A and B; outcomes: company -> list stop of the reading, or an error to raise (the last repeats)."""
+    from types import SimpleNamespace
+    urls = urls or {"A": "https://a.example/jobs", "B": "https://b.example/jobs"}
+    config.REGISTRY_PATH.write_text(json.dumps({name: {"status": "ok", "jobs_url": url} for name, url in urls.items()}))
+    read = []
+
+    def read_company(state, key, company, url, conn, fetched):
+        read.append(company)
+        found = outcomes.get(company, ["finish: last_page_reached"])
+        outcome = found.pop(0) if len(found) > 1 else found[0]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return SimpleNamespace(company=company, deferred=[], stop=outcome, failed_chunks=0), None, []
+    monkeypatch.setattr(career_sites, "read_company", read_company)
+    return read
+
+
+def collect(**state):
+    return career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"], **state})
+
+
+def to_read() -> list[str]:
+    from job_watch.registry.store import load_registry
+    return [name for name, _ in career_sites.companies_to_read(load_registry())[0]]
+
+
+def test_a_failure_of_the_site_counts_as_an_attempt_skipped_for_reread_hours(monkeypatch):
+    read = _sites(monkeypatch, {"A": [SESSION_ERROR]})
+    collect()
+    assert read == ["A", "B"] and to_read() == ["B"]                     # B: no complete reading recorded here
+    from job_watch.offers.listed import connect as connect_listed, site_failures
+    conn = connect_listed()
+    assert site_failures(conn)["A"][2:] == (1, SESSION_ERROR) and "B" not in site_failures(conn)
+    conn.close()
+    read.clear()
+    collect()
+    assert read == ["B"]
+    collect(read_all=True)                                                   # [R]: every list
+    assert read == ["B", "A", "B"]
+
+
+def test_three_failures_in_a_row_set_the_company_aside_until_r(monkeypatch, capsys):
+    monkeypatch.setattr(config, "COLLECT_SKIP_HOURS", 0)                    # every list read each time
+    read = _sites(monkeypatch, {"A": [RuntimeError("Page.goto: Timeout 30000ms exceeded")]})
+    for _ in range(3):
+        collect()
+    out = capsys.readouterr().out
+    assert out.count("A: failed 3 times in a row, set aside; fix its URL or re-read with [R]") == 1
+    events = []
+    read.clear()
+    collect(on_step=lambda *event: events.append(event))
+    assert read == ["B"] and ("site:A", "A", "stopped", "to check (3 failures in a row): RuntimeError: Page.goto: "
+                              "Timeout 30000ms exceeded", None) in events
+    assert "1 set aside (to check)" in capsys.readouterr().out
+    from job_watch.registry.store import load_registry
+    assert career_sites.companies_to_check(load_registry()) == {"A": "RuntimeError: Page.goto: Timeout 30000ms exceeded"}
+    read.clear()
+    _sites(monkeypatch, {})                                                  # the site works again
+    collect(read_all=True)                                                   # [R]: read, the count from zero
+    assert career_sites.companies_to_check(load_registry()) == {} and "A" in to_read()
+
+
+def test_a_successful_reading_or_another_url_starts_the_count_again(monkeypatch):
+    from job_watch.offers.listed import connect as connect_listed, site_failures
+    monkeypatch.setattr(config, "COLLECT_SKIP_HOURS", 0)
+    _sites(monkeypatch, {"A": ["error", "error", "finish: last_page_reached", "error"]})
+    for _ in range(4):
+        collect()
+    conn = connect_listed()
+    assert site_failures(conn)["A"].failures == 1                             # error, error, success, error
+    conn.close()
+    _sites(monkeypatch, {"A": ["error"]})
+    collect(), collect()
+    _sites(monkeypatch, {"A": ["error"]}, {"A": "https://a.example/careers", "B": "https://b.example/jobs"})
+    assert "A" in to_read()                                                  # a new URL (an import): from zero
+    collect()
+    conn = connect_listed()
+    assert site_failures(conn)["A"][:1] == ("https://a.example/careers",) and site_failures(conn)["A"].failures == 1
+    conn.close()
+
+
+@pytest.mark.parametrize("outcome", ["gemini", "overload", "cancelled", "own network"])
+def test_gemini_failures_and_stops_of_the_user_do_not_count(monkeypatch, outcome):
+    from job_watch import llm, stopping
+    from job_watch.offers.listed import connect as connect_listed, site_failures
+    if outcome == "gemini":
+        llm.gemini_off("billing")                                            # 402: every Gemini model off
+        _sites(monkeypatch, {"A": ["error"]})
+        monkeypatch.setattr(career_sites, "stop_cause", lambda: "")          # the run goes on (continue_local)
+    else:
+        error = {"overload": llm.OverloadedTooLong(), "cancelled": stopping.Cancelled(),
+                 "own network": RuntimeError("net::ERR_INTERNET_DISCONNECTED at https://a.example")}[outcome]
+        _sites(monkeypatch, {"A": [error]})
+    collect()
+    conn = connect_listed()
+    assert site_failures(conn) == {}
+    conn.close()
+
+
+def test_a_database_made_before_the_failures_is_read_and_completed(tmp_path):
+    from job_watch.offers.listed import connect as connect_listed, failures_read_only, site_failures
+    sqlite3.connect(config.DB_PATH).close()                                  # an older database: no table
+    assert failures_read_only() == {}
+    conn = connect_listed()
+    assert site_failures(conn) == {}                                          # table created
+    conn.close()

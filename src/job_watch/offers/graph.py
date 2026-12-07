@@ -49,5 +49,9 @@ def planned_steps(sources: list[str], companies: list[str] | None = None, read_a
     each RSS feed, each career site collected (companies: only these; read_all: the ones read recently
     too), the criteria, the save, the local results judged again, the link checks and the missing ad texts."""
     feeds = len(config.SETTINGS.rss_feeds) if "rss" in sources else 0
-    sites = len(companies_to_read(load_registry(), companies, read_all)[0]) if "career_sites" in sources else 0
+    if "career_sites" in sources:
+        to_read, _skipped, to_check = companies_to_read(load_registry(), companies, read_all)
+        sites = len(to_read) + len(to_check)                # a row each, the companies set aside too
+    else:
+        sites = 0
     return feeds + sites + 5

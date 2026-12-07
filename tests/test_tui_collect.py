@@ -583,3 +583,11 @@ def test_without_gemini_a_collection_stops_or_goes_on_as_the_settings_say(databa
                 "Stopped: Gemini key refused. What is left waits for the next run (continue_local = true in "
                 "settings.toml goes on with the local model, slow).")
     asyncio.run(run())
+
+
+def test_a_company_set_aside_says_to_check_with_its_last_error():
+    from job_watch.tui.companies import CompaniesScreen
+    screen = CompaniesScreen([("Bank", []), ("Watch", [])], set(),
+                             to_check={"Watch": "session error: start URL not allowed"})
+    assert screen.label("Bank").plain == "Bank"
+    assert screen.label("Watch").plain == "Watch  to check, [R] reads it again: session error: start URL not allowed"

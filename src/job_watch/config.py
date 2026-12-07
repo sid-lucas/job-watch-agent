@@ -217,9 +217,10 @@ MAX_PAGE_CHARS = 8000   # page text is truncated to this size
 AGENT_MAX_LLM_CALLS = 50                  # agent turns per job list (UBS, 13 pages: about 30)
 AGENT_MAX_CLICKS_WITHOUT_NEW_CONTENT = 3  # consecutive pagination clicks that bring no line never seen
 MAX_DETAIL_PAGES = 20   # offer pages opened per career-site run (detail phase)
-# A company whose list was read completely, with no offer left for later, less than this many hours ago is
-# skipped by a collection (offers/career_sites.companies_to_read): a stopped collection goes on where it
-# stopped. job-watch collect --all, or [R] in the Collect tab, reads every list again (settings.toml, [collect])
+# A company whose list was read completely, with no offer left for later, or failed because of the site, less
+# than this many hours ago is skipped by a collection (offers/career_sites.companies_to_read): a stopped collection
+# goes on where it stopped; 3 failures of the site in a row set it aside (listed.SET_ASIDE_AFTER). job-watch
+# collect --all, or [R] in the Collect tab, reads every list again (settings.toml, [collect])
 COLLECT_SKIP_HOURS = USER.collect.reread_hours
 # When only the local model is left, a collection goes on with it (settings.toml, [collect]); else it stops after
 # the current company. job-watch collect --continue-local does it for one run.

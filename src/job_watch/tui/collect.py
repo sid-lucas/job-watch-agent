@@ -17,7 +17,7 @@ from textual.containers import Horizontal
 from textual.widgets import Checkbox, Static
 
 from job_watch import checks, config, llm, report
-from job_watch.offers.career_sites import registry_companies
+from job_watch.offers.career_sites import companies_to_check, registry_companies
 from job_watch.offers.graph import STOPPED_NOW, build_graph, planned_steps
 from job_watch.registry.store import load_registry
 from job_watch.tui.add_company import AddCompanyScreen
@@ -161,7 +161,8 @@ class CollectScreen(RunScreen):
         registry = load_registry()
         companies = [(name, registry[name].get("aliases") or []) for name in self.all_companies()]
         rss, sites = (self.query_one(f"#source-{name}", Checkbox).value for name in ("rss", "sites"))
-        self.app.push_screen(CompaniesScreen(companies, set(self.unticked), rss, sites), self.companies_chosen)
+        self.app.push_screen(CompaniesScreen(companies, set(self.unticked), rss, sites, companies_to_check(registry)),
+                             self.companies_chosen)
 
     def action_add(self) -> None:
         self.app.push_screen(AddCompanyScreen(), self.company_added)
