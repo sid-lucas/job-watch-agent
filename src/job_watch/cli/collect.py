@@ -139,7 +139,8 @@ def main(argv: list[str] | None = None) -> dict:
         go_on = ("; job-watch collect --continue-local (or continue_local = true in settings.toml) goes on with "
                  "the local model (slow, provisional results)"
                  if llm.measured_local_models() else "")
-        say(f"Stopped: {result['stopped']}. The offers and companies left wait for the next run{go_on}")
+        say(llm.special_stop(result["stopped"])
+            or f"Stopped: {result['stopped']}. The offers and companies left wait for the next run{go_on}")
     if stopped.is_set():
         note("stopped now by the user (Ctrl+C)")
         say(f"Stopped now (Ctrl+C): {STOPPED_NOW}")

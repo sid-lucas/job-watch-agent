@@ -63,8 +63,9 @@ def http_error(error_type, status: int, body: str, headers: dict | None = None):
      ("per_minute", 2.0)),
     (http_error(HttpRateLimitError, 429, '{"message":"Too many requests"}'), ("unknown_quota", None)),
     (http_error(HttpAuthenticationError, 401, '{"message":"Unauthorized"}'), ("auth", None)),
-    (http_error(httpx.HTTPStatusError, 402, '{"message":"Payment Required"}'), ("auth", None)),  # no free tier
-    (RuntimeError("Error response 402 while fetching https://api.example/v1/chat"), ("auth", None)),
+    (http_error(httpx.HTTPStatusError, 402, '{"message":"Payment Required"}'), ("billing", None)),
+    (RuntimeError("402 RESOURCE_EXHAUSTED. Your prepayment credits are depleted."), ("billing", None)),
+    (RuntimeError("Error response 402 while fetching https://api.example/v1/chat"), ("other", None)),
     (TimeoutError("read timed out"), ("other", None)),
 ])
 def test_classify_failure(error, expected):
@@ -412,3 +413,52 @@ def test_paced_gemini_calls_of_a_chain_are_spaced(policy, monkeypatch):
     assert policy == [4.0, 8.0]
     chain.invoke("after")                                               # out of the block: no wait
     assert policy == [4.0, 8.0]
+
+
+# ---------- 402: prepaid credits of the project used up ----------
+
+def google_402():
+    """What langchain_google_genai raises when the prepaid credits are at zero: HTTP 402, RESOURCE_EXHAUSTED."""
+    cause = ClientError(402, {"error": {"code": 402, "status": "RESOURCE_EXHAUSTED",
+                                        "message": "Your prepayment credits are depleted."}})
+    error = RuntimeError("Error calling model 'gemini-x' (RESOURCE_EXHAUSTED)")
+    error.__cause__ = cause
+    return error
+
+
+def test_billing_is_told_from_a_refused_key_and_from_a_quota():
+    assert llm.gemini_down(google_402()) == "billing" and llm.classify_failure(google_402()) == ("billing", None)
+    assert llm.classify_failure(google_429("RequestsPerDay")) == ("daily", None)
+    assert llm.gemini_down(google_400(INVALID_KEY)) == "key"
+    assert llm.special_stop(llm.CAUSES["key"]) == ""                         # its own words: "Gemini key refused"
+
+
+def test_billing_stops_a_collection_without_retry_nor_other_gemini_model(gemini_chain, policy, capsys):
+    chain, before = gemini_chain([google_402()]), llm.model_calls()
+    assert chain.invoke("x").content == "ollama:q" and policy == []          # no wait, no new attempt
+    assert llm.calls_since(before) == {"gemini:a failed": 1, "gemini:b skipped": 1, "ollama:q": 1}
+    assert llm.stop_cause() == llm.BILLING
+    assert llm.special_stop(llm.stop_cause()) == \
+        "Stopped: Gemini billing, prepaid credits are used up (HTTP 402). Check the project billing in AI Studio."
+    assert capsys.readouterr().out == \
+        "  Gemini billing: prepaid credits are used up (HTTP 402); the local model takes over\n"
+
+
+def test_billing_with_continue_local_goes_on_with_the_local_model(gemini_chain, policy, capsys):
+    llm.allow_local()                                                        # continue_local = true
+    chain = gemini_chain([google_402()])
+    assert [chain.invoke(v).content for v in "xy"] == ["ollama:q"] * 2
+    assert llm.stop_cause() == "" and llm.local_only_cause() == llm.BILLING
+    assert capsys.readouterr().out.count("the local model takes over") == 1  # said once
+
+
+# ---------- overload budget of a company ----------
+
+def test_the_overload_waits_of_a_company_stop_at_10_minutes(gemini_chain, policy, capsys):
+    chain = gemini_chain([OVERLOADED] * 20, [OVERLOADED] * 20)
+    with llm.overload_budget(), pytest.raises(llm.OverloadedTooLong):
+        chain.invoke("x")
+    assert policy == [30, 60, 120, 300, 90] and sum(policy) == llm.OVERLOAD_MAX_WAIT_PER_COMPANY
+    assert not llm._unavailable and llm.stop_cause() == ""                  # never a skip of the models
+    chain = gemini_chain([OVERLOADED], [OVERLOADED])
+    assert chain.invoke("y").content == "gemini:a" and policy[-1] == 30    # out of the block: no budget

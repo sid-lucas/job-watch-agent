@@ -6,7 +6,7 @@ import feedparser
 from bs4 import BeautifulSoup
 
 from job_watch import config, stopping
-from job_watch.llm import only_local_left, stop_cause
+from job_watch.llm import OVERLOADED_TOO_LONG, only_local_left, stop_cause
 from job_watch.offers.criteria import Verdict
 from job_watch.offers.scoring import ask, domain_kept, offer_query, offer_verdict
 from job_watch.offers.state import JobState, Offer
@@ -152,6 +152,7 @@ def score_offers(state: JobState) -> dict:
     def to_ask(offer: dict) -> bool:
         return ((offer["company"], offer["key"]) not in known and offer["source"] != "career_site"
                 and "criteria_questions" not in offer and domain_kept(offer.get("domain")))
+    overloaded = overloaded_stop(state)         # Gemini overloaded for a long time: nothing asked, all still new
 
     total = sum(to_ask(o) for o in state["offers"])
     step(state, "score", "Criteria", "running", f"criteria of {total} new RSS offers..." if total else "scores...")
@@ -164,7 +165,7 @@ def score_offers(state: JobState) -> dict:
             continue
         new += 1
         if to_ask(offer):
-            if stopping.cancelled():    # stopped now: not asked, still new on the next run
+            if stopping.cancelled() or overloaded:     # not asked, still new on the next run
                 deferred += 1
                 continue
             asked += 1
@@ -200,6 +201,11 @@ def score_offers(state: JobState) -> dict:
             "stopped": state.get("stopped") or (stop_cause() if deferred else "")}
 
 
+def overloaded_stop(state: JobState) -> bool:
+    """The career sites stopped because Gemini stayed overloaded: the next steps ask it nothing."""
+    return state.get("stopped") == OVERLOADED_TOO_LONG
+
+
 # The steps after the save write offer by offer: stopped now, what they finished is kept
 STOPPED_NOW = "stopped now (what was done before is kept)"
 
@@ -207,7 +213,7 @@ STOPPED_NOW = "stopped now (what was done before is kept)"
 def redo_local(state: JobState) -> dict:
     """Node: the stored offers judged by a local model given to Gemini again (offers/provisional.py; the
     closed and dismissed ones left out). Not without Gemini, never on a collection stopped by the user."""
-    if (state.get("stop") and state["stop"]()) or only_local_left():
+    if (state.get("stop") and state["stop"]()) or only_local_left() or overloaded_stop(state):
         return {}
     from job_watch.matching.links import inactive_offers     # statuses: data/personal/matching.db
     step(state, "redo", "Local results", "running", "judging again with Gemini what a local model judged...")
@@ -241,7 +247,7 @@ def check_links(state: JobState) -> dict:
 def fetch_missing_ads(state: JobState) -> dict:
     """Node: the pages of MISSING_DETAILS_PER_RUN offers without ad text opened again (offers/ad_text.py;
     the closed and dismissed ones left out). Never on a collection stopped by the user."""
-    if (state.get("stop") and state["stop"]()) or only_local_left():   # the criteria of a page need Gemini
+    if (state.get("stop") and state["stop"]()) or only_local_left() or overloaded_stop(state):  # they need Gemini
         say("fetch_missing_ads: skipped (collection stopped)")
         return {}
     from job_watch.matching.links import inactive_offers     # statuses: data/personal/matching.db

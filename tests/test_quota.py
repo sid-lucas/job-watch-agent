@@ -48,12 +48,13 @@ def test_the_usage_of_a_chain_with_its_daily_limits(monkeypatch):
     assert quota.chain_usage(chain) == [("gemini-a", 0, 500), ("gemini-b", 1, 20), ("gemini-new", 0, None)]
 
 
-def test_every_gemini_request_is_counted_answered_or_failed_and_only_gemini():
+def test_only_the_gemini_calls_answered_are_counted():
     gemini, local = llm._CallCounter("gemini:gemini-3.8-flash"), llm._CallCounter("ollama:qwen3:8b")
     gemini.on_llm_end(None)
-    gemini.on_llm_error(RuntimeError("503 overloaded"))
+    for failure in (RuntimeError("503 overloaded"), RuntimeError("402 RESOURCE_EXHAUSTED"), ConnectionError("down")):
+        gemini.on_llm_error(failure)
     local.on_llm_end(None)
-    assert quota.today() == {"gemini-3.8-flash": 2}
+    assert quota.today() == {"gemini-3.8-flash": 1}
 
 
 def test_the_model_to_show_used_now_else_the_first_with_quota(monkeypatch):

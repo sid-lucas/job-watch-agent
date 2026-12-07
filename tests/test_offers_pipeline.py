@@ -807,3 +807,40 @@ def test_the_command_goes_on_with_the_local_model_when_the_settings_say_so(three
     monkeypatch.setattr(config, "CONTINUE_LOCAL", True)            # settings.toml: [collect] continue_local = true
     collect.main(["--sources", "career_sites"])
     assert three_sites == ["Bank", "Watch", "Lab"] and "Stopped" not in capsys.readouterr().out
+
+
+# ---------- Gemini overloaded for a long time ----------
+
+def _companies_overloaded(monkeypatch, overloaded: set[str], names=("A", "B", "C", "D", "E")):
+    from job_watch import llm
+    from types import SimpleNamespace
+    registry = {name: {"status": "ok", "jobs_url": f"https://{name.lower()}.example/jobs"} for name in names}
+    config.REGISTRY_PATH.write_text(json.dumps(registry))
+    read = []
+
+    def read_company(state, key, company, url, conn, fetched):
+        read.append(company)
+        if company in overloaded:
+            raise llm.OverloadedTooLong()
+        collection = SimpleNamespace(company=company, deferred=[], stop="finish", failed_chunks=0)
+        return collection, None, [{"key": company}]
+    monkeypatch.setattr(career_sites, "read_company", read_company)
+    return read
+
+
+def test_a_company_overloaded_for_10_minutes_is_left_for_the_next_run(monkeypatch, capsys):
+    read = _companies_overloaded(monkeypatch, {"B", "C", "E"})
+    result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})
+    assert read == ["A", "B", "C", "D", "E"]                                 # D answered: the row starts again
+    assert [c.company for c in result["collections"]] == ["A", "D"]          # B, C, E: not read, not recorded
+    assert result["companies_left"] == ["B", "C", "E"] and result["stopped"] == ""
+    assert "  B: Gemini overloaded for 10 min, left for the next run" in capsys.readouterr().out
+
+
+def test_three_companies_overloaded_in_a_row_stop_the_collection(monkeypatch, capsys):
+    from job_watch import llm
+    read = _companies_overloaded(monkeypatch, {"B", "C", "D"})
+    result = career_sites.fetch_career_sites({"offers": [], "sources": ["career_sites"]})
+    assert read == ["A", "B", "C", "D"] and result["companies_left"] == ["B", "C", "D", "E"]
+    assert result["stopped"] == llm.OVERLOADED_TOO_LONG
+    assert llm.special_stop(result["stopped"]) == "Stopped: Gemini overloaded for a long time, run again later."

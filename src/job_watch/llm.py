@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import cache
 from typing import Literal
 
@@ -48,8 +48,8 @@ _calls_lock = threading.Lock()
 
 
 class _CallCounter(BaseCallbackHandler):
-    """Counts the calls answered (and failed) by one model of the chain; a Gemini request also goes to
-    the count of today (quota.py), answered or failed: Google counts both against the daily quota."""
+    """Counts the calls answered (and failed) by one model of the chain; a Gemini call answered also goes to
+    the count of today (quota.py). A failed call (overload, billing, network...) is not counted there."""
 
     def __init__(self, name: str):
         self.name = name
@@ -74,8 +74,6 @@ class _CallCounter(BaseCallbackHandler):
             return
         with _calls_lock:
             _calls[f"{self.name} failed"] += 1
-        if not gemini_down(error):              # a refused key or no network: nothing spent on the quota
-            self._gemini_request()
 
 
 # ---------- rate limits and quotas ----------
@@ -93,17 +91,54 @@ RATE_LIMIT_TOTAL_WAIT = 180     # seconds waited at most on one model for one ca
 _unavailable: dict[str, str] = {}
 ALL_GEMINI = "gemini:*"
 NETWORK_WAIT = 10               # seconds before the one new attempt after a network error
+# Prepaid credits of the Google project at zero (HTTP 402): every key and model of the project is blocked
+BILLING = "Gemini billing, prepaid credits are used up (HTTP 402)"
 # Why Gemini does not answer, as said to the user
 CAUSES = {"no key": "no Gemini key", "key": "Gemini key refused", "region": "Gemini not available in this region",
           "network": "Gemini not reachable (network)", "daily": "Gemini daily quota spent",
-          "auth": "Gemini model refused"}
+          "auth": "Gemini model refused", "billing": BILLING}
 _sleep = stopping.sleep         # replaced in tests
 
-FailureKind = Literal["per_minute", "daily", "unknown_quota", "auth", "overloaded", "other"]
+FailureKind = Literal["per_minute", "daily", "unknown_quota", "auth", "billing", "overloaded", "other"]
 
 # Every cloud model of a chain overloaded (503, 504) for one call: the call waits, then tries them again, as long
 # as needed (the last wait repeats); a stop request ends the wait. Never a skip, never a stop of the task.
 OVERLOAD_WAITS = (30, 60, 120, 300)     # seconds
+# Overload waits of one company of a collection, added up, at most this long (overload_budget): past it, the
+# company is left for the next run (OverloadedTooLong)
+OVERLOAD_MAX_WAIT_PER_COMPANY = 600     # seconds
+_overload_left: float | None = None     # seconds of overload wait left in the budget, None: no budget
+
+
+class OverloadedTooLong(BaseException):
+    """The overload budget is spent (overload_budget). A BaseException, as stopping.Cancelled: no `except
+    Exception` on the way takes it for the failure of one call."""
+
+
+@contextmanager
+def overload_budget(seconds: float = OVERLOAD_MAX_WAIT_PER_COMPANY) -> Iterator[None]:
+    """The overload waits in this block add up to at most `seconds`; then OverloadedTooLong."""
+    global _overload_left
+    with _calls_lock:
+        previous, _overload_left = _overload_left, seconds
+    try:
+        yield
+    finally:
+        with _calls_lock:
+            _overload_left = previous
+
+
+def _overload_wait(wait: float) -> float:
+    """The wait allowed by the overload budget (the whole wait without a budget); OverloadedTooLong when spent."""
+    global _overload_left
+    with _calls_lock:
+        if _overload_left is None:
+            return wait
+        if _overload_left <= 0:
+            raise OverloadedTooLong()
+        wait = min(wait, _overload_left)
+        _overload_left -= wait
+        return wait
 # Failure kinds of the cloud models during one round of a chain (_cloud_rounds), filled by _guarded
 _round: ContextVar[list[str] | None] = ContextVar("round", default=None)
 
@@ -239,9 +274,22 @@ _KEY_REFUSED = re.compile(r"API_KEY_INVALID|API_KEY_EXPIRED|API key (?:not valid
                           r"|API_KEY_SERVICE_BLOCKED|SERVICE_DISABLED|CONSUMER_SUSPENDED", re.IGNORECASE)
 
 
+def _billing(error: BaseException) -> bool:
+    """HTTP 402 (payment required), or Google's words for prepaid credits at zero."""
+    chain = list(_error_chain(error))
+    if any(402 in (getattr(e, "code", None), getattr(e, "status_code", None)) for e in chain):
+        return True
+    text = " ".join(str(e) for e in chain)
+    return bool(re.search(r"prepayment credits are depleted|payment required", text, re.IGNORECASE)
+                or re.search(r"\b402\b", text) and "RESOURCE_EXHAUSTED" in text)
+
+
 def gemini_down(error: BaseException) -> str:
-    """A failure that concerns every Gemini model, not this one only: "key" (Google answers 400 to an
-    invalid key, not 401), "region" or "network"; "" for any other failure."""
+    """A failure that concerns every Gemini model, not this one only: "billing" (prepaid credits of the
+    project used up: no retry, no other Gemini model), "key" (Google answers 400 to an invalid key, not 401),
+    "region" or "network"; "" for any other failure."""
+    if _billing(error):
+        return "billing"
     chain = list(_error_chain(error))
     if any(isinstance(e, ModelAuthenticationError) for e in chain):
         return "key"
@@ -289,19 +337,18 @@ def classify_failure(error: BaseException) -> tuple[FailureKind, float | None]:
     """What a failed call means for the model, and the delay to wait when it says so.
 
     per_minute: wait, then the same model again. daily: quota spent for the day (or month), skip
-    the model for the run (only when the error says so). auth: key refused (401, 403) or payment
-    required (402: no free tier active), skip. unknown_quota: a 429 that cannot be read, waited for as
+    the model for the run (only when the error says so). auth: key or model refused (401, 403), skip.
+    billing: payment required (402, prepaid credits used up), skip (for Gemini: every model, gemini_down). unknown_quota: a 429 that cannot be read, waited for as
     a per-minute limit (when it lasts, the next model takes this call only). overloaded: 503 or 504
     (model busy, deadline expired): the next model takes this call; when every cloud model of the chain
     is overloaded, the call waits and tries them again (_cloud_rounds). other: client timeout, bad
     answer... the next model takes this call only.
     """
+    if _billing(error):
+        return "billing", None
     if any(isinstance(e, (ModelAuthenticationError, ModelPermissionDeniedError)) for e in _error_chain(error)):
         return "auth", None
     text = " ".join(str(e) for e in _error_chain(error))
-    if (any(402 in (getattr(e, "code", None), getattr(e, "status_code", None)) for e in _error_chain(error))
-            or re.search(r"\b402\b|payment required", text, re.IGNORECASE)):
-        return "auth", None
     if (any({503, 504} & {getattr(e, "code", None), getattr(e, "status_code", None)} for e in _error_chain(error))
             or re.search(r"\b50[34]\b|UNAVAILABLE|DEADLINE_EXCEEDED", text)):
         return "overloaded", None
@@ -380,10 +427,10 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                     raise
                 wait = RATE_LIMIT_DEFAULT_WAIT if delay is None else delay
                 lasted = waited + wait > RATE_LIMIT_TOTAL_WAIT
-                if kind in ("daily", "auth"):
+                if kind in ("daily", "auth", "billing"):
                     with _calls_lock:
                         _unavailable[name] = kind
-                if (kind in ("daily", "auth", "overloaded", "other") or name in _unavailable
+                if (kind in ("daily", "auth", "billing", "overloaded", "other") or name in _unavailable
                         or lasted or wait > RATE_LIMIT_MAX_WAIT):
                     if log:
                         log(f"{shown} failed ({_error_label(error)}) {took}, next model")
@@ -412,9 +459,10 @@ def _waiting_time(seconds: float) -> str:
     return f"{seconds:.0f} s" if seconds < 60 else f"{seconds / 60:.0f} min"
 
 
-def _cloud_rounds(cloud: Runnable) -> Runnable:
+def _cloud_rounds(cloud: Runnable, names: list[str]) -> Runnable:
     """The cloud models of a chain, tried again after a wait while a round fails with an overload among its
-    failures (OVERLOAD_WAITS). Any other failure of the round passes on (to the local models, else the caller)."""
+    failures (OVERLOAD_WAITS, within the overload budget of the block, if any). Any other failure of the
+    round, or every model now skipped (billing...), passes on (to the local models, else the caller)."""
     def call(value, config):
         retry = 0
         while True:
@@ -423,11 +471,13 @@ def _cloud_rounds(cloud: Runnable) -> Runnable:
             try:
                 return cloud.invoke(value, config)
             except Exception:
-                if "overloaded" not in failures:
+                with _calls_lock:
+                    all_skipped = all(_skip_cause(name) for name in names)
+                if "overloaded" not in failures or all_skipped:
                     raise
             finally:
                 _round.reset(token)
-            wait = OVERLOAD_WAITS[min(retry, len(OVERLOAD_WAITS) - 1)]
+            wait = _overload_wait(OVERLOAD_WAITS[min(retry, len(OVERLOAD_WAITS) - 1)])
             retry += 1
             say(f"  Gemini overloaded, waiting {_waiting_time(wait)} (retry {retry})")
             if log := _attempt_log.get():
@@ -440,11 +490,12 @@ def _cloud_rounds(cloud: Runnable) -> Runnable:
 def _chain(runnables: list) -> Runnable:
     """Models in order, each with the rate-limit policy, with fallbacks to the next ones. The cloud models
     come first and wait together when they are all overloaded; the local models follow."""
-    cloud = [_guarded(name, r) for name, r in runnables if name.partition(":")[0] not in settings.LOCAL_PROVIDERS]
-    local = [_guarded(name, r) for name, r in runnables if name.partition(":")[0] in settings.LOCAL_PROVIDERS]
+    names = [name for name, _ in runnables if name.partition(":")[0] not in settings.LOCAL_PROVIDERS]
+    cloud = [_guarded(name, r) for name, r in runnables if name in names]
+    local = [_guarded(name, r) for name, r in runnables if name not in names]
     if not cloud:
         return _in_order(local)
-    rounds = _cloud_rounds(_in_order(cloud))
+    rounds = _cloud_rounds(_in_order(cloud), names)
     return rounds.with_fallbacks([_in_order(local)]) if local else rounds
 
 
@@ -551,6 +602,19 @@ def local_only_cause(chain: list[tuple[str, str, bool]] | None = None) -> str:
                      for cause, names in models.items())
 
 
+OVERLOADED_TOO_LONG = "Gemini overloaded for a long time, run again later"
+
+
+def special_stop(stopped: str) -> str:
+    """The whole stop line of a collection for the causes that need their own words ("" for the others):
+    billing (check the project, not continue_local), a long overload (run again later)."""
+    if stopped.startswith(BILLING):
+        return f"Stopped: {BILLING}. Check the project billing in AI Studio."
+    if stopped == OVERLOADED_TOO_LONG:
+        return f"Stopped: {OVERLOADED_TOO_LONG}."
+    return ""
+
+
 def stop_cause() -> str:
     """Why a collection stops here: only local models are left, and none may decide ("" to go on)."""
     cause = local_only_cause()
@@ -573,7 +637,10 @@ def local_takes_over(model: str, chain: list[tuple[str, str, bool]] | None = Non
     quota.using_local(model, why)
     if why not in _told:
         _told.add(why)
-        say(f"  Local model {model} used instead of Gemini, slower: {why}")
+        if why.startswith(BILLING):
+            say("  Gemini billing: prepaid credits are used up (HTTP 402); the local model takes over")
+        else:
+            say(f"  Local model {model} used instead of Gemini, slower: {why}")
 
 
 @cache

@@ -348,7 +348,8 @@ class CollectScreen(RunScreen):
         elif self.stopped_now():
             self.end(f"Stopped now: {STOPPED_NOW}")
         elif no_gemini:
-            self.end(f"Stopped: {no_gemini}. What is left waits for the next run{go_on}.")
+            self.end(llm.special_stop(no_gemini)
+                     or f"Stopped: {no_gemini}. What is left waits for the next run{go_on}.")
         elif self.stop_requested.is_set():
             self.end("Stopped after the current company: the companies left wait for the next run.")
         else:

@@ -28,6 +28,7 @@ from job_watch.list_agent.detail import plan_details
 from job_watch.list_agent.extraction import CheckedOffer
 from job_watch.offers.ad_text import SKIPPED_WORDS, page_note
 from job_watch import config, stopping
+from job_watch import llm
 from job_watch.llm import stop_cause
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
@@ -215,6 +216,11 @@ def source_counts(collection: CompanyCollection, to_store: int) -> dict:
             "deferred": deferred, "to_store": to_store}
 
 
+# Companies in a row left for the next run because Gemini stayed overloaded (llm.OVERLOAD_MAX_WAIT_PER_COMPANY):
+# the collection stops there
+OVERLOADED_COMPANIES_STOP = 3
+
+
 def log(line: str) -> None:
     say(f"    {line}")
 
@@ -240,6 +246,7 @@ def fetch_career_sites(state: JobState) -> dict:
     fetched = datetime.now(timezone.utc).isoformat()
     collections = list(state.get("collections", []))
     conn, left = connect_listed(), []
+    overloaded, stopped = 0, ""          # companies in a row left for an overload; why the run stopped there
     try:
         for number, (company, url) in enumerate(companies, 1):
             if cause := stop_cause():
@@ -254,30 +261,29 @@ def fetch_career_sites(state: JobState) -> dict:
             key = f"site:{company}"
             step(state, key, company, "running", "reading the job list...")
             try:
-                collection = collect_company(company, url, conn, log=log)
-                log(f"{len(collection.offers)} offers listed, {len(collection.new_keys)} new, "
-                    f"{len(collection.new_kept)} new and kept; stop {collection.stop}, "
-                    f"failed chunks {collection.failed_chunks}")
-                step(state, key, company, "running", f"{len(collection.offers)} listed, "
-                     f"{len(collection.new_kept)} new kept: opening their pages...")
-                details = collect_details(collection, log=log)
-                # A page whose criteria wait for the next run: the offer stays new (not saved)
-                collection.deferred += details.deferred
-                collection.new_kept = [o for o in collection.new_kept if o.key not in details.deferred]
-                found = to_offers(collection, details, fetched)
-                log(f"{len(details.details)} detailed, {len(found) - len(details.details)} without detail")
-                step(state, key, company, "done", f"{len(collection.offers)} listed, {len(collection.new_keys)} new, "
-                     f"{len(collection.new_kept)} kept, {len(details.details)} detailed",
-                     source_counts(collection, len(found)))
+                with llm.overload_budget():
+                    collection, details, found = read_company(state, key, company, url, conn, fetched)
                 offers += found
                 collections.append(collection)
+                overloaded = 0
                 # Offers left for later, or Gemini lost while its list was read: read again on the next run
                 if collection.deferred or (stop_cause() and (collection.stop == "error" or collection.failed_chunks)):
                     left.append(company)
+            except llm.OverloadedTooLong:
+                minutes = llm.OVERLOAD_MAX_WAIT_PER_COMPANY // 60
+                say(f"  {company}: Gemini overloaded for {minutes} min, left for the next run")
+                step(state, key, company, "stopped", f"Gemini overloaded for {minutes} min: read again on the next run")
+                left.append(company)
+                overloaded += 1
+                if overloaded >= OVERLOADED_COMPANIES_STOP:
+                    left += [name for name, _ in companies[number:]]
+                    stopped = llm.OVERLOADED_TOO_LONG
+                    break
             except stopping.Cancelled:
                 dropped(state, key, company, len(companies) - number)
                 break
             except Exception as error:      # one company must not stop the others
+                overloaded = 0
                 if stopping.cancelled():    # its browser stopped by Ctrl+C, or a page cut by the stop
                     dropped(state, key, company, len(companies) - number)
                     break
@@ -287,4 +293,24 @@ def fetch_career_sites(state: JobState) -> dict:
         conn.close()
     # listed_offers is written by save_results, with the offers (one transaction)
     return {"offers": offers, "collections": collections, "companies_left": left,
-            "companies_skipped": skipped, "stopped": stop_cause() if left else ""}
+            "companies_skipped": skipped, "stopped": stopped or state.get("stopped") or (stop_cause() if left else "")}
+
+
+def read_company(state: JobState, key: str, company: str, url: str, conn, fetched: str) -> tuple:
+    """One company: its list, its new offers kept, their pages: (collection, details, offers found)."""
+    collection = collect_company(company, url, conn, log=log)
+    log(f"{len(collection.offers)} offers listed, {len(collection.new_keys)} new, "
+        f"{len(collection.new_kept)} new and kept; stop {collection.stop}, "
+        f"failed chunks {collection.failed_chunks}")
+    step(state, key, company, "running", f"{len(collection.offers)} listed, "
+         f"{len(collection.new_kept)} new kept: opening their pages...")
+    details = collect_details(collection, log=log)
+    # A page whose criteria wait for the next run: the offer stays new (not saved)
+    collection.deferred += details.deferred
+    collection.new_kept = [o for o in collection.new_kept if o.key not in details.deferred]
+    found = to_offers(collection, details, fetched)
+    log(f"{len(details.details)} detailed, {len(found) - len(details.details)} without detail")
+    step(state, key, company, "done", f"{len(collection.offers)} listed, {len(collection.new_keys)} new, "
+         f"{len(collection.new_kept)} kept, {len(details.details)} detailed",
+         source_counts(collection, len(found)))
+    return collection, details, found
