@@ -36,6 +36,7 @@ from job_watch import checks  # noqa: E402
 # (and a fake Gemini key: without one the Gemini models are skipped; no request can be made with it)
 os.environ["GEMINI_API_KEY"] = "key-of-the-tests"
 os.environ.pop("LLM_ONLY", None)
+os.environ.pop("KIE_API_KEY", None)              # Kie (paid relay) off, unless a test sets a fake key
 checks._probe = lambda names: {name: checks.Check(name=name, ok=True, detail="test") for name in names}
 
 _CHECKOUT = Path(__file__).resolve().parents[1]
@@ -53,6 +54,7 @@ config.CATALOG_PATH = _FIXTURES / "catalog_example.md"
 config.OLD_CATALOG_PATH = _SESSION_DIR / "personal" / "cv_catalog.md"
 config.APPLICATIONS_DIR = _SESSION_DIR / "personal" / "applications"
 config.GEMINI_USAGE_PATH = _SESSION_DIR / "gemini_usage.json"                         # Gemini requests today
+config.KIE_USAGE_PATH = _SESSION_DIR / "kie_usage.json"                               # Kie spend today
 config.LINK_CHECK_PER_RUN = 0                   # no link of a test offer checked on the network by a collection
 config.MISSING_DETAILS_PER_RUN = 0              # no page of a test offer opened by a collection
 config.ROBOTS_CACHE_PATH = _SESSION_DIR / "robots_cache.json"                       # robots.txt read
@@ -67,7 +69,7 @@ def data_stays_out_of_reach():
     assert Path(config.LOG_DIR).resolve() not in [p.resolve() for p in _REAL_LOGS], "a test used the real journal"
     for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.GEMINI_USAGE_PATH, config.PROFILE_PATH,
                  config.CV_TEMPLATE_PATH, config.TEMPLATES_DIR, config.CATALOG_PATH, config.OLD_CATALOG_PATH,
-                 config.APPLICATIONS_DIR, config.ROBOTS_CACHE_PATH):
+                 config.APPLICATIONS_DIR, config.ROBOTS_CACHE_PATH, config.KIE_USAGE_PATH):
         assert not any(real.resolve() in Path(path).resolve().parents for real in _REAL_DATA), \
             f"a test left a path in the user's data: {path}"
 

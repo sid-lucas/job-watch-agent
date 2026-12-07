@@ -38,6 +38,8 @@ job-watch setup-browser
 
 `init` creates `~/job-watch/` with example files to fill in. API keys go in `~/job-watch/.env`.
 
+Optional paid relay: with `KIE_API_KEY` in `.env` and `[kie] daily_budget_usd` above 0 in `settings.toml`, Kie (kie.ai, Gemini 3.8 Flash, then 3.6 Flash) answers once every free Gemini model is out for the run, up to that daily budget (public data only).
+
 Choose a local model with reasoning ("thinking") that fits the memory of the graphics card, download it with `ollama pull`, and set it in `~/job-watch/settings.toml`:
 
 ```toml

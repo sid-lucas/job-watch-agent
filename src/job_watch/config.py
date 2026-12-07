@@ -51,9 +51,28 @@ PUBLIC_CHAIN = [
     ("gemini", "gemini-3.6-flash", True),           # 20 per day
     ("gemini", "gemini-3-flash-preview", True),     # 20 per day
     ("gemini", "gemini-4-hydrogen", True),          # 20 per day
+    ("kie", "gemini-3-8-flash", True),              # paid relay: only once every free model is out (KIE_*)
+    ("kie", "gemini-3-6-flash", True),              # paid relay: when Kie 3.8 Flash is unavailable
     ("ollama", LOCAL_MODEL, True),                  # local, last resort
 ]
 LOCAL_PROVIDERS = {"ollama"}
+# Kie (kie.ai): a paid relay of Gemini 3.8 Flash, then 3.6 Flash when 3.8 is unavailable (OpenAI-compatible
+# endpoint, one per model, structured output by function calling). Used for public data only (PUBLIC_CHAIN), and only once every free Gemini model is out for the
+# run (daily quota, billing, key refused, overload cap); its answers are cloud answers, never redone. Off
+# without KIE_API_KEY (.env) or with [kie] daily_budget_usd = 0 (settings.toml). Prices in USD per million
+# tokens, as listed by Kie (2026-12, with a promotion until 2026-12-31): the spend of today, counted from the
+# tokens of each answer, is kept in KIE_USAGE_PATH (no content) and stops Kie at the daily budget (shared by
+# both models, same prices)
+KIE_BASE_URLS = {"gemini-3-8-flash": "https://api.kie.ai/gemini-3-8-flash-openai/v1",
+                 "gemini-3-6-flash": "https://api.kie.ai/gemini-3-6-flash-openai/v1"}
+KIE_PRICE_IN_USD = 0.225
+KIE_PRICE_OUT_USD = 1.125
+KIE_TIMEOUT = 60                # seconds per request
+# Kie unavailable (maintenance 455, a 5xx code, a paused channel): new attempts after these waits (within the
+# overload budget of the company), then that Kie model is out for the run and the next one is tried
+KIE_UNAVAILABLE_WAITS = (10, 30)    # seconds
+KIE_DAILY_BUDGET_USD = USER.kie.daily_budget_usd
+KIE_USAGE_PATH = DATA_DIR / "kie_usage.json"
 # Daily request quotas of the Gemini free tier per model (AI Studio, Rate limits), shown next to the
 # requests counted today (job_watch/quota.py); a model missing here is shown without a limit
 GEMINI_DAILY_LIMITS = {

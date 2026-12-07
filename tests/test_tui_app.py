@@ -813,3 +813,23 @@ def test_a_corrupt_ui_settings_file_gives_the_defaults_says_it_once_and_is_writt
     assert ui_problem() == "" and read_ui() == {"theme": "nord", "version": 1}
     config.UI_SETTINGS_PATH.write_text("[1, 2]", encoding="utf-8")
     assert ui_problem() == "not a JSON object"
+
+
+def test_the_kie_badge_shows_the_spend_of_today_only_when_kie_is_configured(databases, monkeypatch, tmp_path):
+    from job_watch import llm, quota
+    monkeypatch.setattr(config, "KIE_USAGE_PATH", tmp_path / "kie_usage.json")
+
+    async def run(expected: str | None):
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause()
+            badge = app.screen.query_one("#kie-badge")
+            assert badge.display == (expected is not None)
+            if expected:
+                assert str(badge.render()) == expected
+    asyncio.run(run(None))                                                      # no KIE_API_KEY: hidden
+    monkeypatch.setenv("KIE_API_KEY", "key-of-the-tests")
+    monkeypatch.setattr(config, "KIE_DAILY_BUDGET_USD", 1.0)
+    monkeypatch.setattr(llm, "kie_client_installed", lambda: True)
+    quota.record_kie(0.42, 1000, 100)
+    asyncio.run(run("Kie 0.42/1.00 $"))

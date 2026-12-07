@@ -96,7 +96,7 @@ def test_main_writes_the_same_lines_to_the_journal(display, capsys, monkeypatch)
     monkeypatch.setattr(main, "build_graph", lambda: SimpleNamespace(invoke=lambda state: RESULT))
     main.main(["--sources", "rss"])
     out = capsys.readouterr().out
-    assert out == EXPECTED + "\nLLM calls: none\n"
+    assert out == EXPECTED + "\nLLM calls: none\ntokens: in 0, out 0\n"
     lines = journal(report.log_path())
     assert lines[0] == "run: job-watch collect --sources rss"                    # journal only, not shown
     assert lines[1:] == [line for line in out.split("\n") if line.strip()]     # blank lines left out

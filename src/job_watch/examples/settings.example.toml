@@ -20,6 +20,12 @@ seniority_words = ["Senior", "Sr", "Staff", "Principal", "Lead", "Head", "Direct
 # Pages read at most per job list: past it, the reading stops and does not count as complete (no offer closed)
 max_pages = 10
 
+# Kie (kie.ai), a paid relay of Gemini 3.8 Flash (3.6 Flash when 3.8 is unavailable), used for public data
+# once every free Gemini model is out for the run; needs KIE_API_KEY in .env. The most spent per day in USD,
+# both models together (the day of the Gemini quotas); 0: Kie off
+[kie]
+daily_budget_usd = 1.0
+
 # Local model (Ollama), the only one that reads your personal data: any model pulled with "ollama pull" that
 # supports reasoning ("thinking") and a context of 24576 tokens, e.g. "qwen3:8b" (lighter). job-watch doctor checks it.
 [local_models]

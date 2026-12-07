@@ -19,8 +19,8 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel
 
-from job_watch import config, paths
-from job_watch.llm import CAUSES, gemini_off, runs_in_the_cloud
+from job_watch import config, paths, quota
+from job_watch.llm import CAUSES, gemini_off, kie_client_installed, runs_in_the_cloud
 
 
 class Check(BaseModel):
@@ -137,6 +137,24 @@ def _key_refused(name: str) -> Check:
                  fix="check GEMINI_API_KEY (environment or .env), https://aistudio.google.com/apikey")
 
 
+def kie() -> Check:
+    """Kie, the paid relay (optional): its key, its daily budget, its client; the key is not tested (no call)."""
+    name, budget = "Kie (paid relay)", config.KIE_DAILY_BUDGET_USD
+    key_set = bool(os.environ.get("KIE_API_KEY", "").strip())
+    if not key_set and not budget:
+        return Check(name=name, ok=True, detail="off (KIE_API_KEY in .env and [kie] daily_budget_usd to use it)")
+    if not key_set:
+        return Check(name=name, ok=False, optional=True, detail=f"budget {budget:.2f} USD/day, key missing: off",
+                     fix=f"add KIE_API_KEY=... to {paths.shown(paths.ENV_FILE)}")
+    if not budget:
+        return Check(name=name, ok=True, detail="key set, off ([kie] daily_budget_usd = 0 in settings.toml)")
+    if not kie_client_installed():
+        return Check(name=name, ok=False, optional=True, detail="langchain-openai not installed: off",
+                     fix='run: pip install -e . (or pipx reinstall job-watch)')
+    return Check(name=name, ok=True, detail=f"key set, budget {budget:.2f} USD/day, "
+                                            f"{quota.kie_today()['usd']:.2f} spent today; after the free Gemini models")
+
+
 def skip_gemini(found: dict[str, Check]) -> None:
     """A collection starts with Gemini already known not to answer: its models are not even tried."""
     check = found.get("gemini")
@@ -169,7 +187,7 @@ def all_names() -> list[str]:
     """Every check, for job-watch doctor and the status line of the app."""
     models = local_names(config.MATCH_CHAIN, config.LETTER_LOCAL_CHAIN, config.REQUIREMENTS_CHAIN,
                          config.PUBLIC_CHAIN, config.LETTER_PUBLIC_CHAIN)
-    return ["chromium", "ollama", *(f"model:{m}" for m in models), "typst", "gemini", "serper"]
+    return ["chromium", "ollama", *(f"model:{m}" for m in models), "typst", "gemini", "kie", "serper"]
 
 
 def needs(step: str, career_sites: bool = True, what: str = "both",
@@ -200,7 +218,7 @@ def probe(names: list[str]) -> dict[str, Check]:
         found["ollama"] = server
         found.update({f"model:{c.name}": c for c in each})
     single: dict[str, Callable[[], Check]] = {"chromium": chromium, "typst": typst,
-                                              "gemini": gemini, "serper": lambda: key("serper")}
+                                              "gemini": gemini, "kie": kie, "serper": lambda: key("serper")}
     for name in names:
         if name in single:
             found[name] = single[name]()

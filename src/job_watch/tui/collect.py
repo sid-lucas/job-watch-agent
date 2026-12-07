@@ -321,7 +321,7 @@ class CollectScreen(RunScreen):
             state["companies"] = companies
         if read_all:
             state["read_all"] = True
-        before = llm.model_calls()
+        before, tokens = llm.model_calls(), llm.token_usage()
         try:
             found = checks.run(["gemini"])
             call(self.app.gemini_checked, found)
@@ -331,6 +331,7 @@ class CollectScreen(RunScreen):
             with report.echo_to(lambda line: call(self.add_line, line)), llm.paced():   # spaced Gemini requests
                 result = build_graph().invoke(state)
             report.note(llm.calls_line(before))
+            report.note(llm.usage_line(tokens))
             if result.get("stopped"):
                 report.note(f"stopped: {result['stopped']}")
             call(self.finished, result, "")

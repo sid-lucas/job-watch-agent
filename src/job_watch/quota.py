@@ -1,6 +1,7 @@
 """Gemini requests counted today per model, kept in config.GEMINI_USAGE_PATH, to see how much of the
 daily free-tier quota is left (config.GEMINI_DAILY_LIMITS). The quotas reset at midnight Pacific
-time, so the count does too.
+time, so the count does too. The spend of today on Kie, the paid relay, is kept the same way
+(config.KIE_USAGE_PATH): its daily budget stops it.
 
 Counted: each request a Gemini client answered or failed (llm._CallCounter), from every process
 (commands and app). Approximate: a request retried inside the client library (max_retries) counts
@@ -54,6 +55,39 @@ def record(model: str, now: datetime | None = None) -> None:
         tmp = config.GEMINI_USAGE_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps({"day": pacific_day(now), "counts": counts}, indent=2) + "\n", encoding="utf-8")
         tmp.replace(config.GEMINI_USAGE_PATH)          # never a half-written file
+
+
+def _read_kie() -> dict:
+    try:
+        data = json.loads(config.KIE_USAGE_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def kie_today(now: datetime | None = None) -> dict[str, float]:
+    """What Kie (the paid relay) cost today: usd, tokens in and out, calls; zero after midnight Pacific (the
+    reset of the Gemini counters), or without the file. Only numbers, never content."""
+    data = _read_kie()
+    found = {"usd": 0.0, "in": 0, "out": 0, "calls": 0}
+    if data.get("day") == pacific_day(now):
+        for name in found:
+            if isinstance(data.get(name), (int, float)) and data[name] >= 0:
+                found[name] = data[name]
+    return found
+
+
+def record_kie(usd: float, tokens_in: int, tokens_out: int, now: datetime | None = None) -> None:
+    """One more Kie answer today, with its cost (a new day starts from zero)."""
+    with _lock:
+        spent = kie_today(now)
+        spent.update(usd=spent["usd"] + usd, calls=spent["calls"] + 1)
+        spent["in"] += tokens_in
+        spent["out"] += tokens_out
+        config.KIE_USAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = config.KIE_USAGE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"day": pacific_day(now), **spent}, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(config.KIE_USAGE_PATH)             # never a half-written file
 
 
 def chain_usage(chain: list[tuple[str, str, bool]], now: datetime | None = None) -> list[tuple[str, int, int | None]]:

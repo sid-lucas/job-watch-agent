@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "job-watch"
-version = "3.5.8"
+version = "3.6.0"
 description = "An LLM agent that collects job offers, sorts them by the user's preferences, and helps prepare applications."
 readme = "README.md"
 license = "MIT"
@@ -17,6 +17,7 @@ dependencies = [
     "langchain-core>=1.8.4",
     "langchain-google-genai>=4.5.2",
     "langchain-ollama>=1.2.0",
+    "langchain-openai>=1.0.0",
     "langgraph>=1.2.24",
     "ollama>=0.6.3",
     "playwright>=1.65.2",

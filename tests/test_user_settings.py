@@ -34,13 +34,15 @@ def test_the_two_examples_hold_the_same_values_as_the_former_one():
     for key in NEW_IN_3_5_2:                       # not in the former file: no filter, 10 pages
         assert old_dump["collect"].pop(key) == user_settings.CollectSettings().model_dump()[key]
         new_dump["collect"].pop(key)
+    assert old_dump.pop("kie") == {"daily_budget_usd": 0}      # not in the former file (3.6.0): Kie off
+    assert new_dump.pop("kie") == {"daily_budget_usd": 1.0}
     assert new_dump == old_dump and new_found == old_found
 
 
 def test_the_simple_settings_come_first_in_settings_toml():
     keys = [line.split()[0] for line in SETTINGS.splitlines() if line and not line.startswith(("#", " "))]
-    assert keys[:9] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", *NEW_IN_3_5_2,
-                        "[local_models]"]
+    assert keys[:11] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", *NEW_IN_3_5_2,
+                         "[kie]", "daily_budget_usd", "[local_models]"]
     assert "[[criteria]]" not in SETTINGS and "min_score" not in CRITERIA
 
 

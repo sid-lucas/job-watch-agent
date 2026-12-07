@@ -1,6 +1,14 @@
 """Shared LLM access. Public web data: the models of config.PUBLIC_CHAIN in order, cloud models first,
 a local model as last resort. Personal data (the profile, the matching): only through local_call
-on config.MATCH_CHAIN, checked to hold local models only."""
+on config.MATCH_CHAIN, checked to hold local models only.
+
+Kie, a paid relay of Gemini (provider "kie", config.KIE_*), is in PUBLIC_CHAIN after the free Gemini models:
+it answers only once every free model of the chain is out for the run (daily quota, billing, key refused,
+overload cap), within a daily budget in USD (settings.toml, [kie]); without its key or with a budget of 0 it
+is left out of the chain. Its answers are cloud answers. Two Kie models: 3.6 Flash answers when 3.8 Flash is
+unavailable (maintenance, a 5xx code, a paused channel), after a few short waits; the budget is shared. The tokens
+of every answer are counted (usage_line)."""
+import importlib.util
 from contextlib import contextmanager
 from contextvars import ContextVar
 import logging
@@ -19,6 +27,8 @@ from langchain_core.exceptions import (ModelAuthenticationError, ModelConnection
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
+
+import httpx
 
 from job_watch import config, quota, stopping
 from job_watch import config as settings      # inside _guarded, "config" is the one of the runnable
@@ -45,6 +55,27 @@ logging.getLogger("langchain_google_genai._function_utils").addFilter(_Unsupport
 
 _calls: Counter[str] = Counter()     # "provider:model" -> answers; "... failed", "... waited", "... skipped"
 _calls_lock = threading.Lock()
+_tokens: Counter[str] = Counter()    # "provider:model in" / "provider:model out" -> tokens of the answers
+
+
+def _usage(response) -> tuple[int, int]:
+    """(input, output) tokens of an answer (LangChain LLMResult): the usage_metadata of its messages, else
+    the token_usage of the provider; (0, 0) when the answer says nothing."""
+    tokens_in = tokens_out = 0
+    for generations in getattr(response, "generations", None) or []:
+        for generation in generations:
+            usage = getattr(getattr(generation, "message", None), "usage_metadata", None) or {}
+            tokens_in += int(usage.get("input_tokens") or 0)
+            tokens_out += int(usage.get("output_tokens") or 0)
+    if not tokens_in and not tokens_out:
+        usage = (getattr(response, "llm_output", None) or {}).get("token_usage") or {}
+        tokens_in, tokens_out = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+    return tokens_in, tokens_out
+
+
+def kie_cost(tokens_in: int, tokens_out: int) -> float:
+    """USD of a Kie answer, at the prices of config (per million tokens)."""
+    return (tokens_in * config.KIE_PRICE_IN_USD + tokens_out * config.KIE_PRICE_OUT_USD) / 1_000_000
 
 
 class _CallCounter(BaseCallbackHandler):
@@ -60,9 +91,14 @@ class _CallCounter(BaseCallbackHandler):
             quota.record(model)
 
     def on_llm_end(self, response, **kwargs) -> None:
+        tokens_in, tokens_out = _usage(response)
         with _calls_lock:
             _calls[self.name] += 1
+            _tokens[f"{self.name} in"] += tokens_in
+            _tokens[f"{self.name} out"] += tokens_out
         self._gemini_request()
+        if self.name.startswith("kie:"):
+            quota.record_kie(kie_cost(tokens_in, tokens_out), tokens_in, tokens_out)
 
     def on_llm_new_token(self, token, **kwargs) -> None:
         """Each piece of an answer read as a stream (ChatOllama always reads it so): a request to stop
@@ -96,7 +132,20 @@ BILLING = "Gemini billing, prepaid credits are used up (HTTP 402)"
 # Why Gemini does not answer, as said to the user
 CAUSES = {"no key": "no Gemini key", "key": "Gemini key refused", "region": "Gemini not available in this region",
           "network": "Gemini not reachable (network)", "daily": "Gemini daily quota spent",
-          "auth": "Gemini model refused", "billing": BILLING}
+          "auth": "Gemini model refused", "billing": BILLING, "overload": "Gemini overloaded for a long time",
+          # Kie, the paid relay: "kie budget" is said with the budget (cause_text)
+          "kie budget": "Kie daily budget reached", "kie credits": "Kie credits used up (code 402)",
+          "kie key": "Kie key refused (code 401)", "kie waits": "free Gemini models first",
+          "kie unavailable": "Kie unavailable"}
+KIE = "kie:"                    # start of the name of a Kie model ("kie:gemini-3-8-flash")
+ALL_KIE = "kie:*"               # every Kie model at once (credits used up, key refused: one account)
+
+
+def cause_text(cause: str) -> str:
+    """A cause as said to the user ("Kie daily budget reached (1.00 USD)")."""
+    if cause == "kie budget":
+        return f"{CAUSES[cause]} ({config.KIE_DAILY_BUDGET_USD:.2f} USD)"
+    return CAUSES.get(cause, cause)
 _sleep = stopping.sleep         # replaced in tests
 
 FailureKind = Literal["per_minute", "daily", "unknown_quota", "auth", "billing", "overloaded", "other"]
@@ -252,13 +301,89 @@ def gemini_off(cause: str) -> None:
 
 
 def _skip_cause(name: str) -> str:
-    """Why a model is not called now (a key of CAUSES), "" when it can be."""
+    """Why a model is not called now (a key of CAUSES), "" when it can be. Kie: its budget of today spent,
+    or a free Gemini model of the chain still able to answer ("kie waits")."""
     if name.startswith("gemini:"):
         if not os.environ.get("GEMINI_API_KEY", "").strip():
             return "no key"
         if ALL_GEMINI in _unavailable:
             return _unavailable[ALL_GEMINI]
+    if name.startswith(KIE):
+        if ALL_KIE in _unavailable:
+            return _unavailable[ALL_KIE]
+        if name in _unavailable:
+            return _unavailable[name]
+        if quota.kie_today()["usd"] >= config.KIE_DAILY_BUDGET_USD:
+            return "kie budget"
+        if not all(_skip_cause(f"{p}:{m}") for p, m in llm_chain() if p == "gemini"):
+            return "kie waits"
     return _unavailable.get(name, "")
+
+
+def kie_client_installed() -> bool:
+    """The client of Kie (langchain-openai) is installed."""
+    return importlib.util.find_spec("langchain_openai") is not None
+
+
+def kie_configured() -> bool:
+    """Kie may be used: its key is set, its daily budget is above 0, and its client is installed."""
+    return (bool(os.environ.get("KIE_API_KEY", "").strip()) and config.KIE_DAILY_BUDGET_USD > 0
+            and kie_client_installed())
+
+
+class KieError(Exception):
+    """An error of Kie, given in the body of an HTTP 200 ({"code": 402, "msg": ...}). status_code: as the
+    other providers say it (455, maintenance: 503, an overload)."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(f"Kie code {code}: {message}")
+        self.code = code
+        self.status_code = 503 if code == 455 else code
+        self.message = message
+
+
+def _kie_answer_code(response: httpx.Response) -> None:
+    """Hook of the Kie HTTP client: an answer whose body says an error raises KieError."""
+    response.read()
+    try:
+        body = response.json()
+    except ValueError:
+        return
+    if isinstance(body, dict) and "choices" not in body and isinstance(body.get("code"), int) and body["code"] != 200:
+        raise KieError(body["code"], str(body.get("msg", ""))[:200])
+
+
+def kie_down(error: BaseException) -> str:
+    """A failure that keeps Kie out for the rest of the task: "kie credits" (402, no retry) or "kie key" (401)."""
+    for item in _error_chain(error):
+        if isinstance(item, KieError) and item.code in (401, 402):
+            return "kie credits" if item.code == 402 else "kie key"
+    return ""
+
+
+def kie_unavailable(error: BaseException) -> str:
+    """What makes a Kie model unavailable now, as said to the user ("channel paused", "maintenance",
+    "code 503"), "" for another failure: maintenance (455), a 5xx code in the body or in the HTTP status."""
+    for item in _error_chain(error):
+        code = item.code if isinstance(item, KieError) else getattr(item, "status_code", None)
+        if not isinstance(code, int) or not (code == 455 or 500 <= code < 600):
+            continue
+        text = f"{getattr(item, 'message', '')} {item}".lower()
+        if "channel_paused" in text or "channel paused" in text:
+            return "channel paused"
+        return "maintenance" if code == 455 else f"code {code}"
+    return ""
+
+
+def _kie_wait(waited: int) -> float | None:
+    """The next wait before a new attempt on an unavailable Kie model (KIE_UNAVAILABLE_WAITS, within the
+    overload budget of the block), None when the model is out for the run."""
+    if waited >= len(config.KIE_UNAVAILABLE_WAITS):
+        return None
+    try:
+        return _overload_wait(config.KIE_UNAVAILABLE_WAITS[waited])
+    except OverloadedTooLong:
+        return None
 
 
 def _error_chain(error: BaseException):
@@ -386,15 +511,16 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
 
     def call(value, config):                        # config: the one of the runnable (settings: job_watch.config)
         attempts, waited = 0, 0.0                   # network attempts; seconds waited for rate limits
+        kie_waits = 0                               # waits of a Kie model unavailable
         log = _attempt_log.get()
         while True:
             stopping.check()                        # stop now: no new request
             with _calls_lock:
                 cause = _skip_cause(name)
-                if cause:
+                if cause and cause != "kie waits":      # Kie behind free models that answer: not a skip
                     _calls[f"{name} skipped"] += 1
             if cause:
-                if log:
+                if log and cause != "kie waits":
                     log(f"{shown} skipped ({cause} for this run)")
                 raise ModelSkipped(f"{name} unavailable for this run ({cause})")
             if log:
@@ -410,9 +536,28 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                 result = runnable.invoke(value, config)
             except Exception as error:
                 kind, delay = classify_failure(error)
+                took = f"after {time.monotonic() - start:.0f}s"
+                if provider == "kie" and (down := kie_down(error)):
+                    with _calls_lock:
+                        _unavailable[ALL_KIE] = down    # no new attempt: no credit, or the key refused (one account)
+                    say(f"  Kie: {cause_text(down)}, not used for the rest of this run")
+                    raise
+                if provider == "kie" and (why := kie_unavailable(error)):
+                    # Waited here, not by the overload rounds of Gemini: then the next Kie model
+                    if (wait := _kie_wait(kie_waits)) is not None:
+                        kie_waits += 1
+                        with _calls_lock:
+                            _calls[f"{name} waited"] += 1
+                        if log:
+                            log(f"{shown} unavailable ({why}), waiting {_waiting_time(wait)}")
+                        _sleep(wait)
+                        continue
+                    with _calls_lock:
+                        _unavailable[name] = "kie unavailable"
+                    say(f"  Kie {shown}: {CAUSES['kie unavailable']} ({why}), not used for the rest of this run")
+                    raise
                 if (failures := _round.get()) is not None:
                     failures.append(kind)
-                took = f"after {time.monotonic() - start:.0f}s"
                 down = gemini_down(error) if provider == "gemini" else ""
                 if down == "network" and attempts < 1:
                     attempts += 1
@@ -423,7 +568,7 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                 if down:
                     gemini_off(down)
                     if log:
-                        log(f"{shown} failed ({CAUSES[down]}) {took}: no Gemini model for this run")
+                        log(f"{shown} failed ({cause_text(down)}) {took}: no Gemini model for this run")
                     raise
                 wait = RATE_LIMIT_DEFAULT_WAIT if delay is None else delay
                 lasted = waited + wait > RATE_LIMIT_TOTAL_WAIT
@@ -444,8 +589,8 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                 continue
             if log:
                 log(f"{shown} done in {time.monotonic() - start:.0f}s")
-            if provider == "gemini":
-                quota.gemini_answered()
+            if provider in ("gemini", "kie"):
+                quota.gemini_answered()             # a cloud model answers: no local model in its place
             return result
 
     return RunnableLambda(call, name=f"guarded[{name}]")
@@ -477,7 +622,12 @@ def _cloud_rounds(cloud: Runnable, names: list[str]) -> Runnable:
                     raise
             finally:
                 _round.reset(token)
-            wait = _overload_wait(OVERLOAD_WAITS[min(retry, len(OVERLOAD_WAITS) - 1)])
+            try:
+                wait = _overload_wait(OVERLOAD_WAITS[min(retry, len(OVERLOAD_WAITS) - 1)])
+            except OverloadedTooLong:
+                if not _kie_takes_over(names):
+                    raise
+                continue
             retry += 1
             say(f"  Gemini overloaded, waiting {_waiting_time(wait)} (retry {retry})")
             if log := _attempt_log.get():
@@ -485,6 +635,20 @@ def _cloud_rounds(cloud: Runnable, names: list[str]) -> Runnable:
             _sleep(wait)                            # stop now: Cancelled ends the wait
 
     return RunnableLambda(call, name="cloud_rounds")
+
+
+def _kie_takes_over(names: list[str]) -> bool:
+    """The overload budget is spent: when Kie is in the chain and may answer, every free Gemini model is out
+    for the rest of the task, and the call goes on with Kie."""
+    kie = [name for name in names if name.startswith(KIE)]
+    with _calls_lock:
+        if ALL_GEMINI in _unavailable or ALL_KIE in _unavailable or all(name in _unavailable for name in kie):
+            return False
+        if quota.kie_today()["usd"] >= config.KIE_DAILY_BUDGET_USD:
+            return False
+        _unavailable[ALL_GEMINI] = "overload"
+    say("  Gemini overloaded for a long time: Kie takes over for the rest of this run")
+    return True
 
 
 def _chain(runnables: list) -> Runnable:
@@ -522,6 +686,28 @@ def calls_line(before: dict[str, int]) -> str:
     return "LLM calls: " + (", ".join(parts) or "none")
 
 
+def token_usage() -> dict[str, int]:
+    """Tokens of the answers per model since the start of the process (a copy): "provider:model in" / "out"."""
+    with _calls_lock:
+        return dict(_tokens)
+
+
+def usage_line(before: dict[str, int]) -> str:
+    """The tokens of a run, and what Kie cost: "tokens: in 120400, out 8300; Kie cost 0.0123 USD (today 0.42 /
+    cap 1.00)" (no Kie part when Kie is not configured)."""
+    now = token_usage()
+    spent = {key: now[key] - before.get(key, 0) for key in now}
+    total_in = sum(n for key, n in spent.items() if key.endswith(" in"))
+    total_out = sum(n for key, n in spent.items() if key.endswith(" out"))
+    line = f"tokens: in {total_in}, out {total_out}"
+    if kie_configured():
+        kie_in = sum(n for key, n in spent.items() if key.startswith(KIE) and key.endswith(" in"))
+        kie_out = sum(n for key, n in spent.items() if key.startswith(KIE) and key.endswith(" out"))
+        line += (f"; Kie cost {kie_cost(kie_in, kie_out):.4f} USD (today {quota.kie_today()['usd']:.2f} / "
+                 f"cap {config.KIE_DAILY_BUDGET_USD:.2f})")
+    return line
+
+
 def calls_since(before: dict[str, int]) -> dict[str, int]:
     """Calls per model made since an earlier model_calls() snapshot."""
     now = model_calls()
@@ -543,6 +729,12 @@ def _client(provider: str, model: str, think: bool | None = None, max_tokens: in
         extra = {} if temperature is None else {"temperature": temperature}
         return ChatGoogleGenerativeAI(model=model, google_api_key=os.environ["GEMINI_API_KEY"],
                                       timeout=timeout or GEMINI_TIMEOUT, max_retries=1, callbacks=counter, **extra)
+    if provider == "kie":
+        from langchain_openai import ChatOpenAI     # installed with job-watch; imported only when Kie is used
+        extra = {} if temperature is None else {"temperature": temperature}
+        return ChatOpenAI(model=model, base_url=config.KIE_BASE_URLS[model], api_key=os.environ["KIE_API_KEY"].strip(),
+                          timeout=timeout or config.KIE_TIMEOUT, max_retries=0, callbacks=counter,
+                          http_client=httpx.Client(event_hooks={"response": [_kie_answer_code]}), **extra)
     if provider == "ollama":
         # Reasoning off by default (config.PUBLIC_THINK): slower, and not always compatible with structured output
         think = config.PUBLIC_THINK if think is None else think
@@ -559,7 +751,7 @@ def llm_chain(chain: list[tuple[str, str, bool]] | None = None) -> list[tuple[st
     is set (e.g. LLM_ONLY=ollama)."""
     only = os.environ.get("LLM_ONLY")
     found = [(p, m) for p, m, enabled in (config.PUBLIC_CHAIN if chain is None else chain)
-             if enabled and (not only or p == only)]
+             if enabled and (not only or p == only) and (p != "kie" or kie_configured())]
     if not found:
         raise ValueError(f"No model left in the chain for LLM_ONLY={only}")
     return found
@@ -598,7 +790,7 @@ def local_only_cause(chain: list[tuple[str, str, bool]] | None = None) -> str:
     for name, cause in causes.items():
         models.setdefault(cause, []).append(name.partition(":")[2].removeprefix("gemini-"))
     # The models named for a daily quota only: the one cause a model has alone, and that the user can check
-    return ", ".join(CAUSES[cause] + (f" ({', '.join(names)})" if cause == "daily" else "")
+    return ", ".join(cause_text(cause) + (f" ({', '.join(names)})" if cause == "daily" else "")
                      for cause, names in models.items())
 
 
@@ -607,7 +799,16 @@ OVERLOADED_TOO_LONG = "Gemini overloaded for a long time, run again later"
 
 def special_stop(stopped: str) -> str:
     """The whole stop line of a collection for the causes that need their own words ("" for the others):
-    billing (check the project, not continue_local), a long overload (run again later)."""
+    Kie, the paid relay, out (its budget of today, its credits), billing (check the project, not
+    continue_local), a long overload (run again later)."""
+    if CAUSES["kie budget"] in stopped:
+        return f"Stopped: {cause_text('kie budget')}."
+    if CAUSES["kie credits"] in stopped:
+        return f"Stopped: {CAUSES['kie credits']}. Add credits at kie.ai, or wait for the free quotas."
+    if CAUSES["kie key"] in stopped:
+        return f"Stopped: {CAUSES['kie key']}. Check KIE_API_KEY in .env."
+    if CAUSES["kie unavailable"] in stopped:
+        return f"Stopped: {CAUSES['kie unavailable']} (every Kie model), run again later."
     if stopped.startswith(BILLING):
         return f"Stopped: {BILLING}. Check the project billing in AI Studio."
     if stopped == OVERLOADED_TOO_LONG:
@@ -650,7 +851,11 @@ def structured_llm(schema, models: tuple[tuple[str, str], ...] | None = None, ti
     order with the rate-limit policy. timeout: seconds per request of the cloud models (None: default).
     temperature: None for the default of each provider."""
     options = {k: v for k, v in (("timeout", timeout), ("temperature", temperature)) if v is not None}
-    return _chain([(f"{provider}:{model}", _built(provider, model, options, lambda c: c.with_structured_output(schema)))
+    def structured(provider: str) -> Callable:
+        # Kie documents function calling, not response_format: the schema goes as a tool
+        method = {"method": "function_calling"} if provider == "kie" else {}
+        return lambda client: client.with_structured_output(schema, **method)
+    return _chain([(f"{provider}:{model}", _built(provider, model, options, structured(provider)))
                    for provider, model in (llm_chain() if models is None else models)])
 
 

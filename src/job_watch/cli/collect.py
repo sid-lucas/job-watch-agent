@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> dict:
     checks.skip_gemini(found)
     if args.continue_local or config.CONTINUE_LOCAL:
         llm.allow_local()
-    before = llm.model_calls()
+    before, tokens = llm.model_calls(), llm.token_usage()
     state = {"offers": [], "sources": args.sources, "stop": stopping.stop_requested}
     if args.companies:
         state["companies"] = args.companies
@@ -136,6 +136,7 @@ def main(argv: list[str] | None = None) -> dict:
     show_set_aside_at_listing(result)
     show_rejected_after_detail(result)
     say(f"\n{llm.calls_line(before)}")
+    say(llm.usage_line(tokens))
     if result.get("stopped"):
         go_on = ("; job-watch collect --continue-local (or continue_local = true in settings.toml) goes on with "
                  "the local model (slow, provisional results)"

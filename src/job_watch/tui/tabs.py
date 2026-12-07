@@ -49,6 +49,7 @@ class TabBar(Horizontal):
         for number, (mode, label) in enumerate(TABS, 1):
             yield TabLabel(f"{key_label(str(number))} {label}", mode, mode == self.active)
         yield Static(classes="tab-spacer")
+        yield KieBadge(id="kie-badge")
         yield GeminiBadge(id="gemini-badge")
 
 
@@ -85,6 +86,27 @@ class GeminiBadge(Static):
         name = quota_tone(count, limit)
         text.append(f"{quota.short_name(model)} {count}/{limit if limit else '?'}",
                     style=tone(self.app, name) if name else "")
+        self.update(text)
+
+
+class KieBadge(Static):
+    """Left of the Gemini badge, when Kie (the paid relay) is configured: what it cost today against its daily
+    budget ("Kie 0.42/1.00 $"), in the warning color from 80 %, the error color once reached. Read again every
+    second; hidden when Kie is off."""
+
+    def on_mount(self) -> None:
+        self.draw()
+        self.set_interval(1, self.draw)
+
+    def draw(self) -> None:
+        from job_watch.llm import kie_configured
+        self.display = kie_configured()
+        if not self.display:
+            return
+        spent, budget = quota.kie_today()["usd"], config.KIE_DAILY_BUDGET_USD
+        name = quota_tone(spent, budget)
+        text = Text("Kie ", style=tone(self.app, "foreground-muted", "dim"))
+        text.append(f"{spent:.2f}/{budget:.2f} $", style=tone(self.app, name) if name else "")
         self.update(text)
 
 
@@ -142,6 +164,7 @@ class TabScreen(Screen):
         footer.call_later(footer.recompose)          # in the footer's own context (its compose binds data)
         self.query_one(TaskBar).draw()
         self.query_one(GeminiBadge).draw()
+        self.query_one(KieBadge).draw()
 
     def body(self) -> ComposeResult:
         yield from ()

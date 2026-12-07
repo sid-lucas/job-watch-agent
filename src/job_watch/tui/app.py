@@ -64,6 +64,7 @@ class JobWatchApp(App):
     TabBar { height: 1; margin: 0 1; }
     .tab-spacer { width: 1fr; }
     #gemini-badge { width: auto; padding: 0 1; }
+    #kie-badge { width: auto; padding: 0 1; }
     QuotasScreen { align: center middle; }
     AddCompanyScreen { align: center middle; }
     #add-box { width: 76; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; padding: 1 2; background: $surface; border: round $accent; }

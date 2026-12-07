@@ -74,6 +74,13 @@ class CollectSettings(BaseModel):
         return [word.strip() for word in value]
 
 
+class KieSettings(BaseModel):
+    """Kie, the paid relay used once every free Gemini model is out for the run: the most spent per day, in
+    USD (0: Kie off)."""
+    model_config = ConfigDict(extra="forbid")
+    daily_budget_usd: float = Field(default=0, ge=0)
+
+
 class MatchLabelSettings(BaseModel):
     """The label of a matched offer (matching/labels.py): the match percent from which it is Apply, and the
     share of must requirements (soft skills apart) left unknown above which it is Check."""
@@ -105,6 +112,7 @@ class UserConfig(BaseModel):
     min_score: int
     max_display: int = Field(ge=1)
     collect: CollectSettings = CollectSettings()
+    kie: KieSettings = KieSettings()
     profile: str
     kept_domains: list
     rss_feeds: list = []
