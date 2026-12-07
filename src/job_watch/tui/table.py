@@ -60,6 +60,44 @@ def match_cell(app: App, match: float | None, blocking: list[str], musts: int | 
     return Text(shown, style=tone(app, color) if color else "", justify="right")
 
 
+def label_cell(app: App, name: str | None) -> Text:
+    """The Label column of the Offers tab: the label in the color of the theme, "-" when not matched yet."""
+    if name is None:
+        return Text("-", style=tone(app, "foreground-muted", "dim"))
+    color = match_tone(name)
+    return Text(name, style=tone(app, color) if color else "")
+
+
+def percent_cell(app: App, match: float | None, blocking: list[str], musts: int | None = None,
+                 excluded: list[str] | None = None, redo: bool = False) -> Text:
+    """The Match column of the Offers tab, next to the label: "84%", "(2 req.)" (too few must requirements:
+    the percent is no score), "-" (not matched, or Not eligible: no percent); then "!" for a blocking gap
+    and "↻" when the match must be done again (requirements or profile changed)."""
+    if match is None or excluded:
+        cell = Text("-", style=tone(app, "foreground-muted", "dim"))
+    elif labels.few_requirements(musts):
+        cell = Text(f"({musts} req.)")
+    else:
+        cell = Text(f"{match:.0f}%")
+    if blocking and match is not None and not excluded:
+        cell.append(" !", style=tone(app, "warning"))
+    if redo:
+        cell.append(" ↻", style=tone(app, "accent"))
+    cell.justify = "right"
+    return cell
+
+
+class Tailed(Text):
+    """A text cell ending with a mark (e.g. the documents of an offer after its title) that stays in sight
+    when the text is cut: the text before it is cut instead."""
+
+    def __init__(self, text: str | Text, tail: Text, style: str = ""):
+        super().__init__(style=style, no_wrap=True)
+        self.append_text(text) if isinstance(text, Text) else self.append(text)
+        self.head = len(self.plain)
+        self.append_text(tail)
+
+
 def spinner_cell(app: App, tick: int) -> Text:
     """One frame of the loading indicator, in the accent color of the theme."""
     return Text(SPINNER[tick % len(SPINNER)], style=tone(app, "accent"), justify="right")
@@ -92,6 +130,12 @@ def text_widths(available: int, fixed: list[int], wanted: list[int], padding: in
 def cut(text: str | Text, width: int) -> Text:
     """Plain text (or styled Text) cut to width cells, with "…" when longer (the full text is for the
     detail screen)."""
+    if isinstance(text, Tailed) and text.cell_len > width:
+        head, tail = text[:text.head], text[text.head:]
+        head.truncate(max(1, width - tail.cell_len), overflow="ellipsis")
+        head.append_text(tail)
+        head.no_wrap = True
+        return head
     cell = text.copy() if isinstance(text, Text) else Text(text)
     cell.no_wrap = True
     cell.truncate(width, overflow="ellipsis")
@@ -102,6 +146,14 @@ class Column(NamedTuple):
     label: str
     widest: int = 0         # a text column (str or Text cells), cut with "…" at this width; 0: shown in full
     width: int = 0          # a column shown in full: at least this wide (cells that change while it shows)
+    mark: int = 0           # a text column of Tailed cells: room kept for the mark at their end (it may come later)
+
+
+def text_len(cell, mark: int) -> int:
+    """The width a text cell wants: a Tailed cell, its text and at least mark cells for its mark."""
+    if isinstance(cell, Tailed):
+        return cell_len(cell.plain[:cell.head]) + max(mark, cell_len(cell.plain[cell.head:]))
+    return cell_len(str(cell)) + mark
 
 
 class OfferTable(DataTable):
@@ -118,6 +170,11 @@ class OfferTable(DataTable):
         self.showing_narrow = False             # the narrow rows are shown (a narrow terminal)
         self.full_widths = False                # text columns at their widest from the start (a growing list)
         self.followed_y = 0.0                   # the scroll the table set last (another one: the user scrolled)
+        self.headers: dict[str, str] = {}       # column -> header shown in its place (e.g. "Score ▾", the sort)
+
+    def header(self, index: int) -> str:
+        label = self.spec[index].label
+        return self.headers.get(label, label)
 
     def show(self, rows: list[tuple], keys: list[str], narrow_rows: list[tuple] | None = None) -> None:
         self.rows_data, self.keys, self.narrow_rows = list(rows), list(keys), narrow_rows
@@ -185,10 +242,11 @@ class OfferTable(DataTable):
         texts = [i for i, column in enumerate(self.spec) if column.widest]
         others = [i for i, column in enumerate(self.spec) if not column.widest]
         wanted = [self.spec[i].widest if self.full_widths else
-                  min(self.spec[i].widest, max([cell_len(self.spec[i].label), *(cell_len(str(r[i])) for r in self.rows_data)]))
+                  min(self.spec[i].widest, max([cell_len(self.header(i)),
+                                                *(text_len(r[i], self.spec[i].mark) for r in self.rows_data)]))
                   for i in texts]
         for rows in (self.rows_data, self.narrow_rows) if self.narrow_rows is not None else (self.rows_data,):
-            fixed = [max([cell_len(self.spec[i].label), self.spec[i].width, *(r[i].cell_len for r in rows)])
+            fixed = [max([cell_len(self.header(i)), self.spec[i].width, *(r[i].cell_len for r in rows)])
                      for i in others]
             widths = text_widths(self.available(), fixed, wanted, 2 * self.cell_padding) if self.available() \
                 else list(wanted)
@@ -197,7 +255,7 @@ class OfferTable(DataTable):
         self.showing_narrow = rows is self.narrow_rows
         width = dict(zip(texts, widths)) | dict(zip(others, fixed))
         for i, column in enumerate(self.spec):
-            self.add_column(column.label, width=width[i], key=column.label)
+            self.add_column(self.header(i), width=width[i], key=column.label)
         for row, key in zip(rows, self.keys):
             self.add_row(*(cut(cell, width[i]) if i in texts else cell for i, cell in enumerate(row)), key=key)
         self.followed_y = scrolled[1]

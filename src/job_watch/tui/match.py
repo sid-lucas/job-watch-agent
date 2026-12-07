@@ -1,6 +1,7 @@
 """The Match tab: the offers waiting to be matched (score of at least MIN_SCORE, not matched yet), best
-score first, compared with the profile (local models only); stopped after the current offer on request,
-or at once (the match in progress not written; its requirements are kept once read).
+score first, compared with the profile (local models only); with R, once confirmed, the matches to redo
+instead (↻ in the Offers tab: their requirements or the profile changed since). Stopped after the current
+offer on request, or at once (the match in progress not written; its requirements are kept once read).
 Its lines and results hold personal data: shown here only, never written to the run journal.
 """
 import time
@@ -10,7 +11,8 @@ from textual.binding import Binding
 from textual.widgets import Static
 
 from job_watch import checks, config, report
-from job_watch.matching.run import OfferRun, match_with_profile, waiting_offers
+from job_watch.matching.run import OfferRun, match_with_profile, offers_to_redo, waiting_offers
+from job_watch.tui.confirm import ConfirmScreen
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
 from job_watch.tui.table import Column, OfferTable, match_cell, spinner_cell
 
@@ -51,13 +53,14 @@ def result_cells(app, run: OfferRun) -> tuple:
 class MatchScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "match", "match", MATCH_COLUMNS, "offer"
     GEMINI_CHAIN = "REQUIREMENTS_CHAIN"         # the requirements of the ads (the comparison is local)
-    START_ACTIONS = ("match",)
-    BINDINGS = [Binding("r", "match", "Run"), Binding("x", "stop", "Stop after this offer"),
-                Binding("x", "stop_now", "Stop now")]
+    START_ACTIONS = ("match", "match_redo")
+    BINDINGS = [Binding("r", "match", "Run"), Binding("R", "match_redo", "Run, redo"),
+                Binding("x", "stop", "Stop after this offer"), Binding("x", "stop_now", "Stop now")]
 
     def __init__(self):
         super().__init__()
         self.waiting: list[dict] = []           # offers waiting to be matched, best score first
+        self.redo: list[dict] = []              # matched offers to match again (↻), best score first
         self.without_text = 0                   # kept offers not matched that have no ad text
         self.runs: list[OfferRun] = []          # finished offers, in the order they finished
         self.stage = ""
@@ -71,7 +74,23 @@ class MatchScreen(RunScreen):
         return checks.reason("match", self.app.setup)       # Ollama and the models of MATCH_CHAIN
 
     def nothing_to_do(self) -> str:
-        return "" if self.waiting else f"All offers with score >= {config.MIN_SCORE} are matched."
+        return "" if self.waiting or self.redo else f"All offers with score >= {config.MIN_SCORE} are matched."
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        """r greyed without an offer waiting, R without a match to redo (each its own reason)."""
+        found = super().check_action(action, parameters)
+        if found and ((action == "match" and not self.waiting) or (action == "match_redo" and not self.redo)):
+            return None
+        return found
+
+    def key_reason(self, key: str) -> str:
+        if self.app.task or self.reason():
+            return super().key_reason(key)
+        if key == "r" and not self.waiting:
+            return f"No offer waiting to be matched; [R] matches again the {len(self.redo)} to redo."
+        if key == "R" and not self.redo:
+            return "No match to redo: the requirements and the profile are those they were matched on."
+        return ""
 
     def on_screen_resume(self) -> None:
         self.show_what()                        # a collect may have added offers
@@ -85,6 +104,24 @@ class MatchScreen(RunScreen):
             return
         offers = list(self.waiting)
         self.start(len(offers), f"Matching {len(offers)} offers...", lambda: self.worker(offers))
+
+    def action_match_redo(self) -> None:
+        """R: the matches to redo done again, once confirmed (their requirements may be read again with Gemini)."""
+        if self.app.task:
+            return
+        self.show_what()
+        if not self.redo:
+            return
+        offers = list(self.redo)
+
+        def start(yes: bool) -> None:
+            if yes and not self.app.task:
+                self.start(len(offers), f"Matching {len(offers)} offers again...", lambda: self.worker(offers))
+        self.app.push_screen(ConfirmScreen(
+            f"Match {len(offers)} {'offer' if len(offers) == 1 else 'offers'} again?",
+            "Their requirements or your profile changed since they were matched. Each one is compared again on "
+            "the local model (slow); requirements whose instructions changed are read again, which spends "
+            "Gemini quota."), start)
 
     def worker(self, offers: list[dict]) -> None:
         call = self.app.call_from_thread
@@ -157,9 +194,14 @@ class MatchScreen(RunScreen):
     def show_what(self) -> None:
         """The offers waiting to be matched, read again (after a run, and each time the tab is shown)."""
         self.waiting, self.without_text = waiting_offers()
+        self.redo = offers_to_redo()
         count = len(self.waiting)
         line = f"{count} {'offer' if count == 1 else 'offers'} waiting to be matched (score >= {config.MIN_SCORE})"
         if self.without_text:
             line += f"; {self.without_text} without ad text cannot be matched"
-        self.query_one("#run-what", Static).update(Text(
-            f"{line}\n[r] Match them, best score first, against your profile (local models only)"))
+        line += "\n[r] Match them, best score first, against your profile (local models only)"
+        if self.redo:
+            redo = len(self.redo)
+            line += (f"\n{redo} {'match' if redo == 1 else 'matches'} to redo (↻): requirements or profile changed "
+                     "since\n[R] Match them again")
+        self.query_one("#run-what", Static).update(Text(line))

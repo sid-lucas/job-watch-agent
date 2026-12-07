@@ -332,3 +332,18 @@ def _check_footer(screen) -> list[tuple[str, bool]]:
         assert "^" not in text and "⏎" not in text and "escape" not in text, text
     assert keys[-1] == ("[CTRL+P] Settings", False)                             # the palette, at the right
     return keys
+
+
+async def _set_filter(pilot, app, **values) -> None:
+    """[f] in the Offers tab, the filter set to these values (the others by default), applied with Enter."""
+    from job_watch.tui.filters import FilterScreen
+    from job_watch.tui.offer_view import OfferFilter
+    await pilot.press("f")
+    await pilot.pause()
+    assert isinstance(app.screen, FilterScreen)
+    app.screen.show(OfferFilter(**values))
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+EVERY_STATUS = ["new", "seen", "dismissed", "closed"]

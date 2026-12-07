@@ -1,18 +1,23 @@
-"""The Offers tab: the table of the kept offers (best match first), the preview of the selected one,
-the selection for Generate (Space), hide / restore (h), the filter (f), and the detail (Enter)."""
+"""The Offers tab: the table of the kept offers (by label, best match first), the preview of the selected one,
+the selection for Generate (Space), hide / restore (h), the search (/), the filter (f, tui/filters.py), the
+sort (o, or a click on a column header) and the detail (Enter). The filter, the sort and the preview are
+kept between launches (tui/offer_view.py); the search is not."""
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import DataTable, Static
+from textual.widgets import DataTable, Input, Static
 
 from job_watch import config
-from job_watch.tui.data import (VIEWS, OfferRow, Preview, docs_words, few_requirements, few_words, in_view, local_words,
-                                no_ad_words, offer_row, offer_rows, preview, showing_line, toggle_dismissed)
+from job_watch.tui.data import (OfferRow, Preview, docs_words, few_requirements, few_words, local_words, no_ad_words,
+                                offer_row, offer_rows, preview, toggle_hidden)
 from job_watch.tui.detail import DetailScreen
-from job_watch.tui.format import when
-from job_watch.tui.table import (SPINNER, SPINNER_CELL_SECONDS, Column, OfferTable, link_text, match_cell,
-                                 spinner_cell, tone)
+from job_watch.tui.filters import FilterScreen
+from job_watch.tui.format import age, when
+from job_watch.tui.offer_view import (COLUMN_SORTS, LABEL_CHOICES, SORTS, load_view, passes, row_label, save_view,
+                                      searched, sorted_rows, summary)
+from job_watch.tui.table import (SPINNER, SPINNER_CELL_SECONDS, Column, OfferTable, Tailed, label_cell, link_text,
+                                 match_cell, percent_cell, spinner_cell, tone)
 from job_watch.tui.tabs import TabScreen
 
 
@@ -84,23 +89,41 @@ class OffersTable(OfferTable):
     BINDINGS = [Binding("enter", "select_cursor", "Open")]
 
 
+class SearchInput(Input):
+    """The search above the table ([/]): Esc clears it, then goes back to the table; Enter or down goes back
+    to the table, the search kept."""
+    BINDINGS = [Binding("escape", "leave(True)", "Clear search"), Binding("down", "leave(False)", "Table", show=False)]
+
+    def action_leave(self, clear: bool) -> None:
+        if clear and self.value:
+            self.value = ""
+        else:
+            self.screen.query_one("#offers", OfferTable).focus()
+
+
 class OffersScreen(TabScreen):
     TAB = "offers"
-    COLUMNS = [Column(" "), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
-               Column("Title", config.TUI_TITLE_WIDTH), Column("Docs"), Column("Source"), Column("First seen")]
+    COLUMNS = [Column(" "), Column("Label"), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
+               Column("Title", config.TUI_TITLE_WIDTH, mark=2), Column("Age")]
     BINDINGS = [Binding("enter", "open_detail", "Open", show=True), Binding("space", "select", "Select"),
-                Binding("h", "dismiss", "Hide/restore"), Binding("l", "open_link", "Open link"),
-                Binding("f", "filter", "Filter"), Binding("p", "preview", "Preview")]
+                Binding("h", "hide", "Hide/restore"), Binding("l", "open_link", "Open link"),
+                # / and o are written on the line above the table (and in the [?] panel): a footer short
+                # enough for 120 columns
+                Binding("slash", "search", "Search", show=False), Binding("f", "filter", "Filter"),
+                Binding("o", "sort", "Sort", show=False), Binding("p", "preview", "Preview")]
 
     def __init__(self):
         super().__init__()
-        self.preview_shown: bool | None = None      # None: by the width; True / False: chosen with p
+        self.view = load_view()                     # the filter, the sort and the preview, kept between launches
         self.shown: Preview | None = None           # the offer of the preview
         self.rows: dict[int, OfferRow] = {}         # every row read last (the shown and the filtered out)
         self.turning: set[int] = set()              # the offers an action ran on (their rows read again at its end)
-        self.view = "active"                        # the filter: active (new and seen), dismissed, closed, all
+        self.query_text = ""                        # the search ([/]), not kept
 
     def body(self) -> ComposeResult:
+        with Horizontal(id="offers-bar"):
+            yield SearchInput(placeholder="[/] Search a title, a company, a place", id="search", compact=True)
+            yield Static(id="view-line")
         yield Static(id="count")
         with Horizontal(id="offers-row"):
             yield OffersTable(self.COLUMNS, id="offers")
@@ -125,7 +148,12 @@ class OffersScreen(TabScreen):
         self.tick += 1
         table = self.query_one("#offers", OfferTable)
         for offer_id, column in self.app.working.items():           # one cell each: never the table
-            if str(offer_id) in table.keys:
+            if str(offer_id) not in table.keys:
+                continue
+            if column == "Docs":                    # the documents: the mark after the title turns
+                table.set_cell(str(offer_id), "Title", Tailed(self.rows[offer_id].title,
+                                                              Text(" ") + spinner_cell(self.app, self.tick)))
+            else:
                 table.set_cell(str(offer_id), column, spinner_cell(self.app, self.tick))
         self.show_working()
 
@@ -152,11 +180,12 @@ class OffersScreen(TabScreen):
     def place_preview(self) -> None:
         """40 % of the width from PREVIEW_MIN_WIDTH columns, hidden below; p shows or hides it."""
         wide = self.size.width >= config.TUI_PREVIEW_MIN_WIDTH
-        self.query_one("#preview").display = wide if self.preview_shown is None else self.preview_shown
+        self.query_one("#preview").display = wide if self.view.preview is None else self.view.preview
 
     def action_preview(self) -> None:
         shown = self.query_one("#preview").display
-        self.preview_shown = not shown
+        self.view.preview = not shown
+        save_view(self.view)
         self.place_preview()
         self.show_preview()
 
@@ -203,20 +232,51 @@ class OffersScreen(TabScreen):
         self.show_count()
         table.move_cursor(row=min(table.cursor_row + 1, table.row_count - 1))
 
-    def action_dismiss(self) -> None:
+    def action_hide(self) -> None:
         """h: hide the selected offer (status "dismissed"), or restore it; the selection stays at the same place."""
         if self.selected() is None:
             return
         offer_id = self.selected()
-        status = toggle_dismissed(offer_id)
-        self.notify("Hidden from the active offers ([f] Filter to see them)." if status == "dismissed"
+        status = toggle_hidden(offer_id)
+        self.notify("Hidden ([f] Filter, Status Hidden, shows the hidden offers)." if status == "dismissed"
                     else "Restored.", timeout=3, markup=False)
         self.refresh_row(offer_id)                  # its row only, unless it leaves the view
 
+    def action_search(self) -> None:
+        """/: the search above the table (the table follows as you type)."""
+        self.query_one("#search", SearchInput).focus()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self.query_text = event.value
+        self.draw()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.query_one("#offers", OfferTable).focus()
+
     def action_filter(self) -> None:
-        """f: active (new and seen) -> dismissed -> closed -> all."""
-        names = [name for name, _ in VIEWS]
-        self.view = names[(names.index(self.view) + 1) % len(names)]
+        """f: the filter, on top of the tab; applied with Enter, kept between launches. The table is drawn
+        again once, when the tab is shown again (on_screen_resume, after this callback)."""
+        def chosen(found) -> None:
+            if found is not None:
+                self.view.filter = found
+                save_view(self.view)
+        self.app.push_screen(FilterScreen(self.view.filter, [row.company for row in self.rows.values()]), chosen)
+
+    def action_sort(self) -> None:
+        """o: the next order (label, match, score, company, age), each its usual way."""
+        following = SORTS[(SORTS.index(self.view.sort) + 1) % len(SORTS)] if self.view.sort in SORTS else SORTS[0]
+        self.sort_by(following, False)
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        """A click on a column header: sorted by that column; clicked again, the other way."""
+        event.stop()
+        sort = COLUMN_SORTS.get(str(event.column_key.value))
+        if sort:
+            self.sort_by(sort, not self.view.reverse if sort == self.view.sort else False)
+
+    def sort_by(self, sort: str, reverse: bool) -> None:
+        self.view.sort, self.view.reverse = sort, reverse
+        save_view(self.view)
         self.draw()
 
     def action_open_link(self) -> None:
@@ -235,55 +295,74 @@ class OffersScreen(TabScreen):
         mark.append("●" if row.status == "new" else " ", style=tone(self.app, "accent"))
         return mark
 
-    def cells(self, row: OfferRow, relative_only: bool) -> tuple:
-        """The cells of one row ("local 35": the score comes from a local model, provisional); a dismissed or closed offer greyed (shown by the filter)."""
+    def cells(self, row: OfferRow) -> tuple:
+        """The cells of one row: its label in its color, its match percent ("!" blocking gap, "↻" to redo),
+        its score ("local 35": from a local model, provisional), a ✓ after the title when a CV or a letter
+        is written, its age; a hidden or closed offer greyed (shown by the filter)."""
         muted = tone(self.app, "foreground-muted", "dim")
         grey = muted if row.status in ("dismissed", "closed") else ""
-        match = (Text("-", style=muted, justify="right") if grey
-                 else match_cell(self.app, row.match, row.blocking, row.musts, row.excluded))
+        label = Text(row.label or "-", style=grey) if grey else label_cell(self.app, row.label)
+        match = (Text("-" if row.match is None or row.excluded else f"{row.match:.0f}%", style=grey, justify="right")
+                 if grey else percent_cell(self.app, row.match, row.blocking, row.musts, row.excluded, row.redo))
         score = Text("local " if row.local else "", style=grey or tone(self.app, "warning"), justify="right")
         score.append(str(row.score), style=grey or tone(self.app, "foreground"))
-        return (self.mark(row), match, score, Text(row.company, style=grey),
-                Text(row.title, style=grey), Text(row.docs, style=grey or tone(self.app, "success")),
-                Text(row.source, style=grey), Text(when(row.fetched, relative_only=relative_only), style=grey))
+        docs = Text(" ✓", style=grey or tone(self.app, "success")) if row.docs else Text("")
+        return (self.mark(row), label, match, score, Text(row.company, style=grey), Tailed(row.title, docs, style=grey),
+                Text(age(row.fetched), style=grey, justify="right"))
+
+    def visible(self, row: OfferRow) -> bool:
+        """Shown by the filter and the search."""
+        return passes(self.view.filter, row) and searched(self.query_text, row)
 
     def refresh_row(self, offer_id: int) -> None:
-        """One offer read again: its cells changed in place; the whole table only when it enters or leaves
-        the view (or is no longer shown)."""
+        """One offer read again: its cells changed in place (its place kept, even if the sort would move it);
+        the whole table only when it enters or leaves the view (or is no longer shown)."""
         row = offer_row(offer_id)
         table = self.query_one("#offers", OfferTable)
-        if row is None or (row.status in dict(VIEWS)[self.view]) != (str(offer_id) in table.keys):
+        if row is None or self.visible(row) != (str(offer_id) in table.keys):
             self.draw()
             return
         if str(offer_id) not in table.keys:
             return
         self.rows[offer_id] = row
-        table.update_row(str(offer_id), self.cells(row, False), self.cells(row, True))
+        table.update_row(str(offer_id), self.cells(row))
         self.show_count()
         if self.selected() == offer_id:
             self.show_preview()
 
     def show_count(self) -> None:
-        """The line above the table, from the rows read last (no read of the databases)."""
-        rows = [row for row in self.rows.values() if row.status in dict(VIEWS)[self.view]]
-        matched = sum(row.match is not None for row in rows)
-        dismissed = sum(row.status == "dismissed" for row in self.rows.values())
-        closed = sum(row.status == "closed" for row in self.rows.values())
-        selection = self.app.selection
-        selected = f" · {len(selection)} selected" if selection else ""
-        self.query_one("#count", Static).update(Text(               # one line, cut in a narrow terminal
-            showing_line(len(rows), matched, self.view, dismissed, closed) + selected, no_wrap=True, overflow="ellipsis"))
+        """The lines above the table, from the rows read last (no read of the databases): the filter and the
+        sort, then how many offers are shown, out of every one kept, by label."""
+        arrow = "▴" if self.view.reverse else "▾"
+        self.query_one("#view-line", Static).update(Text(
+            f"Filter: {summary(self.view.filter)} [f] · Sort: {self.view.sort} {arrow} [o]", no_wrap=True,
+            overflow="ellipsis"))
+        table = self.query_one("#offers", OfferTable)
+        shown = [self.rows[int(key)] for key in table.keys if int(key) in self.rows]
+        parts = [f"{len(shown)} of {len(self.rows)} {'offer' if len(self.rows) == 1 else 'offers'}"]
+        for name in LABEL_CHOICES:
+            count = sum(row_label(row) == name for row in shown)
+            if count:
+                parts.append(f"{count} {name}")
+        for count, words in ((sum(row.status == "new" for row in shown), "new"),
+                             (sum(row.redo for row in shown), "↻ to redo"),
+                             (len(self.app.selection), "selected")):
+            if count:
+                parts.append(f"{count} {words}")
+        self.query_one("#count", Static).update(Text(" · ".join(parts), no_wrap=True, overflow="ellipsis"))
 
     def draw(self) -> None:
         """Fill the table, in one rendering (no intermediate position shown): when the list changes (the
-        filter, the tab shown again, a row entering or leaving the view, a theme change). In a narrow
-        terminal, First seen shows the relative date only."""
+        filter, the search, the sort, the tab shown again, a row entering or leaving the view, a theme change).
+        The sorted column has an arrow in its header (▴: the other way)."""
         every = offer_rows()
         self.rows = {row.id: row for row in every}
-        rows = in_view(every, self.view)
+        rows = sorted_rows([row for row in every if self.visible(row)], self.view.sort, self.view.reverse)
+        table = self.query_one("#offers", OfferTable)
+        sorted_column = next((column for column, sort in COLUMN_SORTS.items() if sort == self.view.sort), "")
+        table.headers = {sorted_column: f"{sorted_column} {'▴' if self.view.reverse else '▾'}"}
         with self.app.batch_update():
-            self.query_one("#offers", OfferTable).show([self.cells(r, False) for r in rows], [str(r.id) for r in rows],
-                                                       narrow_rows=[self.cells(r, True) for r in rows])
+            table.show([self.cells(r) for r in rows], [str(r.id) for r in rows])
             self.show_count()
             self.place_preview()
             self.show_preview()

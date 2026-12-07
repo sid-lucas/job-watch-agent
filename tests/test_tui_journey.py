@@ -95,7 +95,7 @@ def test_the_whole_journey_home_collect_match_offers_generate(monkeypatch, tmp_p
             await pilot.press("2")                                               # Offers: matched, then ticked
             await pilot.pause()
             offers = app.screen.query_one("#offers")
-            assert offers.row_count == 1 and _row(offers, 0)[1:5] == ["Apply 100%", "70", "Bank", "Python Engineer"]
+            assert offers.row_count == 1 and _row(offers, 0)[1:6] == ["Apply", "100%", "70", "Bank", "Python Engineer"]
             await pilot.press("space")
             await pilot.pause()
             assert len(app.selection) == 1
@@ -111,7 +111,7 @@ def test_the_whole_journey_home_collect_match_offers_generate(monkeypatch, tmp_p
 
             await pilot.press("2")                                               # Offers: the documents
             await pilot.pause()
-            assert _row(app.screen.query_one("#offers"), 0)[5] == "CV · L"
+            assert _row(app.screen.query_one("#offers"), 0)[5] == "Python Engineer ✓"
 
             await pilot.press("1")                                               # Home: the best match
             await pilot.pause()

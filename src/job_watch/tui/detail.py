@@ -23,7 +23,7 @@ from job_watch import checks, report, stopping
 from job_watch.tui.ad_clean import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
                                 few_requirements, few_words, local_words, mark_seen, no_ad_words, match_offer, offer_detail,
-                                offer_steps, read_ad_again, score_offer, toggle_dismissed)
+                                offer_steps, read_ad_again, score_offer, toggle_hidden)
 from job_watch.tui.format import key_label, when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
@@ -49,7 +49,7 @@ class DetailScreen(TabScreen):
     BINDINGS = [*(Binding(key, f"act('{action}')", label, group=DOCS if action in ("cv", "letter", "both") else None)
                   for action, key, label in ACTIONS),
                 Binding("x", "cancel", "Cancel"), Binding("l", "open_link", "Open link"),
-                Binding("h", "dismiss", "Hide/restore"), Binding("d", "open_folder", "Docs folder"),
+                Binding("h", "hide", "Hide/restore"), Binding("d", "open_folder", "Docs folder"),
                 Binding("escape", "app.close", "Back")]
 
     def __init__(self, offer_id: int):
@@ -72,7 +72,7 @@ class DetailScreen(TabScreen):
             yield Static(id="detail-ad", classes="detail-section")
 
     def on_mount(self) -> None:
-        mark_seen(self.offer_id)                    # opened: no longer new (a dismissed offer stays dismissed)
+        mark_seen(self.offer_id)                    # opened: no longer new (a hidden offer stays hidden)
         self.set_interval(SPINNER_SECONDS, self.spin)
         self.draw()
         self.query_one("#detail-body").focus()
@@ -265,9 +265,10 @@ class DetailScreen(TabScreen):
                 text.append(f" ({why})", style=muted)
         return text
 
-    def action_dismiss(self) -> None:
-        status = toggle_dismissed(self.offer_id)
-        self.notify("Hidden from the active offers." if status == "dismissed" else "Restored.", timeout=3)
+    def action_hide(self) -> None:
+        status = toggle_hidden(self.offer_id)
+        self.notify("Hidden ([f] Filter in Offers shows the hidden offers)." if status == "dismissed" else "Restored.", timeout=3,
+                    markup=False)
         self.draw()
 
     def action_open_folder(self) -> None:

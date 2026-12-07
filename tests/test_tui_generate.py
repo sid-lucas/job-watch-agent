@@ -88,8 +88,8 @@ def test_generate_turns_the_row_in_offers_and_stops_after_the_current_offer(data
             for _ in range(4):
                 await pilot.pause(0.15)
                 offers = app.screen.query_one("#offers")
-                row = next(i for i in range(offers.row_count) if str(offers.get_row_at(i)[4]) == "Job [b]")
-                frames.add(str(offers.get_row_at(row)[5]))                       # the Docs column turns
+                row = next(i for i in range(offers.row_count) if str(offers.get_row_at(i)[5]).startswith("Job [b]"))
+                frames.add(str(offers.get_row_at(row)[5])[-1])                   # the mark after the title turns
             assert frames <= set(SPINNER) and len(frames) > 1
             await pilot.press("5")
             await pilot.press("x")                                               # stop after the current offer

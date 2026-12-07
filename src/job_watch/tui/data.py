@@ -1,7 +1,7 @@
 """What the terminal app shows, read from the databases (read only, no model call).
 
 The offers come from offers.db (public data); the match percent and what the user did with each offer
-(its status: new, seen, dismissed) from data/personal/matching.db, read and written by
+(its status: new, seen, dismissed: shown "Hidden") from data/personal/matching.db, read and written by
 matching/store.py, which checks MATCH_CHAIN first: the app shows personal data locally only.
 """
 from pydantic import BaseModel
@@ -12,7 +12,7 @@ from job_watch.application.document import Generated, generated_for
 from job_watch.application.run import Generation, What, generate
 from job_watch.matching import labels
 from job_watch.matching.requirements import stored_requirements
-from job_watch.matching.run import match_with_profile, stored_matching
+from job_watch.matching.run import match_with_profile, redo_checker, stored_matching
 from job_watch.offers.ad_text import AdFetch, fetch_ad
 from job_watch.offers.provisional import local_model
 from job_watch.offers.rescore import score_one
@@ -30,6 +30,7 @@ class OfferRow(BaseModel):
     source: str
     score: int
     fetched: str
+    location: str = ""
     match: float | None = None      # match percent, None when not matched yet
     blocking: list[str] = []        # blocking gaps of the matching
     excluded: list[str] = []        # conditions of the ad the profile fails: Not eligible
@@ -37,6 +38,7 @@ class OfferRow(BaseModel):
     status: str = "new"             # new (never opened), seen, dismissed, closed
     docs: str = ""                  # documents already generated: "CV · L", "CV", "L", ""
     local: str = ""                 # local model it was judged by, until Gemini does (offers/provisional.py)
+    redo: bool = False              # its match must be done again: requirements or profile changed (↻)
 
     @property
     def label(self) -> str | None:
@@ -62,11 +64,16 @@ def offer_rows(min_score: int | None = None) -> list[OfferRow]:
     requirements last: their percent is no score), the offers not matched last; equal matches by
     score, then the most recently first seen."""
     min_score = config.MIN_SCORE if min_score is None else min_score
-    matched, done, kept = scores(), statuses(), storage.kept_offers(min_score=min_score)
-    rows = [_row(o, matched, done, generated) for o, generated in zip(kept, generated_for(kept))]
-    rows.sort(key=lambda r: (r.match is None, labels.rank(r.label) if r.label else 0, few_requirements(r.musts),
-                             -(r.match or 0)))                                          # stable
+    matched, done, kept, to_redo = scores(), statuses(), storage.kept_offers(min_score=min_score), redo_checker()
+    rows = [_row(o, matched, done, generated, to_redo) for o, generated in zip(kept, generated_for(kept))]
+    rows.sort(key=lambda r: (r.match is None, *label_order(r)))                       # stable
     return rows
+
+
+def label_order(row: OfferRow) -> tuple:
+    """The order of the matched offers in the table: by label, then (in Check, the offers matched on too
+    few must requirements last) the best match first."""
+    return labels.rank(row.label) if row.label else 0, few_requirements(row.musts), -(row.match or 0)
 
 
 few_requirements = labels.few_requirements
@@ -83,13 +90,14 @@ def must_count(offer: dict) -> int | None:
     return None if found is None else sum(r.kind == "must" for r in found)
 
 
-def _row(offer: dict, matched: dict, done: dict, generated: Generated) -> OfferRow:
+def _row(offer: dict, matched: dict, done: dict, generated: Generated, to_redo) -> OfferRow:
     match, blocking, excluded = matched.get((offer["company"], offer["key"]), (None, [], []))
     musts = must_count(offer) if match is not None else None
     return OfferRow(id=offer["id"], title=offer["title"], company=offer["company"], source=offer.get("source") or "",
-                    score=offer["score"], fetched=(offer.get("fetched") or "")[:10], match=match, blocking=blocking,
-                    excluded=excluded, musts=musts, status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated),
-                    local=local_model(offer))
+                    score=offer["score"], fetched=(offer.get("fetched") or "")[:10], location=offer.get("location") or "",
+                    match=match, blocking=blocking, excluded=excluded, musts=musts,
+                    status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated),
+                    local=local_model(offer), redo=match is not None and to_redo(offer))
 
 
 def offer_row(offer_id: int) -> OfferRow | None:
@@ -99,7 +107,7 @@ def offer_row(offer_id: int) -> OfferRow | None:
     if (offer is None or offer.get("status") != "new" or offer.get("score") is None
             or offer["score"] < config.MIN_SCORE):
         return None
-    return _row(offer, scores(), statuses(), generated_for([offer])[0])
+    return _row(offer, scores(), statuses(), generated_for([offer])[0], redo_checker())
 
 
 def docs_mark(generated: Generated) -> str:
@@ -126,15 +134,8 @@ def home_numbers() -> HomeNumbers:
                        links_checked=meta("links_fully_checked"))
 
 
-# The views of the offers table, changed with f: (name, statuses shown)
+# The statuses of the active offers (the others: dismissed, shown "Hidden", and closed)
 ACTIVE = ("new", "seen")
-VIEWS = (("active", ACTIVE), ("dismissed", ("dismissed",)), ("closed", ("closed",)),
-         ("all", ("new", "seen", "dismissed", "closed")))
-
-
-def in_view(rows: list[OfferRow], view: str) -> list[OfferRow]:
-    shown = dict(VIEWS)[view]
-    return [row for row in rows if row.status in shown]
 
 
 def set_offer_status(offer_id: int, status: str) -> None:
@@ -149,29 +150,16 @@ def offer_status(offer_id: int) -> str:
 
 
 def mark_seen(offer_id: int) -> None:
-    """The detail of a new offer was opened: seen (a dismissed offer stays dismissed)."""
+    """The detail of a new offer was opened: seen (a hidden offer stays hidden)."""
     if offer_status(offer_id) == "new":
         set_offer_status(offer_id, "seen")
 
 
-def toggle_dismissed(offer_id: int) -> str:
-    """Dismiss an offer, or restore a dismissed one (as seen); its new status."""
+def toggle_hidden(offer_id: int) -> str:
+    """Hide an offer (status "dismissed"), or restore a hidden one (as seen); its new status."""
     status = "seen" if offer_status(offer_id) == "dismissed" else "dismissed"
     set_offer_status(offer_id, status)
     return status
-
-
-def showing_line(shown: int, matched: int, view: str = "active", dismissed: int = 0, closed: int = 0) -> str:
-    """What the offers table shows: the offers kept with a score of at least MIN_SCORE in the view of
-    the filter, out of every offer stored (the others are hidden: rejected by the criteria, below the
-    score, not scored, or dismissed or closed in the active view)."""
-    hidden = max(0, storage.summary()["total"] - shown)
-    offers = "offer" if shown == 1 else "offers"
-    kind = {"active": "", "dismissed": "dismissed ", "closed": "closed ", "all": ""}[view]
-    why = "".join(f", {n} {word}" for n, word in ((dismissed, "dismissed"), (closed, "closed"))
-                  if view == "active" and n)
-    return (f"Showing {shown} {kind}{offers} with score >= {config.MIN_SCORE} ({hidden} hidden{why}) — "
-            f"{matched} matched, by label then best match; ! = blocking gap · f: {view}")
 
 
 VERDICTS = ("covered", "partial", "missing", "unknown")

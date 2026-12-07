@@ -13,31 +13,41 @@ from job_watch.tui import generate as tui_generate
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import tone
 from job_watch.tui.table import SPINNER
-from tests.tui_helpers import _offer, active_tab, _match, LONG_LINK, _matched, _actions
+from tests.tui_helpers import EVERY_STATUS, _offer, _set_filter, active_tab, _match, LONG_LINK, _matched, _actions
 
 
-def test_offers_says_what_it_shows_and_how_many_are_hidden(databases, monkeypatch):
-    """5 offers stored: 3 shown (kept, score >= 20), 2 hidden (one below the score, one rejected)."""
+def test_offers_says_its_filter_its_sort_and_what_it_shows_by_label(databases, monkeypatch):
+    """5 offers stored: 3 kept with a score of at least 20 (b Apply, c Check, a not matched)."""
     async def run():
         app = JobWatchApp()
         async with app.run_test(size=(160, 30)) as pilot:
             await pilot.press("2")
             await pilot.pause()
-            line = str(app.screen.query_one("#count").render())
-            assert line == ("Showing 3 offers with score >= 20 (2 hidden) — 2 matched, by label then best match; "
-                            "! = blocking gap · f: active")
+            assert str(app.screen.query_one("#view-line").render()) == "Filter: default [f] · Sort: label ▾ [o]"
+            assert str(app.screen.query_one("#count").render()) == "3 of 3 offers · 1 Apply · 1 Check · 1 Not matched · 3 new"
             monkeypatch.setattr(config, "MIN_SCORE", 45)
             await pilot.press("1", "2")                                          # read again when shown
             await pilot.pause()
-            assert str(app.screen.query_one("#count").render()).startswith(
-                "Showing 1 offer with score >= 45 (4 hidden) — 0 matched")
+            assert str(app.screen.query_one("#count").render()) == "1 of 1 offer · 1 Not matched · 1 new"
     asyncio.run(run())
 
 
-def test_the_showing_line_with_no_database(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
-    assert data.showing_line(0, 0).startswith("Showing 0 offers with score >= ")
-    assert "(0 hidden)" in data.showing_line(0, 0) and not (tmp_path / "none.db").exists()
+def test_the_label_column_is_colored_and_the_match_column_marks_gaps_and_matches_to_redo(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            assert [str(c.label) for c in table.ordered_columns] == [" ", "Label ▾", "Match", "Score", "Company",
+                                                                     "Title", "Age"]
+            rows = [[str(cell) for cell in table.get_row_at(i)[1:3]] for i in range(table.row_count)]
+            assert rows == [["Apply", "80%"], ["Check", "60% !"], ["-", "-"]]
+            assert table.get_row_at(0)[1].style == tone(app, "success") and table.get_row_at(1)[1].style == tone(app, "warning")
+            app.screen.rows = {}
+            row = next(r for r in data.offer_rows() if r.title == "Job [b]").model_copy(update={"redo": True})
+            assert str(app.screen.cells(row)[2]) == "80% ↻"
+    asyncio.run(run())
 
 
 def test_offers_preview_at_the_right_from_110_columns_and_p_shows_or_hides_it(databases, monkeypatch):
@@ -87,6 +97,8 @@ def test_offers_preview_follows_the_selection_with_the_offer_in_full(monkeypatch
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.press("2")
             await pilot.pause()
+            assert app.screen.query_one("#offers").row_count == 1                # Not eligible: out of the default filter
+            await _set_filter(pilot, app, labels=["Not eligible", "Not matched"])
             text = str(app.screen.query_one("#preview-text").render())
             assert text.startswith(long_title + "\nBank · Geneva · career_site\nNew: not opened yet\n"
                                    "No CV or letter yet\nFirst seen 30 Nov 2026")                   # in full
@@ -189,7 +201,7 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
     monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
 
     def marks(table):
-        return [(str(table.get_row_at(i)[0]).strip(), str(table.get_row_at(i)[4])) for i in range(table.row_count)]
+        return [(str(table.get_row_at(i)[0]).strip(), str(table.get_row_at(i)[5])) for i in range(table.row_count)]
 
     async def run():
         app = JobWatchApp()
@@ -205,28 +217,24 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
             await pilot.press("escape")
             await pilot.pause()
             assert marks(table)[0] == ("", "Job [b]")
-            await pilot.press("down", "h")                                       # dismiss c
+            await pilot.press("down", "h")                                       # hide c
             await pilot.pause()
-            assert marks(table) == [("", "Job [b]"), ("●", "Job [a]")]          # hidden from the active view
+            assert marks(table) == [("", "Job [b]"), ("●", "Job [a]")]          # gone from the default filter
             assert table.cursor_row == 1 and app._notifications
-            line = str(offers.query_one("#count").render())
-            assert line.startswith("Showing 2 offers with score >= 20 (3 hidden, 1 dismissed)") and line.endswith("f: active")
-            await pilot.press("f")                                               # the dismissed ones
-            await pilot.pause()
-            assert marks(table) == [("", "Job [c]")]                             # dismissed: no longer new
-            assert str(table.get_row_at(0)[1]) == "-"                            # greyed, no match colors
+            assert str(offers.query_one("#count").render()) == "2 of 3 offers · 1 Apply · 1 Not matched · 1 new"
+            await _set_filter(pilot, app, statuses=["dismissed"])                # the hidden ones
+            assert marks(table) == [("", "Job [c]")]                             # hidden: no longer new
+            assert str(table.get_row_at(0)[1]) == "Check" and table.get_row_at(0)[1].style == tone(
+                app, "foreground-muted", "dim")                                  # greyed, no label colors
             assert "Hidden ([h] Hide/restore)" in str(offers.query_one("#preview-text").render())
-            assert str(offers.query_one("#count").render()).startswith("Showing 1 dismissed offer")
-            await pilot.press("f")                                               # the closed ones: none
-            await pilot.pause()
+            assert str(offers.query_one("#view-line").render()).startswith("Filter: Hidden [f]")
+            await _set_filter(pilot, app, statuses=["closed"])                   # the closed ones: none
             assert marks(table) == []
-            await pilot.press("f")                                               # all
-            await pilot.pause()
+            await _set_filter(pilot, app, statuses=EVERY_STATUS)                 # all
             assert [m[1] for m in marks(table)] == ["Job [b]", "Job [c]", "Job [a]"]
             await pilot.press("down", "h")                                       # restore c: seen
             await pilot.pause()
-            await pilot.press("f")                                               # active again
-            await pilot.pause()
+            await _set_filter(pilot, app)                                        # the default again
             assert marks(table) == [("", "Job [b]"), ("", "Job [c]"), ("●", "Job [a]")]
             await pilot.press("1")
             await pilot.pause()
@@ -235,7 +243,7 @@ def test_statuses_new_seen_dismissed_with_the_filter(databases, monkeypatch):
     asyncio.run(run())
 
 
-def test_dismiss_from_the_detail_and_an_opened_dismissed_offer_stays_dismissed(databases):
+def test_hide_from_the_detail_and_an_opened_hidden_offer_stays_hidden(databases):
     from job_watch.tui import data as tui_data
 
     async def run():
@@ -270,9 +278,9 @@ def test_the_documents_generated_for_an_offer_in_the_table_the_preview_and_the_d
             await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
-            docs = {str(table.get_row_at(i)[4]): str(table.get_row_at(i)[5]) for i in range(table.row_count)}
-            assert docs == {"Job [b]": "", "Job [c]": "CV · L", "Job [a]": ""}
-            assert table.get_row_at(1)[5].style == tone(app, "success")
+            titles = [str(table.get_row_at(i)[5]) for i in range(table.row_count)]
+            assert titles == ["Job [b]", "Job [c] ✓", "Job [a]"]                 # a ✓ after the title
+            assert table.get_row_at(1)[5].spans[-1].style == tone(app, "success")
             await pilot.press("down")
             await pilot.pause()
             assert "\nCV and letter generated\n" in str(app.screen.query_one("#preview-text").render())
@@ -487,7 +495,7 @@ def test_space_ticks_offers_for_generate_in_memory_only(databases, monkeypatch):
             await pilot.press("space")                                           # b ticked, then the next row
             await pilot.pause()
             assert mark(table, 0) == "✓●" and table.cursor_row == 1 and len(app.selection) == 1
-            assert str(offers.query_one("#count").render()).endswith("f: active · 1 selected")
+            assert str(offers.query_one("#count").render()).endswith("3 new · 1 selected")
             await pilot.press("space")                                           # c ticked too
             await pilot.press("up")
             await pilot.pause()
@@ -531,7 +539,7 @@ def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(
     conn.close()
 
     def row_of(table, title):
-        return next(i for i in range(table.row_count) if str(table.get_row_at(i)[4]) == title)
+        return next(i for i in range(table.row_count) if str(table.get_row_at(i)[5]) == title)
 
     async def run():
         app = JobWatchApp()
@@ -548,7 +556,7 @@ def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(
             for _ in range(5):
                 await pilot.pause(0.1)
                 row = row_of(table, "Job [a]")
-                frames.add(str(table.get_row_at(row)[1]))                        # the Match column
+                frames.add(str(table.get_row_at(row)[2]))                        # the Match column
             assert frames <= set(SPINNER) and len(frames) > 1                    # it turns, in place of "-"
             state = str(offers.query_one("#preview-working").render())
             assert any(state == f"Match: {frame} running…" for frame in SPINNER)  # the preview: its state line
@@ -556,12 +564,12 @@ def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(
             await pilot.press("space")                                           # still ticked meanwhile
             await pilot.pause(0.2)
             row = row_of(table, "Job [a]")
-            assert str(table.get_row_at(row)[0]).startswith("✓") and str(table.get_row_at(row)[1]) in SPINNER
+            assert str(table.get_row_at(row)[0]).startswith("✓") and str(table.get_row_at(row)[2]) in SPINNER
             release.set()
             await app.workers.wait_for_complete()
             await pilot.pause()
             row = row_of(table, "Job [a]")
-            assert str(table.get_row_at(row)[1]) == "Apply 70%" and app.working == {}  # read again: its percent
+            assert [str(c) for c in table.get_row_at(row)[1:3]] == ["Apply", "70%"] and app.working == {}  # read again
     asyncio.run(run())
 
 
@@ -598,7 +606,7 @@ def test_a_turning_row_never_moves_the_scroll_the_cursor_or_the_rows(databases, 
                 await pilot.pause(0.15)
                 assert table.cursor_row == 32 and table.row_count == rows
             assert len(builds) == built                                          # never built again
-            assert str(table.get_row_at(60)[5]) in SPINNER                       # the Docs cell turns
+            assert str(table.get_row_at(60)[5])[-1] in SPINNER                   # the mark after the title turns
             table.scroll_to(y=20, animate=False)
             await pilot.pause()
             app.working.clear()
@@ -641,17 +649,16 @@ def test_space_and_one_row_changes_never_build_the_table_again(databases, monkey
             assert len(builds) == built and table.scroll_y == 12                 # no rebuild, no scroll
             assert str(table.get_row_at(30)[0]) == "✓●" and table.cursor_row == 31 and table.row_count == rows
             assert str(offers.query_one("#count").render()).endswith("· 1 selected")
-            await pilot.press("f", "f", "f")                                     # the view "all": a rebuild, once
-            await pilot.pause()
-            assert len(builds) == built + 3 and batches                          # in one rendering each
+            await _set_filter(pilot, app, statuses=EVERY_STATUS)                 # every status: a rebuild, once
+            assert len(builds) == built + 1 and batches                          # in one rendering
             built = len(builds)
-            await pilot.press("h")                                               # dismissed, still in "all"
+            await pilot.press("h")                                               # hidden, still shown
             await pilot.pause()
-            assert len(builds) == built and str(table.get_row_at(31)[1]) == "-"  # its row in place, greyed
-            await pilot.press("f")                                               # active
-            await pilot.pause()
+            assert len(builds) == built and table.get_row_at(31)[1].style == tone(
+                app, "foreground-muted", "dim")                                  # its row in place, greyed
+            await _set_filter(pilot, app)                                        # the default filter
             built, rows = len(builds), table.row_count
-            await pilot.press("h")                                               # dismissed: it leaves the view
+            await pilot.press("h")                                               # hidden: it leaves the view
             await pilot.pause()
             assert len(builds) == built + 1 and table.row_count == rows - 1
     asyncio.run(run())
@@ -721,8 +728,9 @@ def test_too_few_requirements_said_everywhere_and_the_page_read_again_from_the_d
             await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
-            assert [(str(table.get_row_at(i)[1]), str(table.get_row_at(i)[4])) for i in range(2)] == \
-                [("Check 60%", "Job [c]"), ("Check (1 req.)", "Job [b]")]   # after the other Check offers
+            assert [tuple(str(cell) for cell in table.get_row_at(i)[1:6:2]) for i in range(2)] == \
+                [("Check", "30", "Job [c]"), ("Check", "40", "Job [b]")]     # after the other Check offers
+            assert str(table.get_row_at(1)[2]) == "(1 req.)"
             await pilot.press("down")
             await pilot.pause()
             assert ("Only 1 must requirement in the ad: the percent is not a score (detail: [a] Read ad again)"
@@ -792,7 +800,7 @@ def test_an_offer_judged_by_a_local_model_is_marked_in_the_list_and_the_detail(d
             await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
-            scores = {row.company: str(app.screen.cells(row, False)[2]) for row in app.screen.rows.values()}
+            scores = {row.company: str(app.screen.cells(row)[3]) for row in app.screen.rows.values()}
             assert scores["Lab"] == "local 95" and not scores["Bank"].startswith("local")
             row = next(i for i, key in enumerate(table.keys) if app.screen.rows[int(key)].company == "Lab")
             assert any("local 95" in str(cell) for cell in table.get_row_at(row))
@@ -802,3 +810,117 @@ def test_an_offer_judged_by_a_local_model_is_marked_in_the_list_and_the_detail(d
             assert "local: judged by gemma4:12b, provisional until Gemini judges it again" in \
                 str(app.screen.query_one("#detail-scores").render())
     asyncio.run(run())
+
+
+def _titles(table) -> list[str]:
+    return [str(table.get_row_at(i)[5]) for i in range(table.row_count)]
+
+
+def test_o_and_a_click_on_a_header_sort_the_table_and_the_sort_is_kept(databases):
+    """b (Apply, score 40), c (Check, 30, first seen last), a (not matched, 50)."""
+    from textual.widgets import DataTable
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            assert _titles(table) == ["Job [b]", "Job [c]", "Job [a]"]
+            await pilot.press("o")                                               # match: not matched last
+            await pilot.pause()
+            assert _titles(table) == ["Job [b]", "Job [c]", "Job [a]"]
+            assert str(offers.query_one("#view-line").render()).endswith("Sort: match ▾ [o]")
+            await pilot.press("o")                                               # score
+            await pilot.pause()
+            assert _titles(table) == ["Job [a]", "Job [b]", "Job [c]"]
+            assert [str(c.label) for c in table.ordered_columns][2:4] == ["Match", "Score ▾"]
+            for _ in range(2):                                                   # a click on Age, then again
+                table.post_message(DataTable.HeaderSelected(table, table.ordered_columns[6].key, 6,
+                                                            table.ordered_columns[6].label))
+                await pilot.pause()
+            assert _titles(table) == ["Job [a]", "Job [b]", "Job [c]"]          # oldest first
+            assert str(table.ordered_columns[6].label) == "Age ▴"
+    asyncio.run(run())
+
+    async def again():
+        app = JobWatchApp()                                                      # a new launch: the same sort
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            assert str(app.screen.query_one("#view-line").render()).endswith("Sort: age ▴ [o]")
+    asyncio.run(again())
+
+
+def test_slash_searches_as_you_type_and_esc_clears_then_goes_back_to_the_table(databases):
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            await pilot.press("slash")
+            await pilot.pause()
+            assert offers.focused.id == "search"
+            await pilot.press(*"WATCH h")                                       # letters go to the search, h too
+            await pilot.pause()
+            assert _titles(table) == [] and offers.query_one("#search").value == "WATCH h"
+            await pilot.press("backspace", "backspace")
+            await pilot.pause()
+            assert _titles(table) == ["Job [c]"]                                 # the company, without case
+            assert str(offers.query_one("#count").render()).startswith("1 of 3 offers · 1 Check")
+            await pilot.press("enter")                                           # back to the table, the search kept
+            await pilot.pause()
+            assert offers.focused is table and _titles(table) == ["Job [c]"]
+            await pilot.press("slash", "escape")                                 # cleared
+            await pilot.pause()
+            assert offers.query_one("#search").value == "" and len(_titles(table)) == 3 and offers.focused.id == "search"
+            await pilot.press("escape")                                          # then back to the table
+            await pilot.pause()
+            assert offers.focused is table and app.screen is offers
+    asyncio.run(run())
+
+
+def test_the_filter_window_applies_with_enter_resets_with_r_cancels_with_esc_and_is_kept(databases):
+    from job_watch.tui.filters import FilterScreen
+    from job_watch.tui.offer_view import OfferFilter
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            await pilot.press("f")
+            await pilot.pause()
+            assert isinstance(app.screen, FilterScreen) and app.screen.focused.id == "label-0"
+            await pilot.press("space")                                           # Apply unticked
+            await pilot.press("escape")                                          # cancelled
+            await pilot.pause()
+            assert app.screen is offers and len(_titles(table)) == 3
+            await pilot.press("f", "space", "enter")                             # applied
+            await pilot.pause()
+            assert _titles(table) == ["Job [c]", "Job [a]"]
+            assert str(offers.query_one("#view-line").render()).startswith("Filter: Long shot, Check, Not matched [f]")
+            await pilot.press("f")
+            await pilot.pause()
+            assert app.screen.chosen().labels == ["Long shot", "Check", "Not matched"]     # opened as it is
+            app.screen.query_one("#company").value = "Watch"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert _titles(table) == ["Job [c]"]
+            await pilot.press("p")                                               # the preview, chosen by hand
+            await pilot.pause()
+    asyncio.run(run())
+
+    async def again():
+        app = JobWatchApp()                                                      # a new launch: the same filter
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers, table = app.screen, app.screen.query_one("#offers")
+            assert _titles(table) == ["Job [c]"] and offers.query_one("#preview").display
+            await pilot.press("f", "r", "enter")                                 # reset to the default
+            await pilot.pause()
+            assert len(_titles(table)) == 3 and offers.view.filter == OfferFilter()
+    asyncio.run(again())

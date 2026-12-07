@@ -217,3 +217,76 @@ def test_the_match_tab_says_too_few_requirements_as_the_offers_tab():
     app = JobWatchApp()
     assert str(result_cells(app, run(1))[0]) == "Check (1 req.)"
     assert str(result_cells(app, run(3))[0]) == "Apply 100%"
+
+
+def test_a_match_to_redo_after_a_profile_change_is_marked_and_r_redoes_it_once_confirmed(monkeypatch, tmp_path):
+    """a matched by the real path with fake models; the profile changes: its match is to redo (↻ in Offers,
+    counted in Match); R asks first, n does nothing, y matches it again, and nothing is left to redo."""
+    from job_watch.matching.run import offers_to_redo, redo_checker
+    from job_watch.tui import data as tui_data
+    from job_watch.tui.confirm import ConfirmScreen
+    from tests.tui_helpers import _matched
+    _matched(monkeypatch, tmp_path)
+    assert offers_to_redo() == [] and not any(row.redo for row in tui_data.offer_rows())
+    profile = tmp_path / "profile.md"
+    profile.write_text(config.PROFILE_PATH.read_text(encoding="utf-8") + "\n- Rust (Projet)\n", encoding="utf-8")
+    monkeypatch.setattr(config, "PROFILE_PATH", profile)
+    assert [o["key"] for o in offers_to_redo()] == ["a"]
+    assert [row.title for row in tui_data.offer_rows() if row.redo] == ["Job [a]"]
+    monkeypatch.setattr(config, "PROFILE_PATH", tmp_path / "missing.md")
+    assert redo_checker()({"company": "Bank", "key": "a"}) is False             # no profile: nothing marked
+    monkeypatch.setattr(config, "PROFILE_PATH", profile)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            offers = app.screen
+            assert str(offers.query_one("#offers").get_row_at(0)[2]) == "100% ↻"
+            assert "1 ↻ to redo" in str(offers.query_one("#count").render())
+            screen = await _match(app, pilot)
+            assert str(screen.query_one("#run-what").render()).splitlines()[2:] == [
+                "1 match to redo (↻): requirements or profile changed since", "[R] Match them again"]
+            assert screen.check_action("match_redo", ()) is True
+            await pilot.press("R")
+            await pilot.pause()
+            assert isinstance(app.screen, ConfirmScreen)
+            assert str(app.screen.query_one("#confirm-question").render()) == "Match 1 offer again?"
+            await pilot.press("n")
+            await pilot.pause()
+            assert app.screen is screen and not screen.running
+            await pilot.press("R", "y")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert [str(c) for c in screen.query_one("#run-results").get_row_at(0)][:3] == ["Apply 100%", "Bank", "Job [a]"]
+            assert screen.redo == [] and screen.check_action("match_redo", ()) is None
+            await pilot.press("R")
+            await pilot.pause()
+            assert list(app._notifications)[-1].message == "All offers with score >= 20 are matched."
+    asyncio.run(run())
+
+
+def test_r_and_shift_r_are_greyed_each_with_its_own_reason(databases, monkeypatch):
+    """Nothing waiting but one match to redo: r says to use R; one waiting and none to redo: R says why."""
+    redo = [storage.kept_offers()[0]]
+    monkeypatch.setattr(tui_match, "waiting_offers", lambda: ([], 0))
+    monkeypatch.setattr(tui_match, "offers_to_redo", lambda: redo)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(140, 30)) as pilot:
+            screen = await _match(app, pilot)
+            assert screen.check_action("match", ()) is None and screen.check_action("match_redo", ()) is True
+            await pilot.press("r")
+            await pilot.pause()
+            assert list(app._notifications)[-1].message == "No offer waiting to be matched; [R] matches again the 1 to redo."
+            monkeypatch.setattr(tui_match, "waiting_offers", lambda: (redo, 0))
+            monkeypatch.setattr(tui_match, "offers_to_redo", lambda: [])
+            await pilot.press("1", "4")
+            await pilot.pause()
+            assert screen.check_action("match", ()) is True and screen.check_action("match_redo", ()) is None
+            await pilot.press("R")
+            await pilot.pause()
+            assert list(app._notifications)[-1].message.startswith("No match to redo: the requirements and the profile")
+    asyncio.run(run())

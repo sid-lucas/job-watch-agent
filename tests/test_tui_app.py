@@ -3,7 +3,7 @@ by hand), one long task at a time, the Gemini badge, and one format for every ke
 import asyncio
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,7 +19,7 @@ from job_watch.tui import collect as tui_collect
 from job_watch.tui import match as tui_match
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import tone
-from job_watch.tui.format import when
+from job_watch.tui.format import age, when
 from job_watch.tui.table import SPINNER
 from tests.tui_helpers import (
     _offer, _all_themes, active_tab, _fake_match, _match, _collect, _fake_graph, has_color, _actions,
@@ -89,9 +89,10 @@ def test_the_app_shows_home_then_the_offers_tab_keyboard_only(databases):
             await pilot.press("2")
             await pilot.pause()
             table = app.screen.query_one("#offers")
-            assert table.row_count == 3 and [str(c).strip() for c in table.get_row_at(0)][:5] == ["●", "Apply 80%", "40", "Bank", "Job [b]"]
-            assert str(table.get_row_at(1)[1]) == "Check 60%"                   # blocking gap: Check
-            assert str(table.get_row_at(1)[7]) == "28 Nov 2026 · " + when("2026-11-28").split(" · ")[1]
+            assert table.row_count == 3 and [str(c).strip() for c in table.get_row_at(0)][:6] == [
+                "●", "Apply", "80%", "40", "Bank", "Job [b]"]
+            assert [str(c) for c in table.get_row_at(1)[1:3]] == ["Check", "60% !"]      # blocking gap: Check
+            assert str(table.get_row_at(1)[6]) == age("2026-11-28")
             await pilot.press("1")
             await pilot.pause()
             assert app.screen.query("#numbers")
@@ -230,35 +231,26 @@ def test_long_company_and_title_are_cut_and_every_column_stays_visible(databases
             await pilot.press("2")
             await pilot.pause()
             screen, table = app.screen, app.screen.query_one("#offers")
-            assert [str(c.label) for c in table.columns.values()] == [" ", "Match", "Score", "Company", "Title", "Docs", "Source",
-                                                                     "First seen"]
+            assert [str(c.label) for c in table.columns.values()] == [" ", "Label ▾", "Match", "Score", "Company",
+                                                                     "Title", "Age"]
             widths = [c.width for c in table.columns.values()]
             assert sum(widths) + 2 * table.cell_padding * len(widths) <= table.available()
-            assert widths[3] <= 20 and widths[4] <= 45
-            assert widths[7] == max(len(str(table.get_row_at(i)[7])) for i in range(table.row_count))  # whole dates
+            assert widths[4] <= 20 and widths[5] <= 45
+            assert widths[6] == max(len("Age"), *(len(str(table.get_row_at(i)[6])) for i in range(table.row_count)))  # whole ages
             row = [str(c) for c in table.get_row_at(table.get_row_index("6"))]
-            assert row[3].endswith("…") and len(row[3]) == widths[3] and "Very"[:widths[3] - 1] in row[3]
-            assert row[4].endswith("…") and len(row[4]) == widths[4]
+            assert row[4].endswith("…") and len(row[4]) == widths[4] and "Very"[:widths[4] - 1] in row[4]
+            assert row[5].endswith("…") and len(row[5]) == widths[5]
             if width == 160:
-                assert widths[3:5] == [20, 45]
+                assert widths[4:6] == [20, 45]
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("width, relative", [(160, False), (120, False), (90, True), (70, True)])
-def test_first_seen_is_relative_only_in_a_narrow_terminal(databases, width, relative):
-    storage.save_offers([_offer("long", "Very Long Company Name Holding SA", 45, "2026-11-30")
-                         | {"title": "Senior Security Engineer, Cloud and Platform Protection [x] (80-100%)"}])
-
-    async def run():
-        app = JobWatchApp()
-        async with app.run_test(size=(width, 30)) as pilot:
-            await pilot.press("2")
-            await pilot.pause()
-            table = app.screen.query_one("#offers")
-            seen = str(table.get_row_at(table.get_row_index("6"))[7])
-            assert seen == when("2026-11-30", relative_only=relative)
-            assert (" · " in seen) is not relative
-    asyncio.run(run())
+@pytest.mark.parametrize("days, text", [(-2, "today"), (0, "today"), (1, "1d"), (13, "13d"), (14, "2w"), (59, "8w"),
+                                        (60, "2mo"), (364, "12mo"), (365, "1y"), (800, "2y")])
+def test_the_age_of_an_offer_in_at_most_5_characters(days, text):
+    today = date(2026, 12, 7)
+    assert age((today - timedelta(days=days)).isoformat(), today=today) == text and len(text) <= 5
+    assert age("") == age("not a date") == "-"
 
 
 def test_main_py_and_job_watch_without_command_open_the_terminal_app(monkeypatch):

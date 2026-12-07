@@ -10,7 +10,7 @@ from job_watch.tui import collect as tui_collect
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import tone
 from job_watch.tui.table import SPINNER
-from tests.tui_helpers import _offer, _match, _collect, _fake_graph, _fake_links
+from tests.tui_helpers import _offer, _match, _collect, _fake_graph, _fake_links, _set_filter
 
 
 async def _sources(screen, pilot, rss: bool = True, sites: bool = True) -> None:
@@ -489,8 +489,9 @@ def test_collect_c_checks_every_link_and_the_closed_view_shows_them(databases, m
             await pilot.pause()
             numbers = str(app.screen.query_one("#numbers").render())
             assert "1 closed" in numbers and "Links last fully checked" in numbers and "never" not in numbers
-            await pilot.press("2", "f", "f")                                     # the closed view
+            await pilot.press("2")
             await pilot.pause()
+            await _set_filter(pilot, app, statuses=["closed"])                   # the closed offers
             table = app.screen.query_one("#offers")
             assert table.row_count == 1
             assert "Closed: no longer online (HTTP 404)" in str(app.screen.query_one("#preview-text").render())

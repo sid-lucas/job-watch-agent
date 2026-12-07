@@ -7,7 +7,6 @@ Colors come from the active Textual theme only (CSS variables, or the same varia
 rich text of the screens, drawn again when the theme changes). The theme is chosen in the command
 palette (Ctrl+P, "Settings" in the footer) and kept in config.UI_SETTINGS_PATH.
 """
-import json
 from functools import partial
 from pathlib import Path
 
@@ -26,29 +25,18 @@ from job_watch.tui.generate import GenerateScreen
 from job_watch.tui.match import MatchScreen
 from job_watch.tui.table import match_cell
 from job_watch.tui.tabs import TABS
+from job_watch.tui.ui_settings import read_ui, save_ui
 
 
 def saved_theme(available: set[str]) -> str:
     """The theme kept in the UI settings, or the default one when missing, unreadable or unknown."""
-    try:
-        name = json.loads(config.UI_SETTINGS_PATH.read_text(encoding="utf-8")).get("theme")
-    except (OSError, ValueError, AttributeError):
-        name = None
-    return name if name in available else config.UI_THEME_DEFAULT
+    name = read_ui().get("theme")
+    return name if isinstance(name, str) and name in available else config.UI_THEME_DEFAULT
 
 
 def save_theme(name: str) -> None:
-    """Keep the theme for the next launch (only display settings in this file, nothing personal)."""
-    try:
-        settings = json.loads(config.UI_SETTINGS_PATH.read_text(encoding="utf-8"))
-        settings = settings if isinstance(settings, dict) else {}
-    except (OSError, ValueError):
-        settings = {}
-    if settings.get("theme") == name:
-        return
-    settings["theme"] = name
-    config.UI_SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    config.UI_SETTINGS_PATH.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    """Keep the theme for the next launch."""
+    save_ui("theme", name)
 
 
 class JobWatchApp(App):
@@ -89,7 +77,10 @@ class JobWatchApp(App):
     TabLabel.tab.-active { color: $accent; text-style: bold underline; }
     #home-body { height: 1fr; }
     #numbers { height: auto; margin: 1 2; padding: 1 2; background: $surface; border: round $accent 40%; }
-    #count { height: 1; margin: 1 2 0 2; color: $foreground-muted; }
+    #offers-bar { height: 1; margin: 0 2; }
+    #search { width: 1fr; height: 1; }
+    #view-line { width: auto; margin-left: 2; color: $foreground-muted; }
+    #count { height: 1; margin: 0 2; color: $foreground-muted; }
     #offers-row { height: 1fr; margin: 0 2; }
     #offers { height: 1fr; width: 1fr; background: $surface; border: round $accent 40%; }
     #preview { width: 40%; height: 1fr; margin-left: 1; padding: 0 1; background: $surface;
@@ -117,6 +108,15 @@ class JobWatchApp(App):
     #choose-sources { height: 1; margin-bottom: 1; }
     #choose-sources Checkbox { width: auto; height: 1; margin-right: 2; }
     ConfirmScreen { align: center middle; }
+    FilterScreen { align: center middle; }
+    #filter-box { width: 96; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; padding: 1 2;
+                  background: $surface; border: round $accent; }
+    .filter-line { height: auto; margin-top: 1; }
+    .filter-line Checkbox { width: auto; height: 1; margin-right: 2; }
+    .filter-line Select { width: 24; }
+    .filter-name { width: 12; }
+    .filter-next { margin-left: 4; }
+    #filter-help { margin-top: 1; color: $foreground-muted; }
     #confirm-box { width: 64; max-width: 100%; height: auto; padding: 1 2; background: $surface; border: round $accent; }
     #confirm-detail { margin-top: 1; }
     #confirm-help { margin-top: 1; color: $foreground-muted; }

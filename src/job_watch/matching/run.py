@@ -42,6 +42,36 @@ def waiting_offers() -> tuple[list[dict], int]:
     return with_text, len(todo) - len(with_text)
 
 
+def redo_checker() -> Callable[[dict], bool]:
+    """A test of whether the stored match of an offer must be done again: its stored requirements or the
+    profile are no longer the ones its answers were given on (compare.unusable). The profile and the
+    stored matches are read once here (no call); without a readable profile nothing is marked."""
+    from job_watch.matching.compare import unusable
+    from job_watch.matching.requirements import stored_requirements
+    from job_watch.matching.store import all_stored
+    try:
+        profile = read_profile()
+    except SystemExit:                          # no profile, or a cloud model in MATCH_CHAIN
+        return lambda offer: False
+    stored = {(match["company"], match["key"]): match for match in all_stored()}
+
+    def to_redo(offer: dict) -> bool:
+        match = stored.get((offer["company"], offer["key"]))
+        if match is None or match["score"] is None:
+            return False
+        requirements = stored_requirements(offer)
+        return bool(requirements) and bool(unusable(match, requirements, profile))
+    return to_redo
+
+
+def offers_to_redo() -> list[dict]:
+    """The kept offers with a score of at least MIN_SCORE whose stored match must be done again
+    (redo_checker), with ad text, best score first."""
+    to_redo = redo_checker()
+    return [o for o in storage.kept_offers(min_score=config.MIN_SCORE)
+            if (o.get("description") or "").strip() and to_redo(o)]
+
+
 def match_one(offer: dict, profile: str | None, refresh: bool = False,
               log: Callable[[str], None] | None = None,
               on_requirements: Callable[[OfferRun], None] | None = None) -> OfferRun:

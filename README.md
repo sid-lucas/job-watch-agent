@@ -65,7 +65,7 @@ A former `user_config.toml` is split into these two files by `job-watch init` (a
 job-watch
 ```
 
-A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown at the bottom of the screen, `[?]` explains them, `[CTRL+P]` opens the settings. The same letter does the same thing everywhere: `[r]` runs the task of the tab, `[x]` stops it, `[h]` hides an offer. Companies to follow are added in Collect with `[n]`.
+A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown at the bottom of the screen, `[?]` explains them, `[CTRL+P]` opens the settings. The same letter does the same thing everywhere: `[r]` runs the task of the tab, `[x]` stops it, `[h]` hides an offer. Companies to follow are added in Collect with `[n]`. In Offers, `[/]` searches, `[f]` filters (Not eligible, hidden and closed offers are left out by default), `[o]` sorts; the filter and the sort are kept between launches. An offer marked `↻` has a match made on another profile or other requirements: `[R]` in Match does it again.
 
 Every step is also available from the command line: `job-watch --help`.
 

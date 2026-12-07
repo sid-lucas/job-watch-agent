@@ -48,3 +48,19 @@ def when(iso: str | None, today: date | None = None, relative_only: bool = False
     if days < 0:
         return text
     return _ago(days) if relative_only else f"{text} · {_ago(days)}"
+
+
+def age(iso: str | None, today: date | None = None) -> str:
+    """How long ago, in at most 5 characters (the Age column): "today", "3d", "2w", "5mo", "1y"; "-" when
+    missing or unreadable; a date in the future (clock or source error) counts as today."""
+    try:
+        day = datetime.fromisoformat((iso or "")[:10]).date()
+    except ValueError:
+        return "-"
+    days = ((today or date.today()) - day).days
+    if days <= 0:
+        return "today"
+    for size, unit, limit in ((1, "d", 14), (7, "w", 60), (30, "mo", 365)):
+        if days < limit:
+            return f"{days // size}{unit}"
+    return f"{days // 365}y"
