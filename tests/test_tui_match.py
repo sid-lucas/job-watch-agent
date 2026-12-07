@@ -8,7 +8,7 @@ from job_watch.tui import match as tui_match
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import tone
 from job_watch.tui.table import SPINNER
-from tests.tui_helpers import _offer, _fake_match, _match, _rows, _count_builds
+from tests.tui_helpers import GATE_SECONDS, _offer, _fake_match, _frames, _match, _rows, _count_builds, _wait_until
 
 
 def test_match_counts_the_offers_waiting_and_greys_m_when_all_are_matched(databases, monkeypatch):
@@ -74,7 +74,7 @@ def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
 
     def gate(index):
         holding.set()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + GATE_SECONDS
         while not app.screen.stop_requested.is_set() and time.monotonic() < deadline:
             time.sleep(0.01)
     monkeypatch.setattr(tui_match, "match_with_profile", _fake_match(gate))
@@ -84,18 +84,14 @@ def test_match_keys_are_greyed_during_a_run_and_s_stops_after_the_current_offer(
         async with app.run_test(size=(120, 30)) as pilot:
             screen = await _match(app, pilot)
             await pilot.press("r")
-            while not holding.is_set():
-                await pilot.pause(0.01)
+            assert await _wait_until(pilot, holding.is_set)
             assert screen.running and screen.check_action("match", ()) is None
             table = screen.query_one("#run-results")
             first = [str(c) for c in table.get_row_at(0)]
             assert table.keys[0] == "current" and first[1:3] == ["Bank", "Job [a]"]      # the offer being matched
             assert first[0] in SPINNER and first[4] == "reading the requirements..."
             assert table.get_row_at(0)[0].style == tone(app, "accent")
-            frames = set()
-            for _ in range(5):
-                await pilot.pause(0.1)
-                frames.add(str(table.get_row_at(0)[0]))
+            frames = await _frames(pilot, lambda: str(table.get_row_at(0)[0]))
             assert len(frames) > 1 and frames <= set(SPINNER)                    # it turns
             assert screen.check_action("stop", ()) is True
             await pilot.press("x")
@@ -169,7 +165,7 @@ def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypat
         done = []
         for index, offer in enumerate(chosen):
             on_start(index, offer)
-            gates[index].wait(10)
+            gates[index].wait(GATE_SECONDS)
             run = OfferRun(offer=offer, status="no_text")
             on_done(index, run)
             done.append(run)
@@ -183,14 +179,13 @@ def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypat
             screen = await _match(app, pilot)
             table = screen.query_one("#run-results")
             await pilot.press("r")
-            await pilot.pause(0.2)
-            assert _rows(table)[0][1] == "Job [m0]" and table.fixed_rows == 1
+            assert await _wait_until(pilot, lambda: table.row_count and _rows(table)[0][1] == "Job [m0]")
+            assert table.fixed_rows == 1
             built, shown = len(builds), []
             for index in range(4):
                 gates[index].set()
-                await pilot.pause(0.2)
+                assert await _wait_until(pilot, lambda: _rows(table)[0][1] == f"Job [m{index + 1}]")   # the next one
                 now = _rows(table)
-                assert now[0][1] == f"Job [m{index + 1}]"                   # the next one, at the top
                 assert now[1:len(shown) + 1] == shown and now[len(shown) + 1][1] == f"Job [m{index}]"
                 shown = now[1:]
             assert len(builds) == built                                      # never rebuilt meanwhile

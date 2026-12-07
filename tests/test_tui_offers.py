@@ -13,7 +13,7 @@ from job_watch.tui import generate as tui_generate
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import tone
 from job_watch.tui.table import SPINNER
-from tests.tui_helpers import EVERY_STATUS, _offer, _set_filter, _wait_until, active_tab, _match, LONG_LINK, _matched, _actions
+from tests.tui_helpers import EVERY_STATUS, GATE_SECONDS, _frames, _offer, _set_filter, _wait_until, active_tab, _match, LONG_LINK, _matched, _actions
 
 
 def test_offers_says_its_filter_its_sort_and_what_it_shows_by_label(databases, monkeypatch):
@@ -336,7 +336,6 @@ def test_detail_actions_in_the_order_of_their_steps_greyed_with_the_reason(datab
 
 def test_a_generation_from_the_detail_is_the_task_of_the_app(monkeypatch, tmp_path):
     import threading
-    import time
     from job_watch.application.run import Generation
     from job_watch.tui import detail
     _matched(monkeypatch, tmp_path)                                              # the offer matched, not scored
@@ -346,9 +345,7 @@ def test_a_generation_from_the_detail_is_the_task_of_the_app(monkeypatch, tmp_pa
         asked.append(what)
         log("CV: local call started")
         holding.set()
-        deadline = time.monotonic() + 5
-        while not release.is_set() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        release.wait(GATE_SECONDS)                          # a safety limit only: the test releases it
         return Generation(folder="/tmp/applications/2026-12-01_bank_job_1", holes=1)
     monkeypatch.setattr(detail, "generate_documents", generate)
 
@@ -360,9 +357,8 @@ def test_a_generation_from_the_detail_is_the_task_of_the_app(monkeypatch, tmp_pa
             screen = app.screen
             assert "[m] Match (Score first)" in _actions(screen) and "[b] CV and letter (" not in _actions(screen)
             await pilot.press("b")
-            while not holding.is_set():
-                await pilot.pause(0.01)
-            await pilot.pause(0.2)
+            assert await _wait_until(pilot, holding.is_set)
+            await _wait_until(pilot, lambda: str(screen.query_one("#detail-progress").render())[2:] == "CV: local call started")
             assert app.task == "generate" and asked == ["both"]
             assert str(screen.query_one("#detail-progress").render())[2:] == "CV: local call started"
             assert screen.check_action("act", ("cv",)) is None                   # one task at a time
@@ -389,7 +385,7 @@ def test_c_cancels_the_action_of_the_detail_at_its_next_safe_point(monkeypatch, 
 
     def generate(offer_id, what, log=None):
         started.append(what)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + GATE_SECONDS
         while time.monotonic() < deadline:
             stopping.check()                                # a safe point: before a model call
             time.sleep(0.01)
@@ -404,8 +400,7 @@ def test_c_cancels_the_action_of_the_detail_at_its_next_safe_point(monkeypatch, 
             screen = app.screen
             assert screen.check_action("cancel", ()) is False                    # nothing runs: hidden
             await pilot.press("b")
-            while not started:
-                await pilot.pause(0.01)
+            assert await _wait_until(pilot, lambda: started)
             assert screen.check_action("cancel", ()) is True and screen.active_bindings["x"].binding.description == "Cancel"
             await pilot.press("x")
             assert screen.check_action("cancel", ()) is False                    # asked once
@@ -519,16 +514,13 @@ def test_space_ticks_offers_for_generate_in_memory_only(databases, monkeypatch):
 
 def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(databases, monkeypatch):
     import threading
-    import time
     from job_watch.tui import detail
     monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
     holding, release = threading.Event(), threading.Event()
 
     def match(offer_id, log=None):
         holding.set()
-        deadline = time.monotonic() + 5
-        while not release.is_set() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        release.wait(GATE_SECONDS)                          # a safety limit only: the test releases it
         store.save("Bank", "a", {}, "m", "p", 70.0, [])                         # the offer a matched
         return ""
     monkeypatch.setattr(detail, "match_offer", match)
@@ -549,20 +541,15 @@ def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(
             offers, table = app.screen, app.screen.query_one("#offers")
             table.move_cursor(row=row_of(table, "Job [a]"))                      # a: not matched ("-")
             await pilot.press("enter", "m")
-            while not holding.is_set():
-                await pilot.pause(0.01)
+            assert await _wait_until(pilot, holding.is_set)
             await pilot.press("escape")                                          # back to the table meanwhile
-            frames = set()
-            for _ in range(5):
-                await pilot.pause(0.1)
-                row = row_of(table, "Job [a]")
-                frames.add(str(table.get_row_at(row)[2]))                        # the Match column
+            frames = await _frames(pilot, lambda: str(table.get_row_at(row_of(table, "Job [a]"))[2]))  # Match column
             assert frames <= set(SPINNER) and len(frames) > 1                    # it turns, in place of "-"
             state = str(offers.query_one("#preview-working").render())
             assert any(state == f"Match: {frame} running…" for frame in SPINNER)  # the preview: its state line
             assert "Match …" in str(offers.query_one("#preview-text").render())   # the rest drawn once
             await pilot.press("space")                                           # still ticked meanwhile
-            await pilot.pause(0.2)
+            await _wait_until(pilot, lambda: str(table.get_row_at(row_of(table, "Job [a]"))[0]).startswith("✓"))
             row = row_of(table, "Job [a]")
             assert str(table.get_row_at(row)[0]).startswith("✓") and str(table.get_row_at(row)[2]) in SPINNER
             release.set()
@@ -606,6 +593,7 @@ def test_a_turning_row_never_moves_the_scroll_the_cursor_or_the_rows(databases, 
                 await pilot.pause(0.15)
                 assert table.cursor_row == 32 and table.row_count == rows
             assert len(builds) == built                                          # never built again
+            await _wait_until(pilot, lambda: str(table.get_row_at(60)[5])[-1] in SPINNER)
             assert str(table.get_row_at(60)[5])[-1] in SPINNER                   # the mark after the title turns
             table.scroll_to(y=20, animate=False)
             await pilot.pause()

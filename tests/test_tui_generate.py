@@ -1,11 +1,12 @@
 """The Generate tab: the queue of the offers ticked in Offers, written one after the other."""
 import asyncio
+import re
 
 from job_watch.tui import data as tui_data
 from job_watch.tui import generate as tui_generate
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import SPINNER
-from tests.tui_helpers import _queue, _rows, _count_builds
+from tests.tui_helpers import GATE_SECONDS, _frames, _queue, _rows, _count_builds, _wait_until
 
 
 def test_what_is_left_to_write_for_an_offer():
@@ -62,14 +63,11 @@ def test_generate_writes_the_selection_one_by_one_and_skips_with_the_reason(data
 
 def test_generate_turns_the_row_in_offers_and_stops_after_the_current_offer(databases, monkeypatch):
     import threading
-    import time
     holding, release = threading.Event(), threading.Event()
 
     def gate(offer_id):
         holding.set()
-        deadline = time.monotonic() + 5
-        while not release.is_set() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        release.wait(GATE_SECONDS)                          # a safety limit only: the test releases it
     ids, written = _queue(monkeypatch, gate)
 
     async def run():
@@ -80,16 +78,16 @@ def test_generate_turns_the_row_in_offers_and_stops_after_the_current_offer(data
             await pilot.pause()
             generate = app.screen
             await pilot.press("b")
-            while not holding.is_set():
-                await pilot.pause(0.01)
+            assert await _wait_until(pilot, holding.is_set)
             assert app.task == "queue" and app.working == {ids["Job [b]"]: "Docs"}
             await pilot.press("2")                                               # Offers meanwhile
-            frames = set()
-            for _ in range(4):
-                await pilot.pause(0.15)
+            await pilot.pause()
+
+            def mark() -> str:                                                   # the mark after the title turns
                 offers = app.screen.query_one("#offers")
-                row = next(i for i in range(offers.row_count) if str(offers.get_row_at(i)[5]).startswith("Job [b]"))
-                frames.add(str(offers.get_row_at(row)[5])[-1])                   # the mark after the title turns
+                return next(str(offers.get_row_at(i)[5])[-1] for i in range(offers.row_count)
+                            if str(offers.get_row_at(i)[5]).startswith("Job [b]"))
+            frames = await _frames(pilot, mark)
             assert frames <= set(SPINNER) and len(frames) > 1
             await pilot.press("5")
             await pilot.press("x")                                               # stop after the current offer
@@ -117,9 +115,9 @@ def test_generate_one_row_per_offer_changed_in_place_for_the_whole_queue(databas
     def generate(offer_id, what, log=None, on_stage=None):
         cv_gate, letter_gate = gates[offer_id]
         on_stage("CV")
-        cv_gate.wait(10)
+        cv_gate.wait(GATE_SECONDS)
         on_stage("letter")
-        letter_gate.wait(10)
+        letter_gate.wait(GATE_SECONDS)
         return Generation(folder="f")
     monkeypatch.setattr(tui_generate, "generate_documents", generate)
     builds = _count_builds(monkeypatch)
@@ -132,21 +130,21 @@ def test_generate_one_row_per_offer_changed_in_place_for_the_whole_queue(databas
             await pilot.pause()
             table = app.screen.query_one("#run-results")
             await pilot.press("b")
-            await pilot.pause(0.2)
+            assert await _wait_until(pilot, lambda: _rows(table)[1][2] == "writing CV...")
             built = len(builds)
             for index in range(4):
                 rows = _rows(table)
                 assert [title for _, title, _ in rows] == titles and table.fixed_rows == 0     # once each
                 assert rows[0][2] == "Match first"
                 assert rows[index + 1][2] == "writing CV..." and rows[index + 1][0] not in ("·", "✓")
-                assert str(table.get_row_at(index + 1)[3]).strip() == "0s"         # the time with its unit, never cut
+                assert re.fullmatch(r"\d+s", str(table.get_row_at(index + 1)[3]).strip())   # its unit, never cut
                 assert [mark for mark, _, _ in rows[1:index + 1]] == ["✓"] * index
                 assert [note for _, _, note in rows[index + 2:]] == ["waiting"] * (3 - index)
                 gates[100 + index][0].set()
-                await pilot.pause(0.2)
-                assert _rows(table)[index + 1][2] == "writing letter..."
+                assert await _wait_until(pilot, lambda: _rows(table)[index + 1][2] == "writing letter...")
                 gates[100 + index][1].set()
-                await pilot.pause(0.2)
+                assert await _wait_until(pilot, lambda: _rows(table)[index + 1][0] == "✓" and (
+                    index == 3 or _rows(table)[index + 2][2] == "writing CV..."))
             await app.workers.wait_for_complete()
             await pilot.pause()
             rows = _rows(table)

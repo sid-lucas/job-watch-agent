@@ -349,11 +349,25 @@ async def _set_filter(pilot, app, **values) -> None:
 EVERY_STATUS = ["new", "seen", "dismissed", "closed"]
 
 
-async def _wait_until(pilot, condition, seconds: float = 10) -> None:
-    """Pause until condition() is true, at most seconds (then the assertions that follow say what is wrong).
+# How long a fake worker of a test holds its thread at most: a safety limit only (the test releases it), long
+# enough for a slow machine, so that no test depends on the speed of the machine
+GATE_SECONDS = 30
+
+
+async def _wait_until(pilot, condition, seconds: float = GATE_SECONDS) -> bool:
+    """Pause until condition() is true, at most seconds; whether it is (assert it: a test never hangs, and
+    says what it waited for).
     For a thread that outlives its worker: a worker of a screen closed meanwhile is cancelled and left out of
     app.workers, so wait_for_complete does not wait for its thread."""
     import time
     deadline = time.monotonic() + seconds
     while not condition() and time.monotonic() < deadline:
         await pilot.pause(0.02)
+    return bool(condition())
+
+
+async def _frames(pilot, read, seconds: float = GATE_SECONDS) -> set[str]:
+    """The values read (e.g. the frames of a loading indicator) until two differ, at most seconds."""
+    seen: set[str] = set()
+    await _wait_until(pilot, lambda: seen.add(read()) or len(seen) > 1, seconds)
+    return seen

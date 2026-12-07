@@ -10,7 +10,7 @@ from job_watch.tui import collect as tui_collect
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import tone
 from job_watch.tui.table import SPINNER
-from tests.tui_helpers import _offer, _match, _collect, _fake_graph, _fake_links, _set_filter
+from tests.tui_helpers import GATE_SECONDS, _offer, _match, _collect, _fake_graph, _fake_links, _set_filter, _wait_until
 
 
 async def _sources(screen, pilot, rss: bool = True, sites: bool = True) -> None:
@@ -173,14 +173,11 @@ def test_collect_collect_shows_each_step_with_the_indicator_and_writes_the_journ
 
 def test_collect_collect_stop_finishes_the_current_company_then_saves(databases, monkeypatch):
     import threading
-    import time
     holding, release = threading.Event(), threading.Event()
 
     def gate(company):
         holding.set()
-        deadline = time.monotonic() + 5
-        while not release.is_set() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        release.wait(GATE_SECONDS)                          # a safety limit only: the test releases it
     graph, seen = _fake_graph(gate)
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
     monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 4)
@@ -191,8 +188,7 @@ def test_collect_collect_stop_finishes_the_current_company_then_saves(databases,
             screen = await _collect(app, pilot)
             await _sources(screen, pilot, rss=False)                            # career sites only
             await pilot.press("r")
-            while not holding.is_set():
-                await pilot.pause(0.01)
+            assert await _wait_until(pilot, holding.is_set)
             table = screen.query_one("#run-results")
             assert table.keys[0] == "current" and str(table.get_row_at(0)[1]) == "Bank"
             assert str(table.get_row_at(0)[0]) in SPINNER and str(table.get_row_at(0)[3]) == "reading the job list..."
@@ -226,7 +222,7 @@ def test_collect_second_x_stops_now_and_says_what_is_kept(databases, monkeypatch
 
     def gate(company):
         holding.append(company)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + GATE_SECONDS
         while len(holding) == 1 and not (stopping.cancelled() and release.is_set()) and time.monotonic() < deadline:
             time.sleep(0.01)
         seen_now.append(stopping.cancelled())
@@ -240,8 +236,7 @@ def test_collect_second_x_stops_now_and_says_what_is_kept(databases, monkeypatch
             screen = await _collect(app, pilot)
             await _sources(screen, pilot, rss=False)
             await pilot.press("r")
-            while not holding:
-                await pilot.pause(0.01)
+            assert await _wait_until(pilot, lambda: holding)
             assert screen.check_action("stop", ()) is True and screen.check_action("stop_now", ()) is False
             assert screen.active_bindings["x"].binding.description == "Stop after this one"
             await pilot.press("x")
@@ -388,7 +383,6 @@ def test_where_offers_go_in_the_same_words_for_a_source_and_the_summary():
 @pytest.mark.parametrize("ending", ["done", "stopped", "error"])
 def test_the_footer_keys_are_normal_again_as_soon_as_a_collect_ends(databases, monkeypatch, ending):
     import threading
-    import time
     from types import SimpleNamespace
     from textual.widgets._footer import FooterKey
     holding, release = threading.Event(), threading.Event()
@@ -396,9 +390,7 @@ def test_the_footer_keys_are_normal_again_as_soon_as_a_collect_ends(databases, m
     def invoke(state):
         state["on_step"]("site:Bank", "Bank", "running", "reading the job list...")
         holding.set()
-        deadline = time.monotonic() + 5
-        while not release.is_set() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        release.wait(GATE_SECONDS)                          # a safety limit only: the test releases it
         if ending == "error":
             raise RuntimeError("the graph failed")
         return {"offers": [], "new_offers": []}
@@ -413,8 +405,7 @@ def test_the_footer_keys_are_normal_again_as_soon_as_a_collect_ends(databases, m
         async with app.run_test(size=(140, 30)) as pilot:
             await _collect(app, pilot)
             await pilot.press("r")
-            while not holding.is_set():
-                await pilot.pause(0.01)
+            assert await _wait_until(pilot, holding.is_set)
             await pilot.pause()
             keys = greyed(app)                                                   # during the task
             assert keys["r"] and not keys["x"] and not {"f", "n", "c"} & set(keys)   # the settings hidden
@@ -527,7 +518,7 @@ def test_collect_c_shows_the_link_in_progress_then_the_links_checked_latest_firs
         offers = tui_collect.links_to_check()[:5]
         for index, offer in enumerate(offers):
             on_start(index, offer)
-            gates[index].wait(10)
+            gates[index].wait(GATE_SECONDS)
             on_done(offer, LinkCheck(result=results[index], note=f"note {index}"))
         return len(offers), True
     monkeypatch.setattr(tui_collect, "check_all_links", check_all)
@@ -541,14 +532,13 @@ def test_collect_c_shows_the_link_in_progress_then_the_links_checked_latest_firs
             collect = await _collect(app, pilot)
             table = collect.query_one("#run-results")
             await pilot.press("c")
-            await pilot.pause(0.2)
-            assert table.row_count == 1 and rows(table)[0][1].endswith("checking...") and table.fixed_rows == 1
+            assert await _wait_until(pilot, lambda: table.row_count == 1 and rows(table)[0][1].endswith("checking..."))
+            assert table.fixed_rows == 1
             shown = []
             for index in range(4):
                 gates[index].set()
-                await pilot.pause(0.2)
-                now = rows(table)
-                assert now[0][1] == f"Job [l{index + 1}]: checking..."     # the next one, at the top
+                assert await _wait_until(pilot, lambda: rows(table)[0][1] == f"Job [l{index + 1}]: checking...")
+                now = rows(table)                                            # the next one, at the top
                 assert now[1][1].endswith(f"note {index}")                   # the latest checked, right under it
                 assert now[2:] == shown                                      # the others pushed down
                 shown = now[1:]

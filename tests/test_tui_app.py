@@ -23,7 +23,7 @@ from job_watch.tui.format import age, when
 from job_watch.tui.table import SPINNER
 from tests.tui_helpers import (
     _offer, _all_themes, active_tab, _fake_match, _match, _collect, _fake_graph, has_color, _actions,
-    KEY_FORMAT, _footer, _check_footer)
+    KEY_FORMAT, GATE_SECONDS, _footer, _check_footer, _wait_until)
 
 
 def test_offer_rows_best_match_first_then_score(databases):
@@ -367,14 +367,11 @@ def test_the_palette_is_shown_as_settings_at_the_right_of_the_footer(databases):
 
 def test_one_long_task_at_a_time_in_the_whole_app(databases, three_waiting, monkeypatch):
     import threading
-    import time
     holding, release = threading.Event(), threading.Event()
 
     def gate(company):
         holding.set()
-        deadline = time.monotonic() + 5
-        while not release.is_set() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        release.wait(GATE_SECONDS)                          # a safety limit only: the test releases it
     graph, _seen = _fake_graph(gate)
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
     monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 4)
@@ -384,8 +381,7 @@ def test_one_long_task_at_a_time_in_the_whole_app(databases, three_waiting, monk
         async with app.run_test(size=(140, 30)) as pilot:
             collect = await _collect(app, pilot)
             await pilot.press("r")
-            while not holding.is_set():
-                await pilot.pause(0.01)
+            assert await _wait_until(pilot, holding.is_set)
             match = await _match(app, pilot)
             assert app.task == "collect" and match.check_action("match", ()) is None
             assert match.check_action("stop", ()) is None                       # not its task
@@ -401,15 +397,12 @@ def test_one_long_task_at_a_time_in_the_whole_app(databases, three_waiting, monk
 
 def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_shows_the_task(databases, three_waiting, monkeypatch):
     import threading
-    import time
     from textual.widgets._footer import FooterKey
     holding, release = threading.Event(), threading.Event()
 
     def gate(company):
         holding.set()
-        deadline = time.monotonic() + 5
-        while not release.is_set() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        release.wait(GATE_SECONDS)                          # a safety limit only: the test releases it
     graph, _seen = _fake_graph(gate)
     monkeypatch.setattr(tui_collect, "build_graph", lambda: graph)
     monkeypatch.setattr(tui_collect, "planned_steps", lambda sources, companies=None, read_all=False: 4)
@@ -429,12 +422,10 @@ def test_a_blocked_action_is_greyed_explained_and_notified_and_the_task_bar_show
             assert not match.query_one("#run-blocked").display and str(app.screen.query_one("#task-bar").render()) == ""
             await _collect(app, pilot)
             await pilot.press("r")
-            while not holding.is_set():
-                await pilot.pause(0.01)
-            await pilot.pause(0.2)
+            assert await _wait_until(pilot, holding.is_set)
             for key in "12345":                                                  # the task bar on every tab
                 await pilot.press(key)
-                await pilot.pause(0.1)
+                await _wait_until(pilot, lambda: str(app.screen.query_one("#task-bar").render())[1:] == " Collecting… 1/4")
                 bar = str(app.screen.query_one("#task-bar").render())
                 assert bar[0] in SPINNER and bar[1:] == " Collecting… 1/4", key
             match = await _match(app, pilot)
@@ -594,7 +585,7 @@ def test_table_follows_the_rows_changed_or_added_unless_scrolled_up():
             table.scroll_end(animate=False)                                  # back at the end
             await pilot.pause()
             table.append_row("k41", (Text("✓"), "row 41"))
-            await pilot.pause(0.2)                                           # followed at the next refresh
+            await _wait_until(pilot, lambda: table.scroll_y == table.max_scroll_y)  # followed at the next refresh
             assert table.scroll_y == table.max_scroll_y and table.row_count == 42
     asyncio.run(run())
 
