@@ -13,7 +13,7 @@ from job_watch.tui import generate as tui_generate
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import tone
 from job_watch.tui.table import SPINNER
-from tests.tui_helpers import EVERY_STATUS, _offer, _set_filter, active_tab, _match, LONG_LINK, _matched, _actions
+from tests.tui_helpers import EVERY_STATUS, _offer, _set_filter, _wait_until, active_tab, _match, LONG_LINK, _matched, _actions
 
 
 def test_offers_says_its_filter_its_sort_and_what_it_shows_by_label(databases, monkeypatch):
@@ -566,8 +566,8 @@ def test_the_row_of_an_offer_being_matched_shows_the_indicator_then_its_percent(
             row = row_of(table, "Job [a]")
             assert str(table.get_row_at(row)[0]).startswith("✓") and str(table.get_row_at(row)[2]) in SPINNER
             release.set()
-            await app.workers.wait_for_complete()
-            await pilot.pause()
+            await _wait_until(pilot, lambda: not app.working)                    # the detail is closed: its
+            await pilot.pause()                                                  # worker is no longer awaited
             row = row_of(table, "Job [a]")
             assert [str(c) for c in table.get_row_at(row)[1:3]] == ["Apply", "70%"] and app.working == {}  # read again
     asyncio.run(run())

@@ -5,8 +5,9 @@ from job_watch import cli
 
 
 def test_version_and_help_read_no_settings(capsys):
+    from importlib.metadata import version
     cli.main(["--version"])
-    assert capsys.readouterr().out == "job-watch 3.2\n"
+    assert capsys.readouterr().out == f"job-watch {version('job-watch')}\n"     # the installed package
     cli.main(["--help"])
     out = capsys.readouterr().out
     assert "With no command: the terminal app." in out

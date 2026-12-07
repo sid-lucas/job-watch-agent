@@ -347,3 +347,13 @@ async def _set_filter(pilot, app, **values) -> None:
 
 
 EVERY_STATUS = ["new", "seen", "dismissed", "closed"]
+
+
+async def _wait_until(pilot, condition, seconds: float = 10) -> None:
+    """Pause until condition() is true, at most seconds (then the assertions that follow say what is wrong).
+    For a thread that outlives its worker: a worker of a screen closed meanwhile is cancelled and left out of
+    app.workers, so wait_for_complete does not wait for its thread."""
+    import time
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        await pilot.pause(0.02)
