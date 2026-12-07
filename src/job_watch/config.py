@@ -98,6 +98,8 @@ LOCAL_REDO_PER_RUN = 50
 # Offers per triage call, by model ("provider:model"), else by provider, of the model that answers
 # (a batch passed to the next model of the chain is split again with that model's size)
 TRIAGE_BATCH_SIZE = {"gemini": 25, "ollama": 10, "default": 10}
+# Listing titles per criteria call of a Gemini model (offers/ask_criteria.py); a local model gets one per call
+CRITERIA_BATCH_SIZE = 10
 # Reasoning ("thinking") of a local model, per local chain: PUBLIC_THINK for the local fallback of
 # PUBLIC_CHAIN (the default of llm._client), MATCH_THINK, LETTER_LOCAL_THINK. Slower; off by default here
 PUBLIC_THINK = False

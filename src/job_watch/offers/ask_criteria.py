@@ -1,4 +1,7 @@
 """Ask the user's criteria (offers/criteria.py) to the LLM for one offer: one call, every criterion.
+Listing titles (no ad text) may be asked in batches to the cloud models (ask_listing_batch): the same
+instructions, each offer with an id; only the answers with a known id given once are used, the caller asks
+the others alone.
 
 The LLM answers yes / no / unknown with a quote of the offer, in a schema built from the settings:
 one required field per criterion (c1, c2...), so it can neither skip a criterion nor answer one that
@@ -15,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from job_watch import config
 from job_watch.list_agent.tools import _untrusted
-from job_watch.llm import call_with_retry, decision_models, structured_llm
+from job_watch.llm import call_with_retry, cloud_models, decision_models, only_local_left, structured_llm
 from job_watch.offers.criteria import MAX_QUOTE_CHARS, Answer, CheckedAnswer, Settings, check_answers, criterion_id
 
 MAX_AD_CHARS = config.DETAIL_MAX_CHARS      # a longer ad is cut, so it does not count as read in full
@@ -42,6 +45,12 @@ Rules for every "yes":
    never drop, add or change a word."""
 
 
+BATCH_SYSTEM = SYSTEM.replace("You check one job offer against a list of questions.",
+                              "You check several job offers against a list of questions, each offer on its own.") + """
+Each offer is between <offer id="N"> tags. Answer every offer, once, with its id: its answers come from
+its own text only, and its quotes are copied from that offer, never from another one."""
+
+
 class OfferInput(BaseModel):
     """What the LLM reads about one offer. ad: the text of the ad, empty when only the listing is known."""
     company: str
@@ -61,6 +70,16 @@ def answer_schema(count: int) -> type[BaseModel]:
     """Schema of the answer for `count` criteria: required fields c1..cN, no other field."""
     fields = {criterion_id(i): (_Reply, ...) for i in range(count)}
     return create_model("CriteriaAnswers", __config__=ConfigDict(extra="forbid"), **fields)
+
+
+@cache
+def batch_schema(count: int) -> type[BaseModel]:
+    """Schema of the answer for several offers: one item per offer, its id and the fields c1..cN."""
+    fields = {criterion_id(i): (_Reply, ...) for i in range(count)}
+    item = create_model("OfferAnswers", __config__=ConfigDict(extra="forbid"),
+                        id=(int, Field(description="Number of the offer, as in <offer id=...>")), **fields)
+    return create_model("CriteriaBatch", __config__=ConfigDict(extra="forbid"),
+                        offers=(list[item], Field(description="One item per offer, with its id")))
 
 
 def ad_text(offer: OfferInput) -> tuple[str, bool]:
@@ -99,6 +118,36 @@ def user_prompt(settings: Settings, offer: OfferInput) -> str:
     return (f"<profile>\n{settings.profile}\n</profile>\n\n"
             f"<questions>\n{questions}\n</questions>\n\n"
             f"<offer>\n{_listing(offer)}\n{body}\n</offer>")
+
+
+def batch_prompt(settings: Settings, offers: list[OfferInput]) -> str:
+    """The listings of several offers (no ad text), numbered from 1, after the profile and the questions."""
+    questions = "\n".join(f"{criterion_id(i)}: {c.ask}" + (" (absence)" if c.absence else "")
+                          for i, c in enumerate(settings.criteria))
+    listed = "\n".join(f'<offer id="{number}">\n{_listing(offer)}\nOnly the listing is known: no ad text.\n</offer>'
+                       for number, offer in enumerate(offers, 1))
+    return f"<profile>\n{settings.profile}\n</profile>\n\n<questions>\n{questions}\n</questions>\n\n{listed}"
+
+
+def ask_listing_batch(settings: Settings, offers: list[OfferInput]) -> dict[int, list[Answer]]:
+    """Raw answers of a cloud model for several listings (no ad text), by index in `offers`: only the ids
+    given once and known (a missing, unknown or repeated id gives nothing). Empty when no cloud model may
+    answer or every one failed: the caller asks each offer alone."""
+    models = cloud_models()
+    if not offers or not models or only_local_left():
+        return {}
+    reply = call_with_retry(structured_llm(batch_schema(len(settings.criteria)), models).invoke,
+                            [("system", BATCH_SYSTEM), ("user", batch_prompt(settings, offers))])
+    items = getattr(reply, "offers", None)
+    if not isinstance(items, list):
+        return {}
+    ids = [getattr(item, "id", None) for item in items]
+    found = {}
+    for item in items:
+        if isinstance(item.id, int) and 1 <= item.id <= len(offers) and ids.count(item.id) == 1:
+            found[item.id - 1] = [Answer(id=name, answer=value.answer, quote=value.quote)
+                                  for name, value in item if name != "id"]
+    return found
 
 
 def ask_criteria(settings: Settings, offer: OfferInput) -> list[Answer] | None:

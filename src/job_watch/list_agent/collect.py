@@ -20,7 +20,7 @@ from job_watch.llm import calls_since, local_answered, model_calls
 from job_watch.offers.listed import save_reading, known_keys, now_iso, save_listed_offers
 from job_watch.offers.ask_criteria import OfferInput
 from job_watch.offers.prefilter import COUNTRY, SENIORITY, prefilter_reason
-from job_watch.offers.scoring import Asked, ask, domain_kept, screen_listed
+from job_watch.offers.scoring import Asked, ask, screen_listings
 from job_watch.offers.triage import TriageInput, triage_offers
 
 
@@ -69,15 +69,10 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
                              log=log)
     for offer, verdict in zip(to_triage, verdicts):
         offer.domain, offer.triage_reason, offer.domain_model = verdict.domain, verdict.reason, verdict.model
-    # Domain, then the criteria on the listing data (one LLM call per offer whose domain is kept)
-    deferred, number = [o.key for o, verdict in zip(to_triage, verdicts) if verdict.deferred], 0
+    # Domain, then the criteria on the listing data (in batches for Gemini, for the offers whose domain is kept)
+    deferred = [o.key for o, verdict in zip(to_triage, verdicts) if verdict.deferred]
     to_screen = [o for o in to_triage if o.key not in deferred]
-    total = sum(domain_kept(o.domain) for o in to_screen)
-    for offer in to_screen:
-        if domain_kept(offer.domain):
-            number += 1
-        if not screen_listed(offer, company, log=log, progress=f"{number}/{total}"):
-            deferred.append(offer.key)
+    deferred += [o.key for o, kept in zip(to_screen, screen_listings(to_screen, company, log=log)) if not kept]
     if log and to_triage:
         log(f"criteria on the listing: {sum(o.asked is not None for o in to_triage)} offers asked, "
             f"{sum(bool(o.rejected_by) for o in to_triage)} set aside, {len(deferred)} deferred to the next run")

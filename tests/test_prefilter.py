@@ -85,8 +85,8 @@ def test_the_pre_filter_sets_offers_aside_before_the_triage_and_the_criteria(mon
     monkeypatch.setattr(collect, "known_keys", lambda conn, company: {"d"})
     monkeypatch.setattr(collect, "triage_offers", lambda inputs, log=None: triaged.extend(i.title for i in inputs) or [
         SimpleNamespace(domain="Technology/IT", reason="", model="gemini:x", deferred=False) for _ in inputs])
-    monkeypatch.setattr(collect, "screen_listed",
-                        lambda o, company, log=None, progress="": screened.append(o.title) or True)
+    monkeypatch.setattr(collect, "screen_listings",
+                        lambda offers, company, log=None: [screened.append(o.title) or True for o in offers])
     result = collect.collect_company("Bank", "https://bank.example/jobs", None, log=lines.append)
     assert triaged == screened == ["Security Analyst"]                         # no LLM call for b and c
     assert "pre-filter: 1 filtered out (country), 1 filtered out (seniority)" in lines

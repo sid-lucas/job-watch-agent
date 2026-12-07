@@ -405,7 +405,8 @@ def test_collect_company_writes_nothing_and_save_collection_records_the_offers(s
     first = collect.collect_company("Trap", f"{base}/offers.html", conn)
     assert len(first.new_keys) == 3 and first.pages_reached == 1
     assert [o.title for o in first.new_kept] == ["Cloud Engineer"]
-    assert len(model.prompts) == 2                  # the criteria on the listing, never for a domain set aside
+    assert len(model.prompts) == 1                  # the criteria on the listing, one batch, never for a domain set aside
+    assert model.prompts[0].count("<offer id=") == 2 and "Office Manager" not in model.prompts[0]
     # Nothing written by the collection: the same offers are still new
     assert conn.execute("SELECT COUNT(*) FROM listed_offers").fetchone() == (0,)
     assert len(collect.collect_company("Trap", f"{base}/offers.html", conn).new_keys) == 3

@@ -1,8 +1,10 @@
 """The criteria of the user applied to the offers of the pipeline: ask the LLM once, store the raw
 answers with the offer, check them and score in code (again at any time, without LLM).
 
-    listing (career sites): domain kept? then the criteria on the listing data; a reject sets the
-                            offer aside before its page is opened
+    listing (career sites): domain kept? then the criteria on the listing data, in batches of
+                            config.CRITERIA_BATCH_SIZE titles for Gemini (a title without a valid answer
+                            in its batch is asked alone); a reject sets the offer aside before its page
+                            is opened
     detail page:            the criteria again on the page text (the whole ad): these answers win
     RSS:                    domain kept? then the criteria on the feed description (not known to be
                             the whole ad: absence criteria never count)
@@ -23,7 +25,7 @@ from pydantic import BaseModel
 
 from job_watch import config
 from job_watch.llm import calls_since, is_local, local_decides, model_calls
-from job_watch.offers.ask_criteria import OfferInput, answer_offer, check_offer
+from job_watch.offers.ask_criteria import OfferInput, answer_offer, ask_listing_batch, check_offer
 from job_watch.offers.criteria import Answer, Verdict, judge
 from job_watch.offers.dates import posted_in_text
 
@@ -66,12 +68,44 @@ def ask(query: OfferInput, full_ad: bool, log: Callable[[str], None] | None = No
     if log:
         answered = "every model failed" if raw is None else model or "answered (model not recorded)"
         log(f"{label} {answered}, {time.monotonic() - start:.1f} s")
-        if raw is not None:                 # what the checks of the code changed, in the run journal
-            for checked in check_offer(config.SETTINGS, query, full_ad, raw):
-                if checked.note:
-                    log(f"  checked: {checked.note}")
+        if raw is not None:
+            _log_checks(query, full_ad, raw, log)
     return Asked(criteria_questions=config.SETTINGS.questions_id, criteria_answers=raw, criteria_model=model,
                  full_ad=full_ad)
+
+
+def _log_checks(query: OfferInput, full_ad: bool, raw: list[Answer], log: Callable[[str], None]) -> None:
+    """What the checks of the code changed in the answers, in the run journal."""
+    for checked in check_offer(config.SETTINGS, query, full_ad, raw):
+        if checked.note:
+            log(f"  checked: {checked.note}")
+
+
+def ask_listings(queries: list[OfferInput], log: Callable[[str], None] | None = None) -> list[Asked | None]:
+    """The criteria on listing data (no ad text) for several offers, in the same order (None: deferred).
+    Gemini gets config.CRITERIA_BATCH_SIZE titles per call; a title without a valid answer in its batch
+    (a broken answer, an id missing, unknown or repeated) is asked alone, as is every title when no Gemini
+    model can answer (the local model reads one title per call)."""
+    found: list[Asked | None] = []
+    size, batches = max(1, config.CRITERIA_BATCH_SIZE), -(-len(queries) // max(1, config.CRITERIA_BATCH_SIZE))
+    for number, first in enumerate(range(0, len(queries), size), 1):
+        batch = queries[first:first + size]
+        before, start = model_calls(), time.monotonic()
+        answers = ask_listing_batch(config.SETTINGS, batch) if size > 1 else {}
+        model = next((name for name in calls_since(before) if " " not in name), "")
+        alone = [index for index in range(len(batch)) if index not in answers]
+        if log and model:
+            log(f"criteria batch {number}/{batches}: {len(batch)} titles, {model}, {time.monotonic() - start:.1f} s"
+                + (f", {len(alone)} re-judged alone" if alone else ""))
+        for index, query in enumerate(batch):
+            if index in answers:
+                if log:
+                    _log_checks(query, False, answers[index], log)
+                found.append(Asked(criteria_questions=config.SETTINGS.questions_id, criteria_answers=answers[index],
+                                   criteria_model=model, full_ad=False))
+            else:
+                found.append(ask(query, full_ad=False, log=log, progress=f"{first + index + 1}/{len(queries)}"))
+    return found
 
 
 def _day(value: str | None) -> date | None:
@@ -105,22 +139,33 @@ def verdict(query: OfferInput, asked: Asked | None, domain: str | None, posted: 
     return judge(config.SETTINGS, checked, query.company, posted, today or date.today())
 
 
-def screen_listed(offer, company: str, log: Callable[[str], None] | None = None, progress: str = "") -> bool:
-    """A new offer of a career-site list (list_agent.extraction.CheckedOffer): domain, then the
-    criteria on the listing data. Sets offer.asked and offer.rejected_by (empty: kept for the detail).
-    Returns False when the offer must stay new: criteria deferred to the next run, or set aside by a
+def screen_listings(offers: list, company: str, log: Callable[[str], None] | None = None) -> list[bool]:
+    """New offers of a career-site list (list_agent.extraction.CheckedOffer): domain, then the criteria
+    on the listing data (ask_listings). Sets offer.asked and offer.rejected_by (empty: kept for the detail).
+    One flag per offer, False when it must stay new: criteria deferred to the next run, or set aside by a
     local model (Gemini judges it later)."""
-    rejected = domain_rejection(offer.domain)
-    if rejected:
-        offer.rejected_by = rejected.reasons
-        return not is_local(offer.domain_model)
-    query = OfferInput(company=company, title=offer.title, location=offer.location)
-    offer.asked = ask(query, full_ad=False, log=log, progress=progress)
-    if offer.asked is None:
-        return False
-    found = verdict(query, offer.asked, offer.domain)
-    offer.rejected_by = found.reasons if found and found.status == "rejected" else []
-    return not (offer.rejected_by and is_local(offer.asked.criteria_model))
+    asking = [offer for offer in offers if domain_kept(offer.domain)]
+    queries = [OfferInput(company=company, title=offer.title, location=offer.location) for offer in asking]
+    asked = dict(zip(map(id, asking), zip(queries, ask_listings(queries, log=log))))
+    kept = []
+    for offer in offers:
+        if id(offer) not in asked:
+            offer.rejected_by = domain_rejection(offer.domain).reasons
+            kept.append(not is_local(offer.domain_model))
+            continue
+        query, offer.asked = asked[id(offer)]
+        if offer.asked is None:
+            kept.append(False)
+            continue
+        found = verdict(query, offer.asked, offer.domain)
+        offer.rejected_by = found.reasons if found and found.status == "rejected" else []
+        kept.append(not (offer.rejected_by and is_local(offer.asked.criteria_model)))
+    return kept
+
+
+def screen_listed(offer, company: str, log: Callable[[str], None] | None = None) -> bool:
+    """One new offer of a career-site list (screen_listings)."""
+    return screen_listings([offer], company, log=log)[0]
 
 
 # ---------- offers of the pipeline (dicts, as stored) ----------
