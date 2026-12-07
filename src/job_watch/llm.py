@@ -85,25 +85,27 @@ class _CallCounter(BaseCallbackHandler):
 RATE_LIMIT_MAX_WAIT = 90        # seconds; a longer retry delay is no per-minute limit: the next model instead
 RATE_LIMIT_DEFAULT_WAIT = 60    # seconds, when the error gives no retry delay: one minute window
 RATE_LIMIT_TOTAL_WAIT = 180     # seconds waited at most on one model for one call; past it, the next model
-                                # takes the call (a 429 that cannot be read then skips the model for the task)
+                                # takes this call only
 
-# Models skipped for the rest of the task (new_task): daily (or monthly) quota spent, model refused,
-# overloaded, or a 429 that could not be read and came back for RATE_LIMIT_TOTAL_WAIT seconds. ALL_GEMINI: every Gemini
-# model at once (key refused, region, network)
+# Models skipped for the rest of the task (new_task): daily (or monthly) quota spent, read in the error, or model
+# refused. Never for an overload or a rate limit, which pass. ALL_GEMINI: every Gemini model at once (key refused,
+# region, network)
 _unavailable: dict[str, str] = {}
 ALL_GEMINI = "gemini:*"
 NETWORK_WAIT = 10               # seconds before the one new attempt after a network error
 # Why Gemini does not answer, as said to the user
 CAUSES = {"no key": "no Gemini key", "key": "Gemini key refused", "region": "Gemini not available in this region",
           "network": "Gemini not reachable (network)", "daily": "Gemini daily quota spent",
-          "unknown_quota": "Gemini quota reached", "auth": "Gemini model refused", "overloaded": "Gemini overloaded"}
+          "auth": "Gemini model refused"}
 _sleep = stopping.sleep         # replaced in tests
 
 FailureKind = Literal["per_minute", "daily", "unknown_quota", "auth", "overloaded", "other"]
 
-# A model overloaded (503, 504) this many times in a task is skipped for the rest of it
-OVERLOADED_SKIP_AFTER = 2
-_overloaded: Counter[str] = Counter()
+# Every cloud model of a chain overloaded (503, 504) for one call: the call waits, then tries them again, as long
+# as needed (the last wait repeats); a stop request ends the wait. Never a skip, never a stop of the task.
+OVERLOAD_WAITS = (30, 60, 120, 300)     # seconds
+# Failure kinds of the cloud models during one round of a chain (_cloud_rounds), filled by _guarded
+_round: ContextVar[list[str] | None] = ContextVar("round", default=None)
 
 # Optional line per attempt of a model of a chain ("trying ...", "done in 3s", "failed (504) after
 # 90s, next model"), set by the caller around one call (attempts_logged)
@@ -169,7 +171,6 @@ def new_task() -> None:
     global _local_allowed, _unmeasured_allowed
     with _calls_lock:
         _unavailable.clear()
-        _overloaded.clear()
         _told.clear()
         _local_allowed = _unmeasured_allowed = False
 
@@ -290,10 +291,10 @@ def classify_failure(error: BaseException) -> tuple[FailureKind, float | None]:
     per_minute: wait, then the same model again. daily: quota spent for the day (or month), skip
     the model for the run (only when the error says so). auth: key refused (401, 403) or payment
     required (402: no free tier active), skip. unknown_quota: a 429 that cannot be read, waited for as
-    a per-minute limit (skipped only when it lasts). overloaded: 503 or 504 (model busy,
-    deadline expired): the next model takes this call, and the model is skipped for the run after
-    OVERLOADED_SKIP_AFTER of them. other: client timeout, bad answer... the next model takes this
-    call only.
+    a per-minute limit (when it lasts, the next model takes this call only). overloaded: 503 or 504
+    (model busy, deadline expired): the next model takes this call; when every cloud model of the chain
+    is overloaded, the call waits and tries them again (_cloud_rounds). other: client timeout, bad
+    answer... the next model takes this call only.
     """
     if any(isinstance(e, (ModelAuthenticationError, ModelPermissionDeniedError)) for e in _error_chain(error)):
         return "auth", None
@@ -362,6 +363,8 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                 result = runnable.invoke(value, config)
             except Exception as error:
                 kind, delay = classify_failure(error)
+                if (failures := _round.get()) is not None:
+                    failures.append(kind)
                 took = f"after {time.monotonic() - start:.0f}s"
                 down = gemini_down(error) if provider == "gemini" else ""
                 if down == "network" and attempts < 1:
@@ -375,14 +378,9 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                     if log:
                         log(f"{shown} failed ({CAUSES[down]}) {took}: no Gemini model for this run")
                     raise
-                if kind == "overloaded":
-                    with _calls_lock:
-                        _overloaded[name] += 1
-                        if _overloaded[name] >= OVERLOADED_SKIP_AFTER:
-                            _unavailable[name] = "overloaded"
                 wait = RATE_LIMIT_DEFAULT_WAIT if delay is None else delay
                 lasted = waited + wait > RATE_LIMIT_TOTAL_WAIT
-                if kind in ("daily", "auth") or (kind == "unknown_quota" and lasted):
+                if kind in ("daily", "auth"):
                     with _calls_lock:
                         _unavailable[name] = kind
                 if (kind in ("daily", "auth", "overloaded", "other") or name in _unavailable
@@ -406,10 +404,48 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
     return RunnableLambda(call, name=f"guarded[{name}]")
 
 
-def _chain(runnables: list) -> Runnable:
-    """Models in order, each with the rate-limit policy, with fallbacks to the next ones."""
-    guarded = [_guarded(name, runnable) for name, runnable in runnables]
+def _in_order(guarded: list[Runnable]) -> Runnable:
     return guarded[0].with_fallbacks(guarded[1:]) if len(guarded) > 1 else guarded[0]
+
+
+def _waiting_time(seconds: float) -> str:
+    return f"{seconds:.0f} s" if seconds < 60 else f"{seconds / 60:.0f} min"
+
+
+def _cloud_rounds(cloud: Runnable) -> Runnable:
+    """The cloud models of a chain, tried again after a wait while a round fails with an overload among its
+    failures (OVERLOAD_WAITS). Any other failure of the round passes on (to the local models, else the caller)."""
+    def call(value, config):
+        retry = 0
+        while True:
+            failures: list[str] = []
+            token = _round.set(failures)
+            try:
+                return cloud.invoke(value, config)
+            except Exception:
+                if "overloaded" not in failures:
+                    raise
+            finally:
+                _round.reset(token)
+            wait = OVERLOAD_WAITS[min(retry, len(OVERLOAD_WAITS) - 1)]
+            retry += 1
+            say(f"  Gemini overloaded, waiting {_waiting_time(wait)} (retry {retry})")
+            if log := _attempt_log.get():
+                log(f"every model overloaded, waiting {_waiting_time(wait)} (retry {retry})")
+            _sleep(wait)                            # stop now: Cancelled ends the wait
+
+    return RunnableLambda(call, name="cloud_rounds")
+
+
+def _chain(runnables: list) -> Runnable:
+    """Models in order, each with the rate-limit policy, with fallbacks to the next ones. The cloud models
+    come first and wait together when they are all overloaded; the local models follow."""
+    cloud = [_guarded(name, r) for name, r in runnables if name.partition(":")[0] not in settings.LOCAL_PROVIDERS]
+    local = [_guarded(name, r) for name, r in runnables if name.partition(":")[0] in settings.LOCAL_PROVIDERS]
+    if not cloud:
+        return _in_order(local)
+    rounds = _cloud_rounds(_in_order(cloud))
+    return rounds.with_fallbacks([_in_order(local)]) if local else rounds
 
 
 def model_calls() -> dict[str, int]:
@@ -502,10 +538,17 @@ def local_only_cause(chain: list[tuple[str, str, bool]] | None = None) -> str:
     if _local_by_choice(chain):
         return "no Gemini model enabled"
     with _calls_lock:
-        causes = [_skip_cause(f"{p}:{m}") for p, m in cloud_models(chain)]
+        causes = {f"{p}:{m}": _skip_cause(f"{p}:{m}") for p, m in cloud_models(chain)}
     if not causes:
         return f"LLM_ONLY={os.environ.get('LLM_ONLY')} is set"
-    return ", ".join(dict.fromkeys(CAUSES[cause] for cause in causes)) if all(causes) else ""
+    if not all(causes.values()):
+        return ""
+    models: dict[str, list[str]] = {}
+    for name, cause in causes.items():
+        models.setdefault(cause, []).append(name.partition(":")[2].removeprefix("gemini-"))
+    # The models named for a daily quota only: the one cause a model has alone, and that the user can check
+    return ", ".join(CAUSES[cause] + (f" ({', '.join(names)})" if cause == "daily" else "")
+                     for cause, names in models.items())
 
 
 def stop_cause() -> str:

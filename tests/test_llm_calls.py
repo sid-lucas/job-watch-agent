@@ -85,7 +85,6 @@ class Failing(FakeListChatModel):
 def policy(monkeypatch):
     waits = []
     monkeypatch.setattr(llm, "_unavailable", {})
-    monkeypatch.setattr(llm, "_overloaded", llm.Counter())
     monkeypatch.setattr(llm, "_sleep", waits.append)
     return waits
 
@@ -137,11 +136,11 @@ def test_an_unreadable_429_is_waited_for_like_a_per_minute_limit(policy):
     assert policy == [60, 60] and "fake:unknown" not in llm._unavailable
 
 
-def test_an_unreadable_429_that_lasts_skips_the_model_for_the_run(policy):
+def test_an_unreadable_429_that_lasts_goes_to_the_next_model_for_this_call_only(policy):
     unreadable = http_error(HttpRateLimitError, 429, '{"message":"Too many requests"}')
     chain = chain_of([unreadable] * 4, "fake:unknown")
-    assert chain.invoke("x").content == "local"
-    assert policy == [60, 60, 60] and llm._unavailable["fake:unknown"] == "unknown_quota"
+    assert chain.invoke("x").content == "local" and chain.invoke("y").content == "cloud"
+    assert policy == [60, 60, 60] and "fake:unknown" not in llm._unavailable
 
 
 def test_the_requests_are_spaced_only_when_paced(policy, monkeypatch):
@@ -206,13 +205,49 @@ def test_overloaded_errors_are_classified(error):
     assert llm.classify_failure(error) == ("overloaded", None)
 
 
-def test_a_model_overloaded_twice_is_skipped_for_the_run(policy):
-    chain = chain_of([RuntimeError("503 UNAVAILABLE"), RuntimeError("504 DEADLINE_EXCEEDED")], "fake:busy")
-    assert chain.invoke("x").content == "local"          # first 503: this call only
-    assert "fake:busy" not in llm._unavailable
-    assert chain.invoke("y").content == "local"          # second one: skipped for the run
-    assert llm._unavailable["fake:busy"] == "overloaded"
-    assert chain.invoke("z").content == "local" and policy == []
+def test_an_overloaded_model_passes_the_call_to_the_next_one_and_is_never_skipped(gemini_chain, policy):
+    chain = gemini_chain([RuntimeError("503 UNAVAILABLE"), RuntimeError("504 DEADLINE_EXCEEDED")])
+    assert chain.invoke("x").content == "gemini:b" and chain.invoke("y").content == "gemini:b"
+    assert chain.invoke("z").content == "gemini:a" and policy == []
+    assert not llm._unavailable and llm.stop_cause() == ""
+
+
+OVERLOADED = RuntimeError("503 UNAVAILABLE. The model is overloaded.")
+
+
+def test_a_short_overload_of_every_gemini_model_is_waited_out(gemini_chain, policy, capsys):
+    chain = gemini_chain([OVERLOADED], [RuntimeError("504 DEADLINE_EXCEEDED")])
+    assert chain.invoke("x").content == "gemini:a"                         # not the local model
+    assert policy == [30] and capsys.readouterr().out == "  Gemini overloaded, waiting 30 s (retry 1)\n"
+    assert not llm.only_local_left() and llm.stop_cause() == ""
+
+
+def test_a_long_overload_waits_longer_each_time_then_every_5_minutes_until_a_stop(gemini_chain, policy, capsys):
+    from job_watch import stopping
+    chain = gemini_chain([OVERLOADED] * 6, [OVERLOADED] * 6)
+    assert chain.invoke("x").content == "gemini:a"
+    assert policy == [30, 60, 120, 300, 300, 300] and llm.stop_cause() == ""
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == "  Gemini overloaded, waiting 1 min (retry 2)" and out[-1] == "  Gemini overloaded, waiting 5 min (retry 6)"
+
+    def stopped_on_the_third_wait(seconds):
+        policy.append(seconds)
+        if len(policy) == 9:
+            raise stopping.Cancelled()                                      # x in the app, Ctrl+C in a terminal
+    llm._sleep = stopped_on_the_third_wait
+    chain = gemini_chain([OVERLOADED] * 9, [OVERLOADED] * 9)
+    with pytest.raises(stopping.Cancelled):
+        chain.invoke("y")
+    assert policy[6:] == [30, 60, 120] and not llm._unavailable
+
+
+def test_only_a_daily_quota_of_every_gemini_model_stops_and_the_message_names_them(gemini_chain, policy):
+    chain = gemini_chain([google_429("RequestsPerDay")], [OVERLOADED])
+    assert chain.invoke("x").content == "gemini:b"                         # a spent, b overloaded: the call waits
+    assert policy == [30] and llm._unavailable == {"gemini:a": "daily"} and llm.stop_cause() == ""
+    chain = gemini_chain([], [google_429("RequestsPerDay")])
+    assert chain.invoke("y").content == "ollama:q" and policy == [30]       # a skipped, b spent: no wait
+    assert llm.stop_cause() == "Gemini daily quota spent (a, b)"
 
 
 def test_each_attempt_gets_a_line(policy):
@@ -225,10 +260,10 @@ def test_each_attempt_gets_a_line(policy):
     assert lines[2] == "trying big-local..." and lines[3].startswith("big-local done in ")
     chain.invoke("y")                                     # outside the block: no line
     assert len(lines) == 4
-    llm._unavailable["gemini:big"] = "overloaded"
+    llm._unavailable["gemini:big"] = "daily"
     with llm.attempts_logged(lines.append):
         chain.invoke("z")
-    assert lines[4] == "big skipped (overloaded for this run)"
+    assert lines[4] == "big skipped (daily for this run)"
 
 
 @pytest.mark.parametrize("cause, reason", [
@@ -314,7 +349,7 @@ def test_the_network_gets_one_new_attempt_then_every_gemini_model_is_skipped(gem
 def test_a_new_task_tries_the_skipped_models_again(gemini_chain):
     from job_watch import quota
     chain = gemini_chain([google_429("RequestsPerDay")], [google_429("RequestsPerDay")])
-    assert chain.invoke("x").content == "ollama:q" and llm.stop_cause() == "Gemini daily quota spent"
+    assert chain.invoke("x").content == "ollama:q" and llm.stop_cause() == "Gemini daily quota spent (a, b)"
     llm.allow_local()
     llm.new_task()
     assert not llm.only_local_left() and not llm.local_allowed()
