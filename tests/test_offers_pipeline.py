@@ -933,7 +933,10 @@ def test_a_successful_reading_or_another_url_starts_the_count_again(monkeypatch)
     conn.close()
 
 
-@pytest.mark.parametrize("outcome", ["gemini", "overload", "cancelled", "own network"])
+ROBOTS_UNREADABLE = "session error: robots.txt unreadable (HTTP 429, bot protection?): a.example; left for the next run"
+
+
+@pytest.mark.parametrize("outcome", ["gemini", "overload", "cancelled", "own network", "robots.txt unreadable"])
 def test_gemini_failures_and_stops_of_the_user_do_not_count(monkeypatch, outcome):
     from job_watch import llm, stopping
     from job_watch.offers.listed import connect as connect_listed, site_failures
@@ -941,6 +944,8 @@ def test_gemini_failures_and_stops_of_the_user_do_not_count(monkeypatch, outcome
         llm.gemini_off("billing")                                            # 402: every Gemini model off
         _sites(monkeypatch, {"A": ["error"]})
         monkeypatch.setattr(career_sites, "stop_cause", lambda: "")          # the run goes on (continue_local)
+    elif outcome == "robots.txt unreadable":                                 # not the site's rule: next run
+        _sites(monkeypatch, {"A": [ROBOTS_UNREADABLE]})
     else:
         error = {"overload": llm.OverloadedTooLong(), "cancelled": stopping.Cancelled(),
                  "own network": RuntimeError("net::ERR_INTERNET_DISCONNECTED at https://a.example")}[outcome]
@@ -949,6 +954,7 @@ def test_gemini_failures_and_stops_of_the_user_do_not_count(monkeypatch, outcome
     conn = connect_listed()
     assert site_failures(conn) == {}
     conn.close()
+    assert "A" in to_read()                                                  # left for the next run
 
 
 def test_a_database_made_before_the_failures_is_read_and_completed(tmp_path):

@@ -29,10 +29,10 @@ def test_the_cause_of_an_unreadable_robots_txt_is_kept(monkeypatch):
     assert access.robots_problem("https://www.nestle.ch/jobs") == "site unreachable, network unreachable"
 
     class Refused:
-        status_code, ok, text = 403, False, ""
+        status_code, ok, text, headers = 403, False, "", {}
     monkeypatch.setattr(access.requests, "get", lambda url, **options: Refused())
     assert access.robots_status("https://guarded.example/") == access.ERROR
-    assert access.robots_problem("https://guarded.example/") == "HTTP 403 (bot protection?)"
+    assert access.robots_problem("https://guarded.example/") == "HTTP 403, bot protection?"
 
     def slow(url, **options):
         raise requests.ReadTimeout("read timed out")

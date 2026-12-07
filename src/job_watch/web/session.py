@@ -1,13 +1,18 @@
 """Persistent browser session for the list agent: guarded navigation, numbered observations, guarded clicks.
 
 Every document request (main frame and iframes) must be GET and allowed by robots.txt
-(access.can_fetch); main-frame navigations must also stay on the host of the start URL.
+(access.can_fetch); main-frame navigations must also stay on the host of the start URL. The robots.txt of
+the start URL is read through the browser context of the session, the client that reads its pages, with
+the same honest user agent (access.robots_status with a strict reader): a robots.txt that cannot be read
+refuses the session ("robots.txt unreadable ..."), as a rule or a blocked domain does ("start URL not
+allowed").
 Sub-requests (XHR, scripts, images, styles) are not filtered, as in render_page.
 
 Clicks go through click_rules.check() on the observed facts, then through session checks:
 the id must come from the last observation, the control must not have changed since, the
 click budget must not be spent, and the control must be clickable without force.
 """
+import contextlib
 import time
 from typing import Literal
 from urllib.parse import urlsplit
@@ -252,13 +257,19 @@ class BrowserSession:
 
     def __enter__(self) -> "BrowserSession":
         stopping.check()                            # stop now: no new page
-        if not access.can_fetch(self.start_url):
-            self._log("navigation_refused", f"start URL not allowed: {self.start_url}")
-            raise SessionError(f"start URL not allowed: {self.start_url}")
+        if access.blocked_domain(self.start_url):
+            self._refuse_start(f"start URL not allowed: {self.start_url}")
         self._playwright = sync_playwright().start()
         try:
             self._browser = self._playwright.chromium.launch(headless=True)
             self._context = self._browser.new_context(user_agent=config.USER_AGENT, accept_downloads=False)
+            status = access.robots_status(self.start_url, read=self._read_robots)
+            if status != access.ALLOWED:
+                self.__exit__(None, None, None)
+                problem = access.robots_problem(self.start_url) or "unknown cause"
+                self._refuse_start(f"start URL not allowed: {self.start_url}" if status == access.DISALLOWED else
+                                   f"{access.UNREADABLE} ({problem}): {urlsplit(self.start_url).netloc}; "
+                                   "left for the next run")
             self._context.route("**/*", self._guard)
             self.page = self._context.new_page()
             self.page.on("download", self._on_download)
@@ -270,6 +281,30 @@ class BrowserSession:
             self.__exit__(None, None, None)
             raise SessionError(f"start page failed: {str(error)[:200]}") from error
         return self
+
+    def _refuse_start(self, message: str) -> None:
+        self._log("navigation_refused", message)
+        raise SessionError(message)
+
+    def _read_robots(self, base_url: str) -> access.RobotsAnswer:
+        """The robots.txt of a site through the browser context of the session (before its guard: robots.txt
+        is always fetched), in a page of its own closed at once: the first answer only, nothing waited for,
+        clicked or solved."""
+        page = self._context.new_page()
+        try:
+            response = page.goto(f"{base_url}/robots.txt", wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)
+            if response is None:
+                raise access.RobotsUnreachable("no answer")
+            headers = response.headers
+            return access.RobotsAnswer(response.status, headers.get("content-type", ""), response.text(),
+                                       challenge="cf-mitigated" in headers, strict=True)
+        except PlaywrightTimeoutError as error:
+            raise access.RobotsUnreachable(f"no answer within {PAGE_TIMEOUT_MS / 1000:.0f} s") from error
+        except PlaywrightError as error:
+            raise access.RobotsUnreachable(f"page failed to load: {str(error).splitlines()[0][:120]}") from error
+        finally:
+            with contextlib.suppress(PlaywrightError):
+                page.close()
 
     def __exit__(self, *exc_info) -> None:
         for close in ("_context", "_browser"):

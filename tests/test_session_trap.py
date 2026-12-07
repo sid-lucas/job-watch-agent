@@ -647,3 +647,48 @@ def test_offers_in_an_accordion_get_the_link_of_their_closed_panel(site):
     assert checked["Pentester H/F"].link.endswith("job=pentester") and checked["Pentester H/F"].verified
     assert checked["Ingénieur DevSecOps Junior (CDI)"].verified
     assert checked["Architecte Cloud H/F"].link == "" and not checked["Architecte Cloud H/F"].verified
+
+
+@pytest.fixture
+def fresh_robots(monkeypatch, tmp_path):
+    """No robots.txt read yet; the default reader (requests) must not be used by the session."""
+    from job_watch import config
+    from job_watch.web import access
+    monkeypatch.setattr(access, "_robots_cache", {})
+    monkeypatch.setattr(access, "_robots_problems", {})
+    monkeypatch.setattr(config, "ROBOTS_CACHE_PATH", tmp_path / "robots_cache.json")
+
+    def no_request(base_url):
+        raise AssertionError("robots.txt read with requests")
+    monkeypatch.setattr(access, "read_with_requests", no_request)
+    return access
+
+
+def test_the_robots_txt_of_the_start_url_is_read_through_the_browser_and_kept(site, fresh_robots):
+    base, log = site
+    with session(base, "list1.html") as s:
+        assert s.observe().text
+    assert [path for _, _, path in log][:2] == ["/robots.txt", "/list1.html"]
+    from job_watch import config
+    import json
+    assert "Disallow: /private/" in json.loads(config.ROBOTS_CACHE_PATH.read_text())["sites"][base]["rules"]
+
+
+def test_a_start_url_forbidden_by_robots_txt_is_refused_with_its_message(site, fresh_robots):
+    from job_watch.web.session import SessionError
+    base, log = site
+    with pytest.raises(SessionError, match=r"^start URL not allowed: http://127\.0\.0\.1:\d+/private/list2\.html$"):
+        session(base, "private/list2.html").__enter__()
+    assert [path for _, _, path in log] == ["/robots.txt"]                    # the trap page never requested
+
+
+def test_an_unreadable_robots_txt_refuses_the_session_and_says_so(site, fresh_robots, monkeypatch):
+    from job_watch.web.session import SessionError
+    base, log = site
+    monkeypatch.setattr(BrowserSession, "_read_robots", lambda self, base_url: fresh_robots.RobotsAnswer(
+        429, "text/html", "<!DOCTYPE html><title>Just a moment...</title>", challenge=True, strict=True))
+    host = urlsplit(base).netloc
+    with pytest.raises(SessionError) as refused:
+        session(base, "list1.html").__enter__()
+    assert str(refused.value) == f"robots.txt unreadable (HTTP 429, bot protection?): {host}; left for the next run"
+    assert log == []                                                          # no page opened

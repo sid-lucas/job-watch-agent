@@ -281,7 +281,7 @@ Principle: a stop never leaves anything half written, and the work finished befo
 ## Web access and security
 
 - `robots_status` returns `allowed`, `disallowed` (blocked domain or robots.txt rule) or `error` (robots.txt unreadable). `can_fetch` only accepts `allowed`. An error is never turned into a final `blocked`.
-- robots.txt is downloaded once per site and per run (cache); failures are not cached, so they are retried.
+- robots.txt is read through the client that reads the pages (the browser context of the list agent session, requests elsewhere), with the same honest user agent; a read robots.txt is kept on disk for 24 h (`robots_cache.json`, shared), failures are not kept and are retried. For the session, only a 200 plain-text answer (or a 404) counts; a challenge or an HTML page leaves the company for the next run ("robots.txt unreadable"), not counted as a failure of the site.
 - A missing robots.txt (404) means allowed.
 - `BLOCKED_DOMAINS` overrides robots.txt for sites whose terms forbid automated access (jobs.ch, jobup.ch, LinkedIn, Indeed...). Their offers come from official e-mail alerts only.
 - Honest user agent, low volume, no evasion of protections.

@@ -55,6 +55,7 @@ config.APPLICATIONS_DIR = _SESSION_DIR / "personal" / "applications"
 config.GEMINI_USAGE_PATH = _SESSION_DIR / "gemini_usage.json"                         # Gemini requests today
 config.LINK_CHECK_PER_RUN = 0                   # no link of a test offer checked on the network by a collection
 config.MISSING_DETAILS_PER_RUN = 0              # no page of a test offer opened by a collection
+config.ROBOTS_CACHE_PATH = _SESSION_DIR / "robots_cache.json"                       # robots.txt read
 config.LOG_DIR = _SESSION_DIR / "logs"                                                  # journal of the runs
 
 
@@ -66,7 +67,7 @@ def data_stays_out_of_reach():
     assert Path(config.LOG_DIR).resolve() not in [p.resolve() for p in _REAL_LOGS], "a test used the real journal"
     for path in (config.DB_PATH, config.REGISTRY_PATH, config.MATCH_DB_PATH, config.GEMINI_USAGE_PATH, config.PROFILE_PATH,
                  config.CV_TEMPLATE_PATH, config.TEMPLATES_DIR, config.CATALOG_PATH, config.OLD_CATALOG_PATH,
-                 config.APPLICATIONS_DIR):
+                 config.APPLICATIONS_DIR, config.ROBOTS_CACHE_PATH):
         assert not any(real.resolve() in Path(path).resolve().parents for real in _REAL_DATA), \
             f"a test left a path in the user's data: {path}"
 

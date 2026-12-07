@@ -40,6 +40,7 @@ from job_watch.offers.nodes import score_offers, step, wants
 from job_watch.report import failure, say
 from job_watch.offers.state import JobState, Offer
 from job_watch.registry.store import load_registry
+from job_watch.web import access
 
 SOURCE = "career_site"
 
@@ -97,15 +98,16 @@ def failed_stop(stop: str) -> bool:
 
 def site_failure(stop: str = "", error: BaseException | None = None) -> str:
     """Why a reading failed because of the site ("" when it did not fail, or not clearly because of the site):
-    the browser session refused (start URL not allowed, robots.txt...), the list agent stopped on an error
-    with Gemini still there, or an error while the list was read. Never: Gemini lost for the run (billing,
-    quotas, key, network), a stop by the user, the network of this computer."""
+    the browser session refused (start URL not allowed by robots.txt or a blocked domain...), the list agent
+    stopped on an error with Gemini still there, or an error while the list was read. Never: Gemini lost for
+    the run (billing, quotas, key, network), a stop by the user, the network of this computer, a robots.txt
+    that could not be read (left for the next run: a bot protection may answer one client and not another)."""
     if stopping.cancelled() or llm.local_only_cause():
         return ""
     if error is not None:
         text = f"{type(error).__name__}: {error}"
-        return "" if _OWN_NETWORK.search(text) else text
-    if not failed_stop(stop) or _OWN_NETWORK.search(stop):
+        return "" if _OWN_NETWORK.search(text) or access.UNREADABLE in text else text
+    if not failed_stop(stop) or _OWN_NETWORK.search(stop) or access.UNREADABLE in stop:
         return ""
     return stop if stop != "error" else "the list agent stopped before the end (error)"
 

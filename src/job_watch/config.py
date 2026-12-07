@@ -237,6 +237,9 @@ MISSING_DETAILS_TRIES = 3      # tries of a page refused before the collection s
 DETAIL_PAUSE_SECONDS = 2     # pause between two offer pages, out of politeness to the site
 DETAIL_MAX_CHARS = 20000     # raw text kept per offer page (detail extraction, then the ad text of the offer)
 ROBOTS_TIMEOUT = 10     # seconds
+# robots.txt read successfully, kept per site for this long, shared by every run (web/access.py): public data
+ROBOTS_CACHE_PATH = DATA_DIR / "robots_cache.json"
+ROBOTS_CACHE_HOURS = 24
 
 # Domains never fetched, whatever their robots.txt says (terms of use forbid automated access)
 BLOCKED_DOMAINS = ["jobs.ch", "jobup.ch", "jobscout24.ch", "linkedin.com", "indeed.com"]
