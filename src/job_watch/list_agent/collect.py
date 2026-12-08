@@ -19,7 +19,7 @@ from job_watch.list_agent.extraction import CheckedOffer, extract_observations
 from job_watch.llm import calls_since, local_answered, model_calls
 from job_watch.offers.listed import save_reading, known_keys, now_iso, save_listed_offers
 from job_watch.offers.ask_criteria import OfferInput
-from job_watch.offers.prefilter import COUNTRY, SENIORITY, prefilter_reason
+from job_watch.offers.prefilter import COUNTRY, SENIORITY, TITLE_WORDS, prefilter_reason
 from job_watch.offers.scoring import Asked, ask, screen_listings
 from job_watch.offers.triage import TriageInput, triage_offers
 
@@ -60,7 +60,7 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
     # Pre-filter by the code (no LLM call), then triage of the new offers left (known ones were judged when first seen)
     for offer in extraction.offers:
         if offer.key in new and (reason := prefilter_reason(offer.title, offer.location, config.COLLECT_COUNTRIES,
-                                                            config.SENIORITY_WORDS)):
+                                                            config.SENIORITY_WORDS, config.EXCLUDE_TITLE_WORDS)):
             offer.rejected_by = [reason]
     if log and (filtered := prefiltered(extraction.offers, new)):
         log("pre-filter: " + ", ".join(f"{n} filtered out ({why})" for why, n in filtered.items() if n))
@@ -87,10 +87,11 @@ def collect_company(company: str, url: str, conn: sqlite3.Connection,
 
 
 def prefiltered(offers: list[CheckedOffer], keys) -> dict[str, int]:
-    """New offers set aside by the pre-filter of the code, by reason ("country", "seniority")."""
+    """New offers set aside by the pre-filter of the code, by reason ("country", "seniority", "title words")."""
     chosen = [o for o in offers if o.key in keys and o.rejected_by]
     counts = {"country": sum(o.rejected_by[0].startswith(COUNTRY) for o in chosen),
-              "seniority": sum(o.rejected_by[0].startswith(SENIORITY) for o in chosen)}
+              "seniority": sum(o.rejected_by[0].startswith(SENIORITY) for o in chosen),
+              "title words": sum(o.rejected_by[0].startswith(TITLE_WORDS) for o in chosen)}
     return counts if any(counts.values()) else {}
 
 

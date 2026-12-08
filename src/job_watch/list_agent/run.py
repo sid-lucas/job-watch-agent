@@ -13,6 +13,7 @@ from job_watch import config
 from job_watch.list_agent.graph import build_graph
 from job_watch.list_agent.state import initial_state
 from job_watch.list_agent.tools import make_tools
+from job_watch.llm import CHAIN_MODEL
 from job_watch.web.session import Observation, SessionError, TrailEvent
 from job_watch.web.session_thread import SessionThread
 
@@ -55,9 +56,10 @@ def pages_reached(trail: list[TrailEvent]) -> int:
 
 
 def model_name(answer: AIMessage) -> str:
-    """Model that produced an answer, as reported by the provider."""
+    """Model that produced an answer: the model of the chain that answered (llm.CHAIN_MODEL), else as
+    reported by the provider."""
     meta = answer.response_metadata or {}
-    return str(meta.get("model_name") or meta.get("model") or "?")
+    return str(meta.get(CHAIN_MODEL) or meta.get("model_name") or meta.get("model") or "?")
 
 
 def progress_printer(log):

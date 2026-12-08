@@ -1,6 +1,6 @@
 """Pre-filter of a listed offer by the code, before any LLM call (settings.toml, [collect]): its location
-names another country than the ones of the user, or its title holds a seniority word. An empty list in
-the settings: no filter.
+names another country than the ones of the user, or its title holds a seniority word or another word to
+exclude (a doctoral position, an open application...). An empty list in the settings: no filter.
 
 Country: the location shown in the list is searched for country names (ISO 3166-1, in LANGUAGES), country
 codes (ISO alpha-2 and alpha-3, written in capitals) and first-level subdivisions (ISO 3166-2: states,
@@ -21,6 +21,7 @@ LANGUAGES = ("de", "fr", "it", "es", "pt", "nl")      # besides the English name
 PREFILTERED = "filtered out:"                     # start of the reasons of the pre-filter
 COUNTRY = f"{PREFILTERED} country"
 SENIORITY = f"{PREFILTERED} seniority"
+TITLE_WORDS = f"{PREFILTERED} title words"
 
 
 def fold(text: str) -> str:
@@ -111,17 +112,21 @@ def other_country(location: str, countries: list[str]) -> str:
 
 
 def seniority_word(title: str, words: list[str]) -> str:
-    """The first of the words that the title holds as a whole word, any case, "" when none."""
+    """The first of the words (or phrases) that the title holds as a whole word, any case and accents, ""
+    when none."""
     folded = fold(title)
     return next((word for word in words if re.search(rf"(?<![a-z0-9]){re.escape(fold(word))}(?![a-z0-9])", folded)),
                 "")
 
 
-def prefilter_reason(title: str, location: str, countries: list[str], words: list[str]) -> str:
+def prefilter_reason(title: str, location: str, countries: list[str], words: list[str],
+                     excluded: list[str] = ()) -> str:
     """Why the code sets a listed offer aside before any LLM call ("filtered out: country (United States)"),
-    "" when it is kept."""
+    "" when it is kept. words: seniority words; excluded: other words or phrases of the title to exclude."""
     if country := other_country(location, countries):
         return f"{COUNTRY} ({country})"
     if word := seniority_word(title, words):
         return f"{SENIORITY} ({word})"
+    if word := seniority_word(title, list(excluded)):
+        return f"{TITLE_WORDS} ({word})"
     return ""

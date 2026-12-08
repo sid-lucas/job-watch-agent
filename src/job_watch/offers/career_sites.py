@@ -28,6 +28,7 @@ from job_watch.list_agent.collect import (CompanyCollection, DetailCollection, c
                                          prefiltered)
 from job_watch.list_agent.detail import plan_details
 from job_watch.list_agent.extraction import CheckedOffer
+from job_watch.list_agent.state import LLM_FAILED
 from job_watch.offers.ad_text import SKIPPED_WORDS, page_note
 from job_watch import config, stopping
 from job_watch import llm
@@ -145,6 +146,8 @@ def reading_outcome(collection: CompanyCollection) -> tuple[str, bool]:
         return "", False
     if collection.offers:
         return "", True
+    if collection.stop == LLM_FAILED:           # no model answered a turn (Gemini, Kie): not the site
+        return "", False
     if failed := site_failure(collection.stop):
         return failed, False
     empty_list = not complete_reading(collection.stop, collection.stated_total, 0, collection.failed_chunks,
@@ -384,7 +387,8 @@ def fetch_career_sites(state: JobState) -> dict:
                 overloaded = 0
                 counted(conn, company, url, *reading_outcome(collection))
                 # Offers left for later, or Gemini lost while its list was read: read again on the next run
-                if collection.deferred or (stop_cause() and (collection.stop == "error" or collection.failed_chunks)):
+                if collection.deferred or (stop_cause() and (collection.stop in ("error", LLM_FAILED)
+                                                             or collection.failed_chunks)):
                     left.append(company)
             except llm.OverloadedTooLong:
                 minutes = llm.OVERLOAD_MAX_WAIT_PER_COMPANY // 60

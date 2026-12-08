@@ -940,7 +940,8 @@ def test_a_successful_reading_or_another_url_starts_the_count_again(monkeypatch)
 ROBOTS_UNREADABLE = "session error: robots.txt unreadable (HTTP 429, bot protection?): a.example; left for the next run"
 
 
-@pytest.mark.parametrize("outcome", ["gemini", "overload", "cancelled", "own network", "robots.txt unreadable"])
+@pytest.mark.parametrize("outcome", ["gemini", "overload", "cancelled", "own network", "robots.txt unreadable",
+                                     "llm failed"])
 def test_gemini_failures_and_stops_of_the_user_do_not_count(monkeypatch, outcome):
     from job_watch import llm, stopping
     from job_watch.offers.listed import connect as connect_listed, site_failures
@@ -950,6 +951,8 @@ def test_gemini_failures_and_stops_of_the_user_do_not_count(monkeypatch, outcome
         monkeypatch.setattr(career_sites, "stop_cause", lambda: "")          # the run goes on (continue_local)
     elif outcome == "robots.txt unreadable":                                 # not the site's rule: next run
         _sites(monkeypatch, {"A": [ROBOTS_UNREADABLE]})
+    elif outcome == "llm failed":                                            # no model answered a turn, while
+        _sites(monkeypatch, {"A": ["llm_failed"]})                           # a cloud model is still there (Kie)
     else:
         error = {"overload": llm.OverloadedTooLong(), "cancelled": stopping.Cancelled(),
                  "own network": RuntimeError("net::ERR_INTERNET_DISCONNECTED at https://a.example")}[outcome]

@@ -11,7 +11,10 @@ from typing import Annotated, Literal, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
-StopReason = Literal["finished", "llm_budget", "page_budget", "no_new_content", "navigation_refused", "error"]
+# llm_failed: no model could answer a turn (every one failed or none may decide): neither the site nor a budget
+StopReason = Literal["finished", "llm_budget", "page_budget", "no_new_content", "navigation_refused", "error",
+                     "llm_failed"]
+LLM_FAILED = "llm_failed"
 
 
 class ListAgentState(TypedDict):

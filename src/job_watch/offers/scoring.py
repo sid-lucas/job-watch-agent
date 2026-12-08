@@ -54,7 +54,7 @@ def ask(query: OfferInput, full_ad: bool, log: Callable[[str], None] | None = No
         progress: str = "") -> Asked | None:
     """One LLM call: the criteria answered for this offer, with the model that answered.
 
-    None: deferred (Gemini gave no answer, and no local model may replace it).
+    None: deferred (no cloud model answered, and no local model may replace it).
     log: optional, receives one line: progress, title, model and duration.
     """
     label = f"criteria{' ' + progress if progress else ''}: {query.title[:60]!r}"
@@ -62,7 +62,7 @@ def ask(query: OfferInput, full_ad: bool, log: Callable[[str], None] | None = No
     _, raw = answer_offer(config.SETTINGS, query, full_ad=full_ad)
     if raw is None and not local_decides():
         if log:
-            log(f"{label} deferred to the next run (no answer of Gemini)")
+            log(f"{label} deferred to the next run (no cloud model answered)")
         return None
     model = next((name for name in calls_since(before) if " " not in name), "") if raw is not None else ""
     if log:

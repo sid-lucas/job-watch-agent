@@ -249,3 +249,87 @@ def test_kie_unavailable_never_waits_past_the_overload_budget_then_the_run_stops
     cause = llm.stop_cause()
     assert cause == "Gemini daily quota spent (a), Kie unavailable"
     assert llm.special_stop(cause) == "Stopped: Kie unavailable (every Kie model), run again later."
+
+
+# ---------- v3.6.2: the list agent through Kie, the errors said, no retry of models out ----------
+
+class ToolClient:
+    """A client with bind_tools: records the messages of each call, answers a tool call."""
+    def __init__(self, name, seen, error=None):
+        self.name, self.seen, self.error = name, seen, error
+
+    def bind_tools(self, tools):
+        def answer(messages):
+            self.seen.append((self.name, messages))
+            if self.error:
+                raise self.error
+            return AIMessage(content="", tool_calls=[{"name": "observe", "args": {}, "id": "c2"}])
+        return RunnableLambda(answer)
+
+
+def test_kie_gets_the_tool_history_as_plain_text_and_the_turn_names_its_model(kie, monkeypatch):
+    from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+    from job_watch.list_agent.run import model_name
+    seen = []
+    monkeypatch.setattr(llm, "_client", lambda provider, model, **o: ToolClient(f"{provider}:{model}", seen))
+    llm.gemini_off("daily")
+    history = [SystemMessage(content="rules"), HumanMessage(content="Company: Bank."),
+               AIMessage(content="", tool_calls=[{"name": "observe", "args": {}, "id": "c1"}]),
+               ToolMessage(content="Page: Jobs. [4] Next page", tool_call_id="c1", name="observe")]
+    answer = llm.tool_llm(("observe",), (("gemini", "a"), ("kie", "gemini-3-8-flash"))).invoke(history)
+    (name, sent), = seen
+    assert name == KIE and [type(m).__name__ for m in sent] == ["SystemMessage", "HumanMessage", "AIMessage",
+                                                                "HumanMessage"]
+    assert sent[2].content == "I call the tool observe({})." and not sent[2].tool_calls
+    assert sent[3].content == "Result of observe:\nPage: Jobs. [4] Next page"
+    assert answer.tool_calls[0]["name"] == "observe" and model_name(answer) == KIE      # not "?"
+    llm.new_task()
+    seen.clear()
+    llm.tool_llm.cache_clear()
+    llm.tool_llm(("observe",), (("gemini", "a"),)).invoke(history)                    # Gemini: history unchanged
+    assert seen[0][1] == history
+
+
+def test_the_error_said_is_the_last_real_failure_not_the_skip_of_the_first_model(kie, capsys):
+    llm.gemini_off("daily")
+    refused = RuntimeError("Connection error.")
+    refused.__cause__ = llm.KieError(400, "Message content is null")
+    assert llm.call_with_retry(chain(kie_errors=[refused] * 2, kie_36_errors=[]).invoke, "x").content == KIE_36
+    out = capsys.readouterr().out
+    assert "LLM error" not in out                                               # 3.6 Flash answered
+    before = llm.model_calls()
+    assert llm.call_with_retry(llm._chain([fake("gemini:a"), fake(KIE, [refused] * 9)]).invoke, "x") is None
+    lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    assert lines == [f"LLM error (all models), attempt 1/2: {KIE} RuntimeError: Connection error.",
+                     f"LLM error (all models), attempt 2/2: {KIE} RuntimeError: Connection error."]
+    assert llm.calls_since(before)[f"{KIE} failed"] == 2                         # Kie not out: tried again
+
+
+def test_no_new_attempt_when_every_model_is_out_for_the_run(kie, monkeypatch, capsys):
+    waits = []
+    monkeypatch.setattr(llm.stopping, "sleep", waits.append)
+    llm.gemini_off("daily")
+    quota.record_kie(1.0, 10, 10)                                               # Kie: budget reached
+    assert llm.call_with_retry(llm._chain([fake("gemini:a"), fake(KIE)]).invoke, "x") is None
+    assert waits == [] and capsys.readouterr().out.strip() == (
+        "LLM error (all models), attempt 1/2: ModelSkipped: gemini:a unavailable for this run (daily); every model "
+        "is out for this run, no new attempt")
+
+    def broken():                                                               # not a chain of models: as before
+        raise RuntimeError("overloaded")
+    assert llm.call_with_retry(broken) is None and waits == [5]
+
+
+def test_a_kie_answer_without_its_tool_call_is_a_failure_and_the_next_model_answers(kie, monkeypatch):
+    class Client:
+        def __init__(self, model):
+            self.model = model
+
+        def with_structured_output(self, schema, **options):
+            return RunnableLambda(lambda value: None if self.model == "gemini-3-8-flash" else {"ok": self.model})
+    monkeypatch.setattr(llm, "_client", lambda provider, model, **options: Client(model))
+    llm.gemini_off("daily")
+    seen = []
+    with llm.attempts_logged(seen.append):
+        assert llm.structured_llm(dict).invoke("x") == {"ok": "gemini-3-6-flash"}
+    assert "gemini-3-8-flash failed (NoStructuredAnswer) after 0s, next model" in seen

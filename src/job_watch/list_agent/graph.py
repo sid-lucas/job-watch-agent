@@ -11,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from job_watch import config
-from job_watch.list_agent.state import ListAgentState
+from job_watch.list_agent.state import LLM_FAILED, ListAgentState
 from job_watch.list_agent.tools import SCHEMAS
 from job_watch.llm import call_with_retry, decision_models, tool_llm
 
@@ -87,8 +87,9 @@ def agent(state: ListAgentState) -> dict:
               if models else None)
     calls = state["llm_calls"] + 1
     if answer is None:
-        return {"messages": summaries, "llm_calls": calls, "stop_reason": "error",
-                "trail": [f"llm call {calls}: every model failed"]}
+        return {"messages": summaries, "llm_calls": calls, "stop_reason": LLM_FAILED,
+                "trail": [f"llm call {calls}: every model failed" if models else
+                          f"llm call {calls}: no model may answer"]}
     trail = []
     if len(answer.tool_calls) > 1:
         trail.append(f"llm call {calls}: {len(answer.tool_calls)} tool calls asked, only the first kept")

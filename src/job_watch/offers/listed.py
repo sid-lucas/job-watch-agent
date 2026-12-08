@@ -80,7 +80,7 @@ def complete_reading(stop: str, stated_total: int | None, found: int, failed_chu
 
 def site_or_budget_stop(stop: str) -> bool:
     """A stop of the list agent by the site, or by one of its own budgets (LLM calls, pages, steps, nothing new):
-    neither Gemini nor an unclear error ("error", "session error: ...", "no tool call")."""
+    neither Gemini nor an unclear error ("error", "llm_failed", "session error: ...", "no tool call")."""
     return (stop.startswith("finish:") or stop in ("llm_budget", "page_budget", "no_new_content")
             or stop.startswith("recursion_limit"))
 

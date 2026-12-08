@@ -136,3 +136,23 @@ def test_run_list_agent_streams_through_the_budgets_node(monkeypatch):
                                       on_update=agent_run.progress_printer(lines.append))
     assert result.stop == "no_new_content" and result.llm_calls == 9
     assert lines[-1].startswith("turn 10: stop no_new_content (budget: 3 pagination clicks in a row")
+
+
+def test_no_model_answering_a_turn_stops_the_run_as_llm_failed_not_as_an_error(monkeypatch):
+    class FailsAtTurn2(ScriptedLLM):
+        def invoke(self, messages):
+            if self.calls == 1:
+                raise RuntimeError("Kie code 400: Message content is null")
+            return super().invoke(messages)
+
+    def once(func, *args):                      # call_with_retry, one attempt
+        try:
+            return func(*args)
+        except RuntimeError:
+            return None
+    monkeypatch.setattr(graph, "call_with_retry", once)
+    final = run(fake_tools([40]), FailsAtTurn2(), monkeypatch)
+    assert final["stop_reason"] == "llm_failed" and final["trail"][-1] == "llm call 2: every model failed"
+    monkeypatch.setattr(graph, "decision_models", lambda: ())                   # no model may decide
+    final = run(fake_tools([40]), ScriptedLLM(), monkeypatch)
+    assert final["stop_reason"] == "llm_failed" and final["trail"][-1] == "llm call 1: no model may answer"

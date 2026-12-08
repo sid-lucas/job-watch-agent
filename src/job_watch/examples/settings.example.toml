@@ -17,6 +17,11 @@ continue_local = false
 countries = ["Switzerland"]
 # An offer whose title holds one of these words (whole word, any case) is set aside
 seniority_words = ["Senior", "Sr", "Staff", "Principal", "Lead", "Head", "Director", "Manager", "Distinguished"]
+# An offer whose title holds one of these words or phrases (whole words, any case) is set aside too: doctoral
+# positions, open applications... (internships are kept)
+exclude_title_words = ["PhD", "Ph.D", "Doctoral", "Doctorate", "Postdoc", "Postdoctoral", "Post-doc", "Doktorand",
+                       "Doktorandin", "Doctorant", "Doctorante", "Spontaneous Application", "Unsolicited Application",
+                       "Open Application", "Candidature spontanée", "Initiativbewerbung", "Roster", "Surprise us"]
 # Pages read at most per job list: past it, the reading stops and does not count as complete (no offer closed)
 max_pages = 10
 

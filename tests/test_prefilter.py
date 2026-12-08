@@ -1,5 +1,5 @@
 """Pre-filter of the listed offers by the code (offers/prefilter.py), before any LLM call: country of the
-location, seniority word of the title. Fakes only: no browser, no LLM."""
+location, seniority word or another word to exclude in the title. Fakes only: no browser, no LLM."""
 from types import SimpleNamespace
 
 import pytest
@@ -74,10 +74,12 @@ def offer(key: str, title: str, location: str) -> CheckedOffer:
 
 def test_the_pre_filter_sets_offers_aside_before_the_triage_and_the_criteria(monkeypatch):
     listed = [offer("a", "Security Analyst", "Zürich, Switzerland"), offer("b", "SOC Analyst", "US, CA, Santa Clara"),
-              offer("c", "Senior Pentester", "Geneva"), offer("d", "Known Analyst", "Austin, TX")]
+              offer("c", "Senior Pentester", "Geneva"), offer("d", "Known Analyst", "Austin, TX"),
+              offer("e", "PhD Position in Cryptography", "Lausanne")]
     triaged, screened, lines = [], [], []
     monkeypatch.setattr(config, "COLLECT_COUNTRIES", SWITZERLAND)
     monkeypatch.setattr(config, "SENIORITY_WORDS", WORDS)
+    monkeypatch.setattr(config, "EXCLUDE_TITLE_WORDS", EXCLUDED)
     monkeypatch.setattr(collect.agent_run, "run_list_agent", lambda url, company, on_update=None: SimpleNamespace(
         stop="finish: last_page_reached", trail=[], observations=[], seconds=1.0))
     monkeypatch.setattr(collect, "extract_observations", lambda company, observations, log=None: SimpleNamespace(
@@ -88,9 +90,38 @@ def test_the_pre_filter_sets_offers_aside_before_the_triage_and_the_criteria(mon
     monkeypatch.setattr(collect, "screen_listings",
                         lambda offers, company, log=None: [screened.append(o.title) or True for o in offers])
     result = collect.collect_company("Bank", "https://bank.example/jobs", None, log=lines.append)
-    assert triaged == screened == ["Security Analyst"]                         # no LLM call for b and c
-    assert "pre-filter: 1 filtered out (country), 1 filtered out (seniority)" in lines
+    assert triaged == screened == ["Security Analyst"]                         # no LLM call for b, c and e
+    assert ("pre-filter: 1 filtered out (country), 1 filtered out (seniority), 1 filtered out (title words)"
+            in lines)
+    assert listed[4].rejected_by == ["filtered out: title words (PhD)"]
     assert [o.title for o in result.new_kept] == ["Security Analyst"]
     assert listed[3].rejected_by == []                                         # known: left as it was
     assert listed[1].rejected_by == ["filtered out: country (United States)"]
-    assert source_counts(result, 1)["filtered"] == {"country": 1, "seniority": 1, "domain": 0, "criteria": 0}
+    assert source_counts(result, 1)["filtered"] == {"country": 1, "seniority": 1, "title words": 1, "domain": 0,
+                                                    "criteria": 0}
+
+
+EXCLUDED = ["PhD", "Ph.D", "Doctoral", "Postdoc", "Post-doc", "Doktorandin", "Candidature spontanée",
+            "Spontaneous Application", "Roster", "Surprise us"]
+
+
+@pytest.mark.parametrize("title, word", [
+    ("PhD Position in Cryptography", "PhD"), ("phd student (100%)", "PhD"), ("Ph.D. candidate, security", "Ph.D"),
+    ("Post-doc in Machine Learning", "Post-doc"), ("POSTDOC - Systems", "Postdoc"),
+    ("Doktorandin Informatik (m/w/d)", "Doktorandin"), ("Candidature spontanée", "Candidature spontanée"),
+    ("Candidature Spontanee - Genève", "Candidature spontanée"), ("Spontaneous  application", "Spontaneous Application"),
+    ("Talent Roster – IT", "Roster"), ("Surprise us!", "Surprise us"),
+    ("Prosterity Analyst", ""), ("Rostering Coordinator", ""), ("Doctoral", "Doctoral"), ("Postdoctoral fellow", ""),
+    ("Spontaneous developer", ""), ("IT Intern (6 months)", ""), ("Cybersecurity Internship", ""),
+    ("Graduate Engineer", "")])
+def test_title_words_to_exclude_match_whole_words_and_phrases_in_any_case(title, word):
+    assert prefilter_reason(title, "Geneva", SWITZERLAND, [], EXCLUDED) == (
+        f"filtered out: title words ({word})" if word else "")
+
+
+def test_a_seniority_word_is_named_first_and_no_list_means_no_filter():
+    assert prefilter_reason("Senior PhD Researcher", "", [], ["Senior"], ["PhD"]) == "filtered out: seniority (Senior)"
+    assert prefilter_reason("PhD Researcher", "", [], [], []) == ""
+    with pytest.raises(ValidationError):
+        CollectSettings(exclude_title_words=["PhD", " "])
+    assert CollectSettings(exclude_title_words=[" Roster "]).exclude_title_words == ["Roster"]

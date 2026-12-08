@@ -24,6 +24,7 @@ from typing import Literal
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import (ModelAuthenticationError, ModelConnectionError, ModelPermissionDeniedError,
                                        ModelRateLimitError)
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
@@ -138,7 +139,8 @@ CAUSES = {"no key": "no Gemini key", "key": "Gemini key refused", "region": "Gem
           "kie key": "Kie key refused (code 401)", "kie waits": "free Gemini models first",
           "kie unavailable": "Kie unavailable"}
 KIE = "kie:"                    # start of the name of a Kie model ("kie:gemini-3-8-flash")
-ALL_KIE = "kie:*"               # every Kie model at once (credits used up, key refused: one account)
+ALL_KIE = "kie:*"
+CHAIN_MODEL = "chain_model"     # key of the response metadata of an answer: "provider:model" of the chain               # every Kie model at once (credits used up, key refused: one account)
 
 
 def cause_text(cause: str) -> str:
@@ -190,6 +192,10 @@ def _overload_wait(wait: float) -> float:
         return wait
 # Failure kinds of the cloud models during one round of a chain (_cloud_rounds), filled by _guarded
 _round: ContextVar[list[str] | None] = ContextVar("round", default=None)
+# The real failures (model name, error) of one attempt of call_with_retry, skips left out: the last one is
+# logged, not the skip of the first model that the fallbacks raise (a list: LangChain runs each runnable in a
+# copy of the context, where a new value would be lost)
+_failures_seen: ContextVar[list[tuple[str, BaseException]] | None] = ContextVar("failures_seen", default=None)
 
 # Optional line per attempt of a model of a chain ("trying ...", "done in 3s", "failed (504) after
 # 90s, next model"), set by the caller around one call (attempts_logged)
@@ -325,6 +331,16 @@ def skip_cause(model: tuple[str, str]) -> str:
     tries the models one by one, to pass over those already out for the run before any call."""
     with _calls_lock:
         return _skip_cause(f"{model[0]}:{model[1]}")
+
+
+class NoStructuredAnswer(ValueError):
+    """A model answered without the tool call that carries the structured answer."""
+
+
+def _answered(value):
+    if value is None:
+        raise NoStructuredAnswer("no tool call in the answer (structured output)")
+    return value
 
 
 def kie_client_installed() -> bool:
@@ -542,6 +558,8 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
             try:
                 result = runnable.invoke(value, config)
             except Exception as error:
+                if (seen := _failures_seen.get()) is not None:
+                    seen.append((name, error))
                 kind, delay = classify_failure(error)
                 took = f"after {time.monotonic() - start:.0f}s"
                 if provider == "kie" and (down := kie_down(error)):
@@ -598,6 +616,8 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                 log(f"{shown} done in {time.monotonic() - start:.0f}s")
             if provider in ("gemini", "kie"):
                 quota.gemini_answered()             # a cloud model answers: no local model in its place
+            if isinstance(result, AIMessage):       # the model of the chain that answered (the turn lines)
+                result.response_metadata[CHAIN_MODEL] = name
             return result
 
     return RunnableLambda(call, name=f"guarded[{name}]")
@@ -859,9 +879,13 @@ def structured_llm(schema, models: tuple[tuple[str, str], ...] | None = None, ti
     temperature: None for the default of each provider."""
     options = {k: v for k, v in (("timeout", timeout), ("temperature", temperature)) if v is not None}
     def structured(provider: str) -> Callable:
-        # Kie documents function calling, not response_format: the schema goes as a tool
-        method = {"method": "function_calling"} if provider == "kie" else {}
-        return lambda client: client.with_structured_output(schema, **method)
+        if provider == "kie":
+            # Kie documents function calling, not response_format: the schema goes as a tool. An answer
+            # without the tool call is parsed as None, without an error: a failure of the model, said and
+            # passed to the next one
+            return lambda client: (client.with_structured_output(schema, method="function_calling")
+                                   | RunnableLambda(_answered))
+        return lambda client: client.with_structured_output(schema)
     return _chain([(f"{provider}:{model}", _built(provider, model, options, structured(provider)))
                    for provider, model in (llm_chain() if models is None else models)])
 
@@ -876,14 +900,37 @@ def _built(provider: str, model: str, options: dict, use: Callable) -> Runnable:
     return use(_client(provider, model, **options))
 
 
+def plain_tool_history(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """The tool calls and tool results of a conversation as plain text (Kie: its OpenAI endpoint takes neither
+    an assistant message with tool calls, sent with a null content, nor a tool message): a tool call becomes
+    "I call the tool observe({})." said by the assistant, a tool result "Result of observe: ..." said by the
+    user. The tools stay bound: the new answer is still a tool call."""
+    plain = []
+    for message in messages:
+        if isinstance(message, AIMessage) and message.tool_calls:
+            said = " ".join(f"I call the tool {call['name']}({call['args']})." for call in message.tool_calls)
+            text = message.content if isinstance(message.content, str) else ""
+            plain.append(AIMessage(content=f"{text}\n{said}".strip()))
+        elif isinstance(message, ToolMessage):
+            plain.append(HumanMessage(content=f"Result of {message.name or 'the tool'}:\n{message.content}"))
+        else:
+            plain.append(message)
+    return plain
+
+
 @cache
 def tool_llm(tools: tuple, models: tuple[tuple[str, str], ...] | None = None):
     """Models of the chain (or the given models), each bound to the given tools, tried in order.
 
     Binding is done per model before the fallbacks are chained: a fallback model receives
     the same tool schemas. The answer is an AIMessage; its tool_calls are requests only.
+    Kie gets the tool history as plain text (plain_tool_history).
     """
-    return _chain([(f"{provider}:{model}", _built(provider, model, {}, lambda c: c.bind_tools(list(tools))))
+    def bound(provider: str) -> Callable:
+        if provider == "kie":
+            return lambda client: RunnableLambda(plain_tool_history) | client.bind_tools(list(tools))
+        return lambda client: client.bind_tools(list(tools))
+    return _chain([(f"{provider}:{model}", _built(provider, model, {}, bound(provider)))
                    for provider, model in (llm_chain() if models is None else models)])
 
 
@@ -1013,13 +1060,33 @@ def local_call(messages: list, max_tokens: int, timeout: float, think: bool = Fa
 
 def call_with_retry(func, *args, attempts: int = 2, wait_seconds: int = 5):
     """Call an LLM function, with one short retry. Return None if every model keeps failing:
-    the caller then retries later instead of waiting."""
+    the caller then retries later instead of waiting. The error said is the last real failure of a
+    model (not the skip of a model out for the run); no new attempt when every model called or
+    skipped is now out for the run."""
     for attempt in range(1, attempts + 1):
+        before, seen = model_calls(), []
+        token = _failures_seen.set(seen)
         try:
             return func(*args)
         except Exception as error:   # any provider error; the type is printed so bugs stay visible
+            name, failure = seen[-1] if seen else ("", error)
+            again = attempt < attempts and _worth_retrying(calls_since(before))
             say(f"          LLM error (all models), attempt {attempt}/{attempts}: "
-                f"{type(error).__name__}: {str(error)[:80]}")
-            if attempt < attempts:
-                stopping.sleep(wait_seconds)
+                f"{name + ' ' if name else ''}{type(failure).__name__}: {str(failure)[:80]}"
+                + ("" if again or attempt == attempts else "; every model is out for this run, no new attempt"))
+            if not again:
+                break
+            stopping.sleep(wait_seconds)
+        finally:
+            _failures_seen.reset(token)
     return None
+
+
+def _worth_retrying(calls: dict[str, int]) -> bool:
+    """A new attempt may get an answer: no model of the chain recorded (not a chain of models), or one of the
+    models called or skipped still not out for the run."""
+    names = {key.split(" ")[0] for key in calls}
+    if not names:
+        return True
+    with _calls_lock:
+        return any(not _skip_cause(name) for name in names)

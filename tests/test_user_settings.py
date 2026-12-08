@@ -24,7 +24,7 @@ def test_the_examples_are_valid_and_shipped_with_the_package():
     assert user_settings.CRITERIA_EXAMPLE.is_relative_to(paths.EXAMPLES_DIR)
 
 
-NEW_IN_3_5_2 = ("countries", "seniority_words", "max_pages")
+NEW_IN_3_5_2 = ("countries", "seniority_words", "exclude_title_words", "max_pages")     # (exclude_title_words: 3.6.2)
 
 
 def test_the_two_examples_hold_the_same_values_as_the_former_one():
@@ -41,7 +41,7 @@ def test_the_two_examples_hold_the_same_values_as_the_former_one():
 
 def test_the_simple_settings_come_first_in_settings_toml():
     keys = [line.split()[0] for line in SETTINGS.splitlines() if line and not line.startswith(("#", " "))]
-    assert keys[:11] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", *NEW_IN_3_5_2,
+    assert keys[:12] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", *NEW_IN_3_5_2,
                          "[kie]", "daily_budget_usd", "[local_models]"]
     assert "[[criteria]]" not in SETTINGS and "min_score" not in CRITERIA
 

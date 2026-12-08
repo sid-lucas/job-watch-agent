@@ -14,7 +14,7 @@ Core idea: use agents for security, and secure agents.
 career sites + RSS -> collect -> score -> match -> CV and letter -> human review
 ```
 
-- **Collect**: an agent walks each job list (pagination, "load more", cookie banners), up to a number of pages set in `settings.toml`. The code extracts the offers and stores them in SQLite. Before any LLM call, the code sets aside the offers located only in other countries and the titles with a seniority word (both lists in `settings.toml`).
+- **Collect**: an agent walks each job list (pagination, "load more", cookie banners), up to a number of pages set in `settings.toml`. The code extracts the offers and stores them in SQLite. Before any LLM call, the code sets aside the offers located only in other countries and the titles with a seniority word or another excluded word, such as doctoral positions or open applications (lists in `settings.toml`).
 - **Score**: an LLM answers the criteria for each ad, with a quote from the ad. The code checks the quote and computes the score.
 - **Match**: a local model compares the ad's requirements with the profile.
 - **Generate**: a local model picks entries from the user's catalog; the code inserts their exact text into Typst templates. An LLM also writes a few short sentences of the letter, checked by the code.
