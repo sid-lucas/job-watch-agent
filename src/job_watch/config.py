@@ -243,6 +243,9 @@ MAX_DETAIL_PAGES = 20   # offer pages opened per career-site run (detail phase)
 # goes on where it stopped; 3 failures of the site in a row set it aside (listed.SET_ASIDE_AFTER). job-watch
 # collect --all, or [R] in the Collect tab, reads every list again (settings.toml, [collect])
 COLLECT_SKIP_HOURS = USER.collect.reread_hours
+# A company whose robots.txt or start page is behind a Cloudflare challenge is put aside this many days (never
+# solved, never waited for); [R] or --all reads it. 3 challenges in a row set it aside, to check by hand
+CHALLENGE_PAUSE_DAYS = 7
 # When only the local model is left, a collection goes on with it (settings.toml, [collect]); else it stops after
 # the current company. job-watch collect --continue-local does it for one run.
 CONTINUE_LOCAL = USER.collect.continue_local

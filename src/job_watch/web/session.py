@@ -229,6 +229,15 @@ def _without_fragment(url: str) -> str:
     return url.split("#", 1)[0]
 
 
+CHALLENGE_TITLES = ("just a moment...",)    # title of the Cloudflare challenge page
+
+
+def challenged(response, title: str) -> bool:
+    """The answer of a page is a Cloudflare challenge: the cf-mitigated header, or the title of its page."""
+    header = (response.headers.get("cf-mitigated", "") if response is not None else "").lower()
+    return header == "challenge" or title.strip().lower() in CHALLENGE_TITLES
+
+
 class BrowserSession:
     """One headless page kept open, in an ephemeral context emptied at the end of the session.
 
@@ -267,15 +276,18 @@ class BrowserSession:
             if status != access.ALLOWED:
                 self.__exit__(None, None, None)
                 problem = access.robots_problem(self.start_url) or "unknown cause"
+                later = "" if access.CHALLENGE in problem else "; left for the next run"   # put aside by the caller
                 self._refuse_start(f"start URL not allowed: {self.start_url}" if status == access.DISALLOWED else
-                                   f"{access.UNREADABLE} ({problem}): {urlsplit(self.start_url).netloc}; "
-                                   "left for the next run")
+                                   f"{access.UNREADABLE} ({problem}): {urlsplit(self.start_url).netloc}{later}")
             self._context.route("**/*", self._guard)
             self.page = self._context.new_page()
             self.page.on("download", self._on_download)
             self.page.on("dialog", self._on_dialog)
             self._context.on("page", self._on_popup)
-            self.page.goto(self.start_url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)
+            response = self.page.goto(self.start_url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)
+            if challenged(response, self.page.title()):     # seen at once: never waited for, never solved
+                self.__exit__(None, None, None)
+                self._refuse_start(f"start page behind a {access.CHALLENGE}: {urlsplit(self.start_url).netloc}")
             self._settle()
         except PlaywrightError as error:
             self.__exit__(None, None, None)
@@ -297,7 +309,7 @@ class BrowserSession:
                 raise access.RobotsUnreachable("no answer")
             headers = response.headers
             return access.RobotsAnswer(response.status, headers.get("content-type", ""), response.text(),
-                                       challenge="cf-mitigated" in headers, strict=True)
+                                       challenge="cf-mitigated" in headers, strict=True, final_url=response.url)
         except PlaywrightTimeoutError as error:
             raise access.RobotsUnreachable(f"no answer within {PAGE_TIMEOUT_MS / 1000:.0f} s") from error
         except PlaywrightError as error:

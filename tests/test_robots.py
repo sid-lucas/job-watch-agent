@@ -53,16 +53,22 @@ def test_a_404_means_no_robots_txt_everything_allowed():
 
 
 @pytest.mark.parametrize("answer, problem", [
-    (RobotsAnswer(429, "text/html", "<!DOCTYPE html><title>Just a moment...</title>", challenge=True, strict=True),
-     "HTTP 429, bot protection?"),
+    (RobotsAnswer(429, "text/html", "<!DOCTYPE html><title>Just a moment...</title>", challenge=True, strict=True,
+                  final_url=f"{BASE}/robots.txt"), "Cloudflare challenge, HTTP 429"),
     (RobotsAnswer(200, "text/html", "<html><body>Challenge</body></html>", challenge=True, strict=True),
-     "HTTP 200, bot protection?"),
-    (RobotsAnswer(200, "text/html; charset=UTF-8", "<!doctype html><p>Home</p>", strict=True),
-     "an HTML page instead of robots.txt"),
-    (RobotsAnswer(200, "", "\n <!DOCTYPE html><html>...", strict=True), "an HTML page instead of robots.txt"),
-    (RobotsAnswer(403, "text/plain", "Forbidden", strict=True), "HTTP 403, bot protection?"),
-    (RobotsAnswer(503, "text/plain", "", strict=True), "HTTP 503"),
-    (RobotsAnswer(204, "text/plain", "", strict=True), "HTTP 204"),
+     "Cloudflare challenge, HTTP 200"),
+    (RobotsAnswer(403, "text/html", "<html>Challenge</html>", challenge=True, strict=True,   # a challenge elsewhere
+                  final_url=f"{BASE}/cdn-cgi/challenge"), "Cloudflare challenge, HTTP 403"),
+    (RobotsAnswer(200, "text/html; charset=UTF-8", "<!doctype html><p>Careers</p>", strict=True,   # HiBob
+                  final_url=f"{BASE}/robots.txt"),
+     f"an HTML page instead of robots.txt: HTTP 200, text/html; charset=UTF-8, {BASE}/robots.txt"),
+    (RobotsAnswer(200, "", "\n <!DOCTYPE html><html>...", strict=True),
+     "an HTML page instead of robots.txt: HTTP 200, no content type"),
+    (RobotsAnswer(403, "text/plain", "Forbidden", strict=True), "HTTP 403, text/plain, bot protection?"),
+    (RobotsAnswer(503, "text/plain", "", strict=True), "HTTP 503, text/plain"),
+    (RobotsAnswer(204, "text/plain", "", strict=True), "HTTP 204, text/plain"),
+    (RobotsAnswer(500, "text/html", "<html>error</html>", strict=True, final_url=f"{BASE}/"), # redirected, failed
+     f"HTTP 500, text/html, {BASE}/"),
     (RobotsUnreachable("no answer within 30 s"), "no answer within 30 s"),
 ])
 def test_a_challenge_an_html_page_an_error_or_no_answer_is_unreadable_and_never_kept(answer, problem):
@@ -72,6 +78,20 @@ def test_a_challenge_an_html_page_an_error_or_no_answer_is_unreadable_and_never_
     assert not config.ROBOTS_CACHE_PATH.exists()                                     # failures are not kept
     assert access.robots_status(f"{BASE}/Careers", read) == access.ALLOWED and read.calls == 2   # read again
     assert access.robots_problem(BASE) == ""
+
+
+@pytest.mark.parametrize("final_url", [f"{BASE}/", "https://www.example/home", f"{BASE}/robots.txt/"])
+def test_a_robots_txt_redirected_to_another_path_means_no_robots_txt_everything_allowed(final_url):
+    """As careers.smartrecruiters.com: /robots.txt redirected to the HTML home page of the site (RFC 9309)."""
+    read = reader(RobotsAnswer(200, "text/html; charset=utf-8", "<!DOCTYPE html><html><title>Jobs</title>",
+                               strict=True, final_url=final_url))
+    assert access.robots_status(f"{BASE}/private/x", read) == access.ALLOWED and access.robots_problem(BASE) == ""
+
+
+def test_a_redirect_to_robots_txt_itself_is_read_as_usual():
+    """As Workday: /robots.txt redirected to itself (a cookie set), then the file, or its challenge."""
+    read = reader(RobotsAnswer(200, "text/plain", RULES, strict=True, final_url=f"{BASE}/robots.txt"))
+    assert access.robots_status(f"{BASE}/private/x", read) == access.DISALLOWED
 
 
 def test_a_robots_txt_read_is_kept_on_disk_24_h_for_every_reader_then_read_again(monkeypatch):
@@ -103,5 +123,5 @@ def test_an_unreadable_cache_file_is_read_again_and_a_blocked_domain_needs_no_ro
 def test_the_default_reader_keeps_its_lenient_rules():
     """The reader of the other users (link checks, add a company): a 200 is read as before, a challenge is not."""
     assert access.rules_of(RobotsAnswer(200, "text/html", "<html>home</html>")) == ("<html>home</html>", "")
-    assert access.rules_of(RobotsAnswer(429, "text/html", "<html>", challenge=True)) == (None, "HTTP 429, bot protection?")
+    assert access.rules_of(RobotsAnswer(429, "text/html", "<html>", challenge=True)) == (None, "Cloudflare challenge, HTTP 429")
     assert access.rules_of(RobotsAnswer(500, "text/plain", "")) == (None, "HTTP 500")

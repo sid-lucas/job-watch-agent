@@ -148,3 +148,18 @@ def test_qwen_reasoning_follows_the_setting(monkeypatch):
     assert llm._client("ollama", "qwen3:8b").reasoning is True          # built, never called
     monkeypatch.setattr(config, "PUBLIC_THINK", False)
     assert llm._client("ollama", "qwen3:8b").reasoning is False
+
+
+def test_a_model_out_for_the_run_is_passed_over_without_a_call_or_a_retry(fake, monkeypatch):
+    """gemini-3.5-flash-lite out for the day: its batches go at once to the next model, no "LLM error" retry."""
+    from job_watch import llm
+    monkeypatch.setattr(llm, "_unavailable", {"gemini:lite": "daily"})
+    monkeypatch.setattr(triage, "call_with_retry", lambda func, *args: (calls.append(func), func(*args))[1])
+    calls = []
+    out = fake(lambda prompt: TriageBatch(items=[item(i, TECH) for i in ids_of(prompt)]), model=("gemini", "lite"))
+    other = fake(lambda prompt: TriageBatch(items=[item(i, TECH) for i in ids_of(prompt)]), model=("gemini", "flash"))
+    lines = []
+    result = triage_offers(offers(3), log=lines.append, size=10, models=(("gemini", "lite"), ("gemini", "flash")))
+    assert out.prompts == [] and len(other.prompts) == 1 and len(calls) == 1
+    assert {r.domain for r in result} == {TECH}
+    assert lines[0] == "triage lite skipped (daily for this run), next model"

@@ -10,7 +10,8 @@ A company that fails is logged and skipped: the others are still collected. Noth
 written here: save_results stores the offers and listed_offers together, at the end.
 A company whose list was read completely less than config.COLLECT_SKIP_HOURS ago is skipped
 (companies_to_read), unless the state asks to read every list (read_all): a stopped collection goes on
-where it stopped.
+where it stopped. A company whose robots.txt or start page is behind a Cloudflare challenge is put aside
+config.CHALLENGE_PAUSE_DAYS days (never solved, never waited for), then set aside after SET_ASIDE_AFTER in a row.
 When only the local model is left (Gemini key refused, quota spent...), the run stops after the
 current company, unless the user allowed the local model (llm.stop_cause). Stopped now by the user
 (stopping.py): the company in progress is dropped (nothing of it stored or recorded as seen, read
@@ -33,7 +34,7 @@ from job_watch import llm
 from job_watch.llm import stop_cause
 from job_watch.offers import storage
 from job_watch.offers.dates import posted_in_text
-from job_watch.offers.listed import (SET_ASIDE_AFTER, clear_site_failures, complete_reading,
+from job_watch.offers.listed import (SET_ASIDE_AFTER, Failures, clear_site_failures, complete_reading,
                                      connect as connect_listed, failures_read_only, partly_read, read_recently,
                                      record_site_failure, site_failures, site_or_budget_stop, stored_asked,
                                      stored_readings_read_only)
@@ -44,6 +45,7 @@ from job_watch.registry.store import load_registry
 from job_watch.web import access
 
 SOURCE = "career_site"
+CHALLENGE_NOTE = "protected by Cloudflare, check it by hand"     # a company set aside after challenges in a row
 
 
 def registry_companies(registry: dict, only: list[str] | None = None) -> list[tuple[str, str]]:
@@ -70,7 +72,8 @@ def companies_to_read(registry: dict, only: list[str] | None = None, read_all: b
         recent = read_recently(conn, config.COLLECT_SKIP_HOURS) if config.COLLECT_SKIP_HOURS else set()
     finally:
         conn.close()
-    to_check = {name: found.last_error for name, found in failures.items() if found.failures >= SET_ASIDE_AFTER}
+    to_check = {name: to_check_note(found) for name, found in failures.items() if found.failures >= SET_ASIDE_AFTER}
+    recent |= paused_by_challenge(failures)
     if config.COLLECT_SKIP_HOURS:
         since = datetime.now(timezone.utc) - timedelta(hours=config.COLLECT_SKIP_HOURS)
         recent |= {name for name, found in failures.items() if datetime.fromisoformat(found.attempted_at) >= since}
@@ -83,8 +86,25 @@ def companies_to_check(registry: dict) -> dict[str, str]:
     """The companies set aside (failed SET_ASIDE_AFTER times in a row on their URL) with their last error,
     read only (the Sources list of the app)."""
     urls = dict(registry_companies(registry))
-    return {name: found.last_error for name, found in failures_read_only().items()
+    return {name: to_check_note(found) for name, found in failures_read_only().items()
             if found.url == urls.get(name) and found.failures >= SET_ASIDE_AFTER}
+
+
+def challenged(error: str) -> bool:
+    """A failure of a site behind a Cloudflare challenge (its robots.txt or its start page)."""
+    return access.CHALLENGE in error
+
+
+def to_check_note(found: Failures) -> str:
+    """What is said of a company set aside: its last error, or the note of a site protected by Cloudflare."""
+    return CHALLENGE_NOTE if challenged(found.last_error) else found.last_error
+
+
+def paused_by_challenge(failures: dict[str, Failures]) -> set[str]:
+    """The companies whose last failure, less than config.CHALLENGE_PAUSE_DAYS ago, was a challenge."""
+    since = datetime.now(timezone.utc) - timedelta(days=config.CHALLENGE_PAUSE_DAYS)
+    return {name for name, found in failures.items()
+            if challenged(found.last_error) and datetime.fromisoformat(found.attempted_at) >= since}
 
 
 # Errors of a page that say the network of this computer is down, not the site
@@ -107,7 +127,11 @@ def site_failure(stop: str = "", error: BaseException | None = None) -> str:
         return ""
     if error is not None:
         text = f"{type(error).__name__}: {error}"
+        if challenged(text):                    # not a temporary failure: counted, put aside
+            return text
         return "" if _OWN_NETWORK.search(text) or access.UNREADABLE in text else text
+    if failed_stop(stop) and challenged(stop):
+        return stop
     if not failed_stop(stop) or _OWN_NETWORK.search(stop) or access.UNREADABLE in stop:
         return ""
     return stop if stop != "error" else "the list agent stopped before the end (error)"
@@ -164,7 +188,12 @@ def lists_state(registry: dict) -> ListsState:
 
 
 def skipped_line(skipped: list[str]) -> str:
-    return f"{len(skipped)} skipped, read less than {config.COLLECT_SKIP_HOURS:g} h ago"
+    paused = paused_by_challenge(failures_read_only()) & set(skipped)
+    parts = [f"{len(skipped) - len(paused)} skipped, read less than {config.COLLECT_SKIP_HOURS:g} h ago"
+             ] if len(skipped) > len(paused) else []
+    if paused:
+        parts.append(f"{len(paused)} behind a {access.CHALLENGE} (put aside {config.CHALLENGE_PAUSE_DAYS} days)")
+    return ", ".join(parts)
 
 
 def why_not_collected(registry: dict, requested: list[str]) -> list[str]:
@@ -390,7 +419,12 @@ def counted(conn, company: str, url: str, failed: str, success: bool = True) -> 
     SET_ASIDE_AFTER in a row, said once); a reading that did not fail starts the count again (success False:
     a failure not clearly of the site, left as it is)."""
     if failed:
-        if record_site_failure(conn, company, url, failed) == SET_ASIDE_AFTER:
+        failures = record_site_failure(conn, company, url, failed)
+        if challenged(failed):
+            say(f"  {company}: behind a {access.CHALLENGE} {SET_ASIDE_AFTER} times in a row, set aside: {CHALLENGE_NOTE}"
+                if failures == SET_ASIDE_AFTER else
+                f"  {company}: behind a {access.CHALLENGE}, put aside {config.CHALLENGE_PAUSE_DAYS} days ([R] reads it)")
+        elif failures == SET_ASIDE_AFTER:
             say(f"  {company}: failed {SET_ASIDE_AFTER} times in a row, set aside; fix its URL or re-read with [R]")
     elif success:
         clear_site_failures(conn, [company])

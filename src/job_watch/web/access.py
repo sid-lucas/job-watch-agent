@@ -27,6 +27,7 @@ from job_watch import config
 
 ALLOWED, DISALLOWED, ERROR = "allowed", "disallowed", "error"
 UNREADABLE = "robots.txt unreadable"            # start of the message of a session refused for that
+CHALLENGE = "Cloudflare challenge"              # in the message of a robots.txt or a start page behind a challenge
 MAX_ROBOTS_CHARS = 500_000                      # rules kept per site (the usual limit of the crawlers)
 
 
@@ -37,6 +38,7 @@ class RobotsAnswer(NamedTuple):
     text: str
     challenge: bool = False                     # the answer says it is a bot challenge (cf-mitigated header)
     strict: bool = False                        # only a 200 plain-text body counts (the browser reader)
+    final_url: str = ""                         # the URL answered, after the redirects ("" when not known)
 
 
 class RobotsUnreachable(Exception):
@@ -95,7 +97,7 @@ def read_with_requests(base_url: str) -> RobotsAnswer:
     except requests.RequestException as error:
         raise RobotsUnreachable(request_problem(error, config.ROBOTS_TIMEOUT)) from error
     return RobotsAnswer(response.status_code, response.headers.get("content-type", ""), response.text,
-                        challenge="cf-mitigated" in response.headers)
+                        challenge="cf-mitigated" in response.headers, final_url=response.url)
 
 
 def looks_like_html(answer: RobotsAnswer) -> bool:
@@ -103,18 +105,32 @@ def looks_like_html(answer: RobotsAnswer) -> bool:
     return "html" in answer.content_type.lower() or start.startswith(("<!doctype", "<html")) or "<html" in start
 
 
+def redirected_away(answer: RobotsAnswer) -> bool:
+    """The request of /robots.txt ended on another path (the home page of the site...): no robots.txt there."""
+    return bool(answer.final_url) and urlsplit(answer.final_url).path != "/robots.txt"
+
+
+def _seen(answer: RobotsAnswer) -> str:
+    """What was answered, for the messages: "HTTP 200, text/html, https://host/robots.txt"."""
+    return ", ".join(part for part in (f"HTTP {answer.status}", answer.content_type or "no content type",
+                                       answer.final_url) if part)
+
+
 def rules_of(answer: RobotsAnswer) -> tuple[str | None, str]:
-    """(the rules, "" for none; None when not read, why). A 404: no robots.txt, everything allowed."""
+    """(the rules, "" for none; None when not read, why). A 404, or a redirect to another path (RFC 9309):
+    no robots.txt, everything allowed. A challenge is never read as rules."""
     protection = ", bot protection?" if answer.status in (401, 403, 429) or answer.challenge else ""
     if answer.challenge:
-        return None, f"HTTP {answer.status}{protection}"
+        return None, f"{CHALLENGE}, HTTP {answer.status}"
     if answer.status == 404:
         return "", ""
     if answer.strict:
+        if redirected_away(answer) and answer.status < 400:
+            return "", ""
         if answer.status != 200:
-            return None, f"HTTP {answer.status}{protection}"
+            return None, f"{_seen(answer)}{protection}"
         if looks_like_html(answer):
-            return None, "an HTML page instead of robots.txt"
+            return None, f"an HTML page instead of robots.txt: {_seen(answer)}"
         return answer.text, ""
     if answer.status < 400:
         return answer.text, ""

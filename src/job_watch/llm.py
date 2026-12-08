@@ -320,6 +320,13 @@ def _skip_cause(name: str) -> str:
     return _unavailable.get(name, "")
 
 
+def skip_cause(model: tuple[str, str]) -> str:
+    """Why a model (provider, model) is not called now, "" when it can be (_skip_cause): for a caller that
+    tries the models one by one, to pass over those already out for the run before any call."""
+    with _calls_lock:
+        return _skip_cause(f"{model[0]}:{model[1]}")
+
+
 def kie_client_installed() -> bool:
     """The client of Kie (langchain-openai) is installed."""
     return importlib.util.find_spec("langchain_openai") is not None

@@ -17,7 +17,8 @@ from pydantic import BaseModel, Field
 from job_watch import config
 from job_watch.offers.criteria import DOMAINS
 from job_watch.list_agent.tools import _untrusted
-from job_watch.llm import call_with_retry, decision_models, is_local, local_decides, structured_llm
+from job_watch.llm import (call_with_retry, decision_models, is_local, local_decides, skip_cause,
+                           structured_llm)
 
 # Domains: closed list of offers/criteria.py (kept_domains in criteria.toml chooses among them)
 Domain = Literal[*DOMAINS]
@@ -93,6 +94,10 @@ def _triage_with(models: list[tuple[str, str]], items: list[tuple[int, TriageInp
     if not items or not models:
         return {}
     model, rest = models[0], models[1:]
+    if cause := skip_cause(model):                  # out for the run (daily quota...): no call, no retry
+        if log and cause != "kie waits":
+            log(f"triage {model[1]} skipped ({cause} for this run), next model")
+        return _triage_with(rest, items, size, log)
     model_size = size or batch_size(model)
     llm = structured_llm(TriageBatch, (model,))
     results: dict[int, Triage] = {}

@@ -691,5 +691,37 @@ def test_an_unreadable_robots_txt_refuses_the_session_and_says_so(site, fresh_ro
     host = urlsplit(base).netloc
     with pytest.raises(SessionError) as refused:
         session(base, "list1.html").__enter__()
-    assert str(refused.value) == f"robots.txt unreadable (HTTP 429, bot protection?): {host}; left for the next run"
+    assert str(refused.value) == f"robots.txt unreadable (Cloudflare challenge, HTTP 429): {host}"
     assert log == []                                                          # no page opened
+
+
+def test_a_robots_txt_that_is_an_html_page_says_what_was_answered(site, fresh_robots, monkeypatch):
+    """As syzgroup.careers.hibob.com: the page of the app served at /robots.txt itself: not allowed."""
+    from job_watch.web.session import SessionError
+    base, log = site
+    monkeypatch.setattr(BrowserSession, "_read_robots", lambda self, base_url: fresh_robots.RobotsAnswer(
+        200, "text/html", "<!DOCTYPE html><title>Careers</title>", strict=True, final_url=f"{base_url}/robots.txt"))
+    host = urlsplit(base).netloc
+    with pytest.raises(SessionError) as refused:
+        session(base, "list1.html").__enter__()
+    assert str(refused.value) == (f"robots.txt unreadable (an HTML page instead of robots.txt: HTTP 200, text/html, "
+                                  f"{base}/robots.txt): {host}; left for the next run")
+    assert log == []
+
+
+def test_a_start_page_behind_a_challenge_is_refused_at_once_never_solved(site, fresh_robots):
+    from job_watch.web.session import SessionError
+    base, log = site
+    with pytest.raises(SessionError) as refused:
+        session(base, "challenge.html").__enter__()
+    assert str(refused.value) == f"start page behind a Cloudflare challenge: {urlsplit(base).netloc}"
+    assert [path for _, _, path in log] == ["/robots.txt", "/challenge.html"]   # nothing clicked, nothing waited
+
+
+def test_a_challenge_is_seen_in_the_header_or_the_title():
+    from types import SimpleNamespace
+    from job_watch.web.session import challenged
+    answer = lambda **headers: SimpleNamespace(headers=headers)
+    assert challenged(answer(**{"cf-mitigated": "challenge"}), "Lombard Odier careers")
+    assert challenged(answer(), " Just a moment... ") and challenged(None, "Just a moment...")
+    assert not challenged(answer(), "Careers") and not challenged(None, "")

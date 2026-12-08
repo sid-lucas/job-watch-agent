@@ -961,6 +961,53 @@ def test_gemini_failures_and_stops_of_the_user_do_not_count(monkeypatch, outcome
     assert "A" in to_read()                                                  # left for the next run
 
 
+ROBOTS_CHALLENGE = "session error: robots.txt unreadable (Cloudflare challenge, HTTP 429): a.example"
+START_CHALLENGE = "session error: start page behind a Cloudflare challenge: a.example"
+
+
+def test_a_cloudflare_challenge_puts_the_company_aside_for_challenge_pause_days_until_r(monkeypatch, capsys):
+    from datetime import datetime, timedelta, timezone
+    from job_watch.offers.listed import connect as connect_listed, site_failures
+    monkeypatch.setattr(config, "COLLECT_SKIP_HOURS", 0)                    # only the pause skips it
+    read = _sites(monkeypatch, {"A": [ROBOTS_CHALLENGE]})
+    collect()
+    assert "A: behind a Cloudflare challenge, put aside 7 days ([R] reads it)" in capsys.readouterr().out
+    assert to_read() == ["B"]
+    read.clear()
+    collect()
+    assert read == ["B"] and "1 behind a Cloudflare challenge (put aside 7 days)" in capsys.readouterr().out
+    conn = connect_listed()
+    assert site_failures(conn)["A"].failures == 1                             # counted once: not read since
+    eight_days_ago = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    conn.execute("UPDATE list_failures SET attempted_at = ? WHERE company = 'A'", (eight_days_ago,))
+    conn.commit()
+    conn.close()
+    assert to_read() == ["A", "B"]                                           # 7 days later: read again
+    read.clear()
+    collect()
+    collect(read_all=True)                                                   # [R]: read at once
+    assert read == ["A", "B", "A", "B"]
+
+
+@pytest.mark.parametrize("challenge", [ROBOTS_CHALLENGE, START_CHALLENGE,
+                                       RuntimeError("SessionError: start page behind a Cloudflare challenge")])
+def test_three_challenges_in_a_row_set_the_company_aside_to_check_by_hand(monkeypatch, capsys, challenge):
+    monkeypatch.setattr(config, "COLLECT_SKIP_HOURS", 0)
+    monkeypatch.setattr(config, "CHALLENGE_PAUSE_DAYS", 0)                  # every run tries it
+    _sites(monkeypatch, {"A": [challenge]})
+    for _ in range(3):
+        collect()
+    out = capsys.readouterr().out
+    assert out.count("A: behind a Cloudflare challenge 3 times in a row, set aside: protected by Cloudflare, "
+                     "check it by hand") == 1
+    events = []
+    collect(on_step=lambda *event: events.append(event))
+    assert ("site:A", "A", "stopped", "to check (3 failures in a row): protected by Cloudflare, check it by hand",
+            None) in events
+    from job_watch.registry.store import load_registry
+    assert career_sites.companies_to_check(load_registry()) == {"A": career_sites.CHALLENGE_NOTE}
+
+
 def test_a_database_made_before_the_failures_is_read_and_completed(tmp_path):
     from job_watch.offers.listed import connect as connect_listed, failures_read_only, site_failures
     sqlite3.connect(config.DB_PATH).close()                                  # an older database: no table
