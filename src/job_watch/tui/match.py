@@ -3,7 +3,8 @@ score first, compared with the profile (local models only); with R, once confirm
 instead (↻ in the Offers tab: their requirements or the profile changed since). Enter on a row: the detail
 of that offer (as in the Offers tab). Stopped after the current offer on request, or at once (the match in
 progress not written; its requirements are kept once read).
-Its lines and results hold personal data: shown here only, never written to the run journal.
+Its lines and results hold personal data: shown here only, never written to the run journal, which gets
+only the lines built by matching/run.py (label, percent, models, time, errors).
 """
 import time
 
@@ -12,7 +13,8 @@ from textual.binding import Binding
 from textual.widgets import DataTable, Static
 
 from job_watch import checks, config, report
-from job_watch.matching.run import OfferRun, match_with_profile, offers_to_redo, waiting_offers
+from job_watch.matching.run import (OfferRun, journal_end, journal_offer, journal_start, match_with_profile,
+                                    offers_to_redo, waiting_offers)
 from job_watch.tui.confirm import ConfirmScreen
 from job_watch.tui.detail import DetailScreen
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
@@ -128,26 +130,43 @@ class MatchScreen(RunScreen):
 
         def start(yes: bool) -> None:
             if yes and not self.app.task:
-                self.start(len(offers), f"Matching {len(offers)} offers again...", lambda: self.worker(offers))
+                self.start(len(offers), f"Matching {len(offers)} offers again...",
+                           lambda: self.worker(offers, redo=True))
         self.app.push_screen(ConfirmScreen(
             f"Match {len(offers)} {'offer' if len(offers) == 1 else 'offers'} again?",
             "Their requirements or your profile changed since they were matched. Each one is compared again on "
             "the local model (slow); requirements whose instructions changed are read again, which spends "
             "Gemini quota."), start)
 
-    def worker(self, offers: list[dict]) -> None:
+    def worker(self, offers: list[dict], redo: bool = False) -> None:
         call = self.app.call_from_thread
+        before = journal_start(f"terminal app, match{' again' if redo else ''}", len(offers))
+        runs: list[OfferRun] = []
+
+        def done(index: int, run: OfferRun) -> None:
+            runs.append(run)
+            journal_offer(run)
+            call(self.offer_done, run)
         try:
-            with report.echo_to(lambda line: call(self.add_line, line)):
-                runs = match_with_profile(
+            with report.echo_to(lambda line: call(self.add_line, line)), report.unjournaled():
+                match_with_profile(
                     offers, log=lambda line: call(self.add_line, line),
                     on_start=lambda index, offer: call(self.offer_started, index, len(offers), offer),
                     on_requirements=lambda index, run: call(self.requirements_done, run),
-                    on_done=lambda index, run: call(self.offer_done, run),
-                    stop=self.stop_requested.is_set)
+                    on_done=done, stop=self.stop_requested.is_set)
+            journal_end(runs, len(offers), before, stopped=self.stop_words(len(runs), len(offers)))
             call(self.finished, runs, len(offers), "")
         except (Exception, SystemExit) as error:     # SystemExit: a cloud model in MATCH_CHAIN, no profile
+            journal_end(runs, len(offers), before, error=error)
             call(self.finished, [], len(offers), f"{type(error).__name__}: {error}")
+        finally:
+            report.close_log()
+
+    def stop_words(self, done: int, total: int) -> str:
+        """Why the run ended before its last offer, for the journal ("" when it did not)."""
+        if done >= total:
+            return ""
+        return "stopped now (x)" if self.stopped_now() else "stopped after the current offer (x)"
 
     def offer_started(self, index: int, total: int, offer: dict) -> None:
         self.current, self.stage, self.started = offer, "reading the requirements...", time.monotonic()

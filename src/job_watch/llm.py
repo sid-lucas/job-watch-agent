@@ -33,7 +33,7 @@ import httpx
 
 from job_watch import config, quota, stopping
 from job_watch import config as settings      # inside _guarded, "config" is the one of the runnable
-from job_watch.report import say
+from job_watch.report import say, status_line
 
 
 GEMINI_TIMEOUT = 30     # seconds per request; an overloaded cloud model is replaced by the next one in the chain
@@ -141,6 +141,32 @@ CAUSES = {"no key": "no Gemini key", "key": "Gemini key refused", "region": "Gem
 KIE = "kie:"                    # start of the name of a Kie model ("kie:gemini-3-8-flash")
 ALL_KIE = "kie:*"
 CHAIN_MODEL = "chain_model"     # key of the response metadata of an answer: "provider:model" of the chain               # every Kie model at once (credits used up, key refused: one account)
+
+
+# Status lines of the models, by type: written to the run journal even during a matching (report.status_line),
+# because each one is built from fixed words and fields set by the code only: a cause of CAUSES (cause_text,
+# local_only_cause), a reason of kie_unavailable ("channel paused", "maintenance", "code 503"), a model name
+# of the settings, a wait, a count. Never the text of a call, an answer or an error (those stay say() lines).
+STATUS_LINES = {
+    "kie down": "  Kie: {cause}, not used for the rest of this run",
+    "kie unavailable": "  Kie {model}: " + CAUSES["kie unavailable"] + " ({why}), not used for the rest of this run",
+    "overload wait": "  Gemini overloaded, waiting {wait} (retry {retry})",
+    "kie takes over": "  Gemini overloaded for a long time: Kie takes over for the rest of this run",
+    "billing": "  Gemini billing: prepaid credits are used up (HTTP 402); the local model takes over",
+    "local model": "  Local model {model} used instead of Gemini, slower: {why}",
+}
+STATUS_FIELD_MAX = 200          # a field longer than this is not one the code built: the line is not journaled
+
+
+def status(kind: str, **fields) -> None:
+    """One status line of the models, by its type (STATUS_LINES): shown, and written to the journal. A field
+    that is not a short one-line value (not built by the code) makes it a plain say() line."""
+    line = STATUS_LINES[kind].format(**fields)
+    texts = [str(value) for value in fields.values()]
+    if any(len(text) > STATUS_FIELD_MAX or "\n" in text for text in texts):
+        say(line)
+        return
+    status_line(line)
 
 
 def cause_text(cause: str) -> str:
@@ -565,7 +591,7 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                 if provider == "kie" and (down := kie_down(error)):
                     with _calls_lock:
                         _unavailable[ALL_KIE] = down    # no new attempt: no credit, or the key refused (one account)
-                    say(f"  Kie: {cause_text(down)}, not used for the rest of this run")
+                    status("kie down", cause=cause_text(down))
                     raise
                 if provider == "kie" and (why := kie_unavailable(error)):
                     # Waited here, not by the overload rounds of Gemini: then the next Kie model
@@ -579,7 +605,7 @@ def _guarded(name: str, runnable: Runnable) -> Runnable:
                         continue
                     with _calls_lock:
                         _unavailable[name] = "kie unavailable"
-                    say(f"  Kie {shown}: {CAUSES['kie unavailable']} ({why}), not used for the rest of this run")
+                    status("kie unavailable", model=shown, why=why)
                     raise
                 if (failures := _round.get()) is not None:
                     failures.append(kind)
@@ -656,7 +682,7 @@ def _cloud_rounds(cloud: Runnable, names: list[str]) -> Runnable:
                     raise
                 continue
             retry += 1
-            say(f"  Gemini overloaded, waiting {_waiting_time(wait)} (retry {retry})")
+            status("overload wait", wait=_waiting_time(wait), retry=retry)
             if log := _attempt_log.get():
                 log(f"every model overloaded, waiting {_waiting_time(wait)} (retry {retry})")
             _sleep(wait)                            # stop now: Cancelled ends the wait
@@ -674,7 +700,7 @@ def _kie_takes_over(names: list[str]) -> bool:
         if quota.kie_today()["usd"] >= config.KIE_DAILY_BUDGET_USD:
             return False
         _unavailable[ALL_GEMINI] = "overload"
-    say("  Gemini overloaded for a long time: Kie takes over for the rest of this run")
+    status("kie takes over")
     return True
 
 
@@ -866,9 +892,9 @@ def local_takes_over(model: str, chain: list[tuple[str, str, bool]] | None = Non
     if why not in _told:
         _told.add(why)
         if why.startswith(BILLING):
-            say("  Gemini billing: prepaid credits are used up (HTTP 402); the local model takes over")
+            status("billing")
         else:
-            say(f"  Local model {model} used instead of Gemini, slower: {why}")
+            status("local model", model=model, why=why)
 
 
 @cache

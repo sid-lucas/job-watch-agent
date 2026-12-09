@@ -3,15 +3,20 @@ then the comparison with the profile (personal data, MATCH_CHAIN, local only), o
 other. Used by job-watch match and the Match tab of the terminal app.
 
 The lines of log and the results hold personal data (profile lines, gaps): they are shown locally
-only, never written to the run journal (job_watch/report.py).
+only, never written to the run journal (job_watch/report.py). The journal gets only the lines built
+here (journal_*): the start (offers, models), one line per offer (company | title -> label and percent,
+models, seconds; or why it was skipped or failed: a short cause, never a reason of the comparison), and
+the end (counts per label, calls per model).
 """
 import time
+from collections import Counter
 from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel
 
-from job_watch import config, stopping
+from job_watch import config, llm, report, stopping
+from job_watch.matching import labels
 from job_watch.matching.compare import Matched, Matching, match_offer, stored_results
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import Extraction, requirements_of
@@ -140,3 +145,73 @@ def stored_matching(offer: dict) -> tuple[list[Matched] | None, str]:
     if not requirements:
         return None, "not matched yet"
     return stored_results(offer, requirements, read_profile())
+
+
+# The run journal of a matching (report.py): only these lines are written, never a line of the profile,
+# a requirement judged against it or a reason of the comparison
+SKIPS = {"no_text": "skipped: no ad text stored", "no_requirement": "skipped: no requirement found in the ad"}
+
+
+def run_label(run: OfferRun) -> str:
+    """The label of a matched offer and its percent ("Long shot 62%"), as the Match tab shows it."""
+    score = run.matching.score
+    musts = sum(r.kind == "must" for r in run.extraction.requirements) if run.extraction else None
+    return f"{labels.label(score.percent, score.blocking, musts, score.excluded, score.parts.capped)} {score.percent:.0f}%"
+
+
+def journal_start(command: str, count: int, compare: bool = True) -> dict[str, int]:
+    """The journal opened, the run said (where from, how many offers, which models); the calls of the
+    models so far, for journal_end."""
+    report.open_log()
+    models = f"requirements: {', '.join(m for _, m in llm.llm_chain(config.REQUIREMENTS_CHAIN))}"
+    if compare:
+        models += f"; comparison: {', '.join(m for _, m in llm.llm_chain(config.MATCH_CHAIN))} (local)"
+    report.note(f"run: {command}: {count} {'offer' if count == 1 else 'offers'}; {models}")
+    return llm.model_calls()
+
+
+def offer_line(run: OfferRun) -> str:
+    """One offer of the run: "company | title -> label percent, models, seconds", or its skip or failure."""
+    head = f"match: {run.offer['company']} | {run.offer['title']} -> "
+    if run.status in SKIPS:
+        return head + SKIPS[run.status]
+    extraction, matching = run.extraction, run.matching
+    requirements = " ".join(["requirements", *([extraction.model] if extraction.model else []),
+                             *(["stored"] if extraction.reused else [])]) \
+        if extraction and (extraction.model or extraction.reused) else ""
+    comparison = " ".join(["comparison", *([matching.model] if matching.model else []),
+                           *(["stored"] if matching.reused else [])]) \
+        if matching and (matching.model or matching.reused) else ""
+    what = {"requirements_failed": f"requirements failed ({extraction.failure if extraction else '?'})",
+            "requirements_only": f"{len(extraction.requirements) if extraction else 0} requirements",
+            "comparison_failed": f"comparison failed ({matching.failure if matching else '?'})"}.get(run.status)
+    took = f"{run.requirements_seconds + run.match_seconds:.0f}s"
+    return head + ", ".join(part for part in (what or run_label(run), requirements, comparison, took) if part)
+
+
+def journal_offer(run: OfferRun) -> None:
+    report.note(offer_line(run))
+
+
+def end_line(runs: list[OfferRun], total: int) -> str:
+    """The end of the run: offers done, counts per label, skips and failures."""
+    found = Counter(run_label(run).rsplit(" ", 1)[0] for run in runs if run.status == "matched")
+    by_label = ", ".join(f"{name} {found[name]}" for name in labels.LABELS if found[name]) or "none"
+    skipped = sum(run.status in SKIPS for run in runs)
+    failed = sum(run.status in ("requirements_failed", "comparison_failed") for run in runs)
+    only = sum(run.status == "requirements_only" for run in runs)
+    return (f"match: {len(runs)} of {total} offers done; matched: {by_label}"
+            + (f"; requirements only {only}" if only else "") + f"; skipped {skipped}; failed {failed}")
+
+
+def journal_end(runs: list[OfferRun], total: int, before: dict[str, int], stopped: str = "",
+                error: BaseException | None = None) -> None:
+    """The end of the run in the journal: its counts, the calls per model, why it stopped. An error: its
+    type, and its message only for a SystemExit (written by the code: no profile, a cloud model)."""
+    report.note(end_line(runs, total))
+    report.note(llm.calls_line(before))
+    if stopped:
+        report.note(f"stopped: {stopped}")
+    if error is not None:
+        cause = f": {error}" if isinstance(error, SystemExit) and isinstance(error.code, str) else ""
+        report.note(f"match failed: {type(error).__name__}{cause}")

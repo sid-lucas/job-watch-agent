@@ -161,3 +161,47 @@ def test_node_and_llm_lines_are_unchanged_and_in_the_journal(capsys, monkeypatch
                    "  not collected: ICRC: registry status 'blocked' (only 'ok' is collected)\n"
                    "          LLM error (all models), attempt 1/1: RuntimeError: overloaded\n")
     assert journal(path) == out.splitlines()
+
+
+def test_unjournaled_lines_are_shown_but_only_notes_are_written(capsys):
+    path = report.open_log()
+    with report.unjournaled():
+        report.say("      local call: L18 - a line of the profile")          # a matching line: shown only
+        try:
+            raise ValueError("a reason of the comparison")
+        except ValueError:
+            report.failure("comparison: FAILED")
+        report.note("match: Bank | Dev -> Apply 80%")                          # built by the run: written
+    report.say("after: written")
+    assert journal(path) == ["match: Bank | Dev -> Apply 80%", "after: written"]
+    assert "L18" in capsys.readouterr().out
+
+
+def test_model_status_lines_are_written_during_a_match_but_not_a_free_text_llm_error(capsys, monkeypatch):
+    from job_watch import llm
+    monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)
+    path = report.open_log()
+    with report.unjournaled():
+        llm.status("kie down", cause=llm.cause_text("kie credits"))
+        llm.status("kie unavailable", model="gemini-3-flash", why="maintenance")
+        llm.status("overload wait", wait="30 s", retry=1)
+        llm.status("kie takes over")
+        llm.status("billing")
+        llm.status("local model", model="ollama:qwen3:8b", why=llm.CAUSES["daily"] + " (2.5-flash)")
+        llm.status("local model", model="ollama:qwen3:8b", why="x" * (llm.STATUS_FIELD_MAX + 1))   # not built by code
+
+        def broken():
+            raise RuntimeError("Python skills: L18 a line of the profile")
+        assert llm.call_with_retry(broken, attempts=1) is None
+    written = journal(path)
+    assert written == [
+        "  Kie: Kie credits used up (code 402), not used for the rest of this run",
+        "  Kie gemini-3-flash: Kie unavailable (maintenance), not used for the rest of this run",
+        "  Gemini overloaded, waiting 30 s (retry 1)",
+        "  Gemini overloaded for a long time: Kie takes over for the rest of this run",
+        "  Gemini billing: prepaid credits are used up (HTTP 402); the local model takes over",
+        "  Local model ollama:qwen3:8b used instead of Gemini, slower: Gemini daily quota spent (2.5-flash)"]
+    shown = capsys.readouterr().out
+    assert "LLM error (all models)" in shown and "L18" in shown and "x" * 50 in shown   # shown, never written
+    assert set(llm.STATUS_LINES) == {"kie down", "kie unavailable", "overload wait", "kie takes over", "billing",
+                                     "local model"}                     # a new type: check its fields first

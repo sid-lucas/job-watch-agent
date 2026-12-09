@@ -1,12 +1,14 @@
 """Progress lines of the runs: shown on the terminal exactly as before, and kept in logs/<date>.log.
 
     report.say("fetch_rss: jobs.ch: 12 offers")   # terminal (or the app, later) + journal
-    report.open_log()                            # entry points of the collection only
+    report.open_log()                            # entry points of the collection and the matching only
 
-The journal is written only after open_log() (the collection commands); without it, say() is a
-plain print. Its lines are run information about public data (companies, counts, offer titles,
+The journal is written only after open_log() (the collection and matching commands); without it, say()
+is a plain print. Its lines are run information about public data (companies, counts, offer titles,
 errors): personal data (profile, matching answers, letters) never goes through it, and logs/ is
-outside data/personal/ and out of Git.
+outside data/personal/ and out of Git. A matching run writes only the lines it builds itself (note():
+label, percent, model, time, error) and the status lines of the models (status_line(): llm.STATUS_LINES,
+a fixed set); its other lines are shown, never written (unjournaled()).
 """
 import contextlib
 import logging
@@ -27,11 +29,20 @@ def _print(line: str) -> None:
 
 
 _echo: Callable[[str], None] = _print
+_journaled = True                            # False: say() and failure() are shown only (unjournaled)
 
 
 def say(line: str) -> None:
     """One progress line: shown, and written to the journal when it is open (without the blank lines
     that only space out the terminal output)."""
+    _echo(line)
+    if line.strip() and _journaled:
+        LOGGER.info(line.strip("\n"))
+
+
+def status_line(line: str) -> None:
+    """A status line of the models (llm.status: one of a fixed set of types, built from fixed words): shown,
+    and written to the journal when it is open, even while unjournaled()."""
     _echo(line)
     if line.strip():
         LOGGER.info(line.strip("\n"))
@@ -47,7 +58,20 @@ def failure(line: str) -> None:
     stderr as before, and the full traceback in the journal."""
     _echo(line)
     traceback.print_exc(limit=3)
-    LOGGER.error(line.strip("\n"), exc_info=True)
+    if _journaled:
+        LOGGER.error(line.strip("\n"), exc_info=True)
+
+
+@contextlib.contextmanager
+def unjournaled() -> Iterator[None]:
+    """While the block runs, say() and failure() are shown but not written to the journal; note() still is
+    (a matching run: its lines may hold personal data, only the lines it builds itself are written)."""
+    global _journaled
+    previous, _journaled = _journaled, False
+    try:
+        yield
+    finally:
+        _journaled = previous
 
 
 @contextlib.contextmanager

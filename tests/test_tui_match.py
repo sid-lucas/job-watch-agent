@@ -331,3 +331,30 @@ def test_enter_on_a_match_row_opens_the_detail_of_the_offers_tab_and_esc_comes_b
             await pilot.pause()
             assert app.screen is screen
     asyncio.run(run())
+
+
+def test_a_match_run_writes_its_own_lines_to_the_journal_only(databases, three_waiting, monkeypatch, tmp_path):
+    from job_watch import report
+    monkeypatch.setattr(config, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(tui_match, "match_with_profile", _fake_match())
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await _match(app, pilot)
+            await pilot.press("r")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+    asyncio.run(run())
+    lines = [line.split(" ", 2)[2] for line in report.log_path().read_text(encoding="utf-8").splitlines()]
+    assert lines[0].startswith("run: terminal app, match: 3 offers; requirements: ")
+    assert lines[1:] == [
+        "match: Bank | Job [a] -> Check 72%, comparison m, 3s",
+        "match: Bank | Job [b] -> skipped: no ad text stored",
+        lines[3],
+        "match: 3 of 3 offers done; matched: Check 1; skipped 2; failed 0",
+        "LLM calls: none"]
+    assert lines[3].endswith("-> skipped: no ad text stored")
+    text = "\n".join(lines)
+    assert "German" not in text and "line 0" not in text and "LLM error" not in text   # no gap, no log line
+    assert not report.LOGGER.handlers                                        # closed at the end of the run

@@ -338,7 +338,7 @@ class CollectScreen(RunScreen):
         except (Exception, SystemExit) as error:
             call(self.finished, None, f"{type(error).__name__}: {error}")
         finally:
-            report.close_log()                  # never open while a match runs: its lines are personal
+            report.close_log()                  # each run opens it (a match: its own lines only)
 
     def step_event(self, key: str, label: str, status: str, note: str, counts: dict | None = None) -> None:
         """A source (RSS feed, company) gets a row; the steps after the sources (triage, criteria, save)

@@ -4,6 +4,8 @@ Brick 1, the requirements of the ad (public data: REQUIREMENTS_CHAIN, local fall
 the offer in offers.db. Brick 2, each requirement compared with data/personal/profile.md (personal
 data: MATCH_CHAIN, local models only), stored in data/personal/matching.db. Stored results are
 reused; --refresh asks again (the requirements with --requirements-only, else the comparison).
+The run journal (logs/<date>.log) gets one line per offer (label, percent, models, time, or the cause of a
+skip or a failure) and the counts at the end (matching/run.py): never a line of the profile or a reason.
 
     job-watch match --top 3                       # match % and gaps, per offer
     job-watch match --top 3 --details             # every requirement with its proof
@@ -15,13 +17,13 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from job_watch import checks, config, stopping
+from job_watch import checks, config, report, stopping
 from job_watch.llm import llm_chain
 from job_watch.matching.compare import Matched, Matching, rescore_all
 from job_watch.matching.labels import label
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import Requirement
-from job_watch.matching.run import OfferRun, match_offers
+from job_watch.matching.run import OfferRun, journal_end, journal_offer, journal_start, match_offers
 from job_watch.offers import storage
 
 
@@ -88,14 +90,14 @@ def main(argv: list[str] | None = None) -> None:
     if args.dry_run and not args.rescore:
         parser.error("--dry-run goes with --rescore")
     if args.rescore:
-        report = rescore_all(read_profile(), write=not args.dry_run)
-        print(f"{report.rescored} matches judged again{' (dry run, nothing written)' if args.dry_run else ''}, "
-              f"{len(report.changes)} scores changed, {len(report.not_rescored)} not judged again")
-        for line in report.changes:
+        rescored = rescore_all(read_profile(), write=not args.dry_run)
+        print(f"{rescored.rescored} matches judged again{' (dry run, nothing written)' if args.dry_run else ''}, "
+              f"{len(rescored.changes)} scores changed, {len(rescored.not_rescored)} not judged again")
+        for line in rescored.changes:
             print(f"  {line}")
-        for line in report.not_rescored:
+        for line in rescored.not_rescored:
             print(f"  not judged again: {line}")
-        for line in report.not_eligible:
+        for line in rescored.not_eligible:
             print(f"  not eligible: {line}")
         return
     if not args.requirements_only:
@@ -117,10 +119,23 @@ def main(argv: list[str] | None = None) -> None:
     def on_start(index: int, offer: dict) -> None:
         print(f"\n#{offer['id']}  {offer['score']}  {offer['title']} @ {offer['company']}  [{offer['source']}]")
 
-    with stopping.ctrl_c() as stopped:
-        runs = match_offers(offers, profile, refresh=args.refresh, log=log, on_start=on_start,
-                            on_requirements=lambda index, run: show_requirements(run, every_one=profile is None),
-                            on_done=lambda index, run: show_result(run, args.details))
+    before = journal_start(f"job-watch match {' '.join(argv or [])}".rstrip(), len(offers),
+                           compare=profile is not None)
+    runs: list[OfferRun] = []
+
+    def on_done(index: int, run: OfferRun) -> None:
+        runs.append(run)
+        journal_offer(run)
+        show_result(run, args.details)
+    try:
+        with stopping.ctrl_c() as stopped, report.unjournaled():
+            match_offers(offers, profile, refresh=args.refresh, log=log, on_start=on_start,
+                         on_requirements=lambda index, run: show_requirements(run, every_one=profile is None),
+                         on_done=on_done)
+    except (Exception, SystemExit) as error:
+        journal_end(runs, len(offers), before, error=error)
+        raise
+    journal_end(runs, len(offers), before, stopped="stopped now (Ctrl+C)" if stopped.is_set() else "")
     if stopped.is_set():
         print(f"\nStopped now (Ctrl+C): {len(runs)} of {len(offers)} offers finished and kept; "
               + ("the offer in progress is matched again on the next run (its requirements are kept once read)."
