@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "job-watch"
-version = "3.6.2"
+version = "3.7.0"
 description = "An LLM agent that collects job offers, sorts them by the user's preferences, and helps prepare applications."
 readme = "README.md"
 license = "MIT"

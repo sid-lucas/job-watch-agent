@@ -9,7 +9,7 @@ job-watch init splits it: settings_split.py).
 import tomllib
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator, model_validator
 
 from job_watch import paths
 from job_watch.offers.criteria import Settings, load_settings
@@ -49,14 +49,15 @@ class CollectSettings(BaseModel):
     """The collection: how long a company list read completely is not read again (hours, 0: read every
     time), whether a collection goes on with the local model when Gemini cannot answer (else it stops
     after the current company), the pre-filter of the listed offers by the code (offers/prefilter.py:
-    countries, seniority words, other title words to exclude; empty: no filter) and the pages read at most
-    per job list."""
+    countries, seniority words, other title words to exclude, languages accepted for the text of an ad;
+    empty: no filter) and the pages read at most per job list."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reread_hours: float = Field(default=20, ge=0)
     continue_local: StrictBool = False         # true or false only ("yes" would read as true)
     countries: list[str] = []
     seniority_words: list[str] = []
     exclude_title_words: list[str] = []
+    ad_languages: list[str] = ["fr", "en"]      # ISO 639-1 codes; empty: no filter
     max_pages: int = Field(default=10, ge=1)
 
     @field_validator("countries")
@@ -75,6 +76,15 @@ class CollectSettings(BaseModel):
             raise ValueError("an empty word")
         return [word.strip() for word in value]
 
+    @field_validator("ad_languages")
+    @classmethod
+    def _languages(cls, value: list[str]) -> list[str]:
+        codes = [code.strip().lower() for code in value]
+        wrong = [code for code in codes if len(code) != 2 or not code.isalpha()]
+        if wrong:
+            raise ValueError(f"not a language code: {', '.join(wrong)} (two letters, as \"fr\" or \"en\")")
+        return codes
+
 
 class KieSettings(BaseModel):
     """Kie, the paid relay used once every free Gemini model is out for the run: the most spent per day, in
@@ -85,10 +95,25 @@ class KieSettings(BaseModel):
 
 class MatchLabelSettings(BaseModel):
     """The label of a matched offer (matching/labels.py): the match percent from which it is Apply, and the
-    share of must requirements (soft skills apart) left unknown above which it is Check."""
+    share of must requirements (soft skills apart) left unknown above which it is Check. The match percent:
+    coverage of the requirements and fit of the role, weighted (coverage_weight, role_weight). Years of
+    experience asked above the profile (matching/eligibility.py): a gap up to years_gap_ok counts for nothing,
+    from years_gap_not_eligible the offer is Not eligible, in between it is at most Long shot."""
     model_config = ConfigDict(extra="forbid")
     apply_min: float = Field(default=70, ge=0, le=100)
     unknown_max: float = Field(default=0.25, ge=0, le=1)
+    coverage_weight: float = Field(default=0.5, ge=0)
+    role_weight: float = Field(default=0.5, ge=0)
+    years_gap_ok: float = Field(default=1, ge=0)
+    years_gap_not_eligible: float = Field(default=3, gt=0)
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if self.coverage_weight + self.role_weight <= 0:
+            raise ValueError("coverage_weight and role_weight cannot both be 0")
+        if self.years_gap_not_eligible <= self.years_gap_ok:
+            raise ValueError("years_gap_not_eligible must be above years_gap_ok")
+        return self
 
 
 # The value of a requirement shown by a line of the profile, by the level tag of that line ([Pro]...) and
@@ -121,6 +146,8 @@ class UserConfig(BaseModel):
     criteria: list
     code_criteria: list = []
     companies: dict = {}
+    signals: dict = {}
+    roles: dict = {}
     letter: LetterSettings
     match_sections: dict[str, list[str]]
     match_labels: MatchLabelSettings = MatchLabelSettings()
@@ -155,7 +182,7 @@ def _validate(raw: dict, where) -> tuple[UserConfig, Settings]:
             problems.setdefault(where(str(problem["loc"][0])), []).append(f"- {where_}: {message}")
         raise SystemExit("\n".join(f"Invalid {name}:\n" + "\n".join(lines) for name, lines in problems.items())) from None
     settings = load_settings(user.profile, user.criteria, user.code_criteria, user.kept_domains, user.rss_feeds,
-                             user.companies, file_name=where("criteria"))
+                             user.companies, file_name=where("criteria"), signals=user.signals, roles=user.roles)
     return user, settings
 
 

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from job_watch import config, stopping
 from job_watch.list_agent.extraction import CheckedOffer, find_in, without_badge
+from job_watch.tui.ad_clean import without_page_noise
 from job_watch.web.click_rules import site_domain
 from job_watch.web.session import BrowserSession, SessionError
 
@@ -80,7 +81,9 @@ def open_detail(offer: CheckedOffer, list_url: str, **session_options) -> Detail
     """Open the page of one offer (one observation, no click) and accept it only if it shows the title.
 
     BrowserSession checks robots.txt and the blocked domains before the first request, and its
-    guard refuses any navigation to another host. The final URL is checked again.
+    guard refuses any navigation to another host. The final URL is checked again. The noise of the page
+    (cookies, menus, footer, other offers: tui/ad_clean.without_page_noise) is removed before the text is cut,
+    once the title is found in the whole page.
     """
     try:
         with BrowserSession(offer.link, **session_options) as session:
@@ -96,6 +99,7 @@ def open_detail(offer: CheckedOffer, list_url: str, **session_options) -> Detail
     if find_in(text, offer.title) is None and find_in(text, without_badge(offer.title)) is None:
         return DetailPage(key=offer.key, url=obs.url, text="", truncated=False, failure="title_not_found",
                           detail=f"{offer.title[:80]!r} not in the page")
+    text = without_page_noise(text) or text
     return DetailPage(key=offer.key, url=obs.url, text=text[:config.DETAIL_MAX_CHARS],
                       truncated=len(text) > config.DETAIL_MAX_CHARS)
 

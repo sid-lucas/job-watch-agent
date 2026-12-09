@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from job_watch import paths, user_settings
+from job_watch.offers.criteria import Roles, Signals
 from job_watch.user_settings import config_files, load_user_config, parse, parse_files
 
 SETTINGS = user_settings.SETTINGS_EXAMPLE.read_text(encoding="utf-8")
@@ -24,7 +25,8 @@ def test_the_examples_are_valid_and_shipped_with_the_package():
     assert user_settings.CRITERIA_EXAMPLE.is_relative_to(paths.EXAMPLES_DIR)
 
 
-NEW_IN_3_5_2 = ("countries", "seniority_words", "exclude_title_words", "max_pages")     # (exclude_title_words: 3.6.2)
+# Not in the former file (exclude_title_words: 3.6.2, ad_languages: 3.7.0)
+NEW_IN_3_5_2 = ("countries", "seniority_words", "exclude_title_words", "ad_languages", "max_pages")
 
 
 def test_the_two_examples_hold_the_same_values_as_the_former_one():
@@ -36,12 +38,16 @@ def test_the_two_examples_hold_the_same_values_as_the_former_one():
         new_dump["collect"].pop(key)
     assert old_dump.pop("kie") == {"daily_budget_usd": 0}      # not in the former file (3.6.0): Kie off
     assert new_dump.pop("kie") == {"daily_budget_usd": 1.0}
+    assert new_found.signals.positive and new_found.roles.target          # not in the former file (3.7.0)
+    new_found = new_found.model_copy(update={"signals": Signals(), "roles": Roles()})
+    assert (old_dump.pop("signals"), old_dump.pop("roles")) == ({}, {})
+    new_dump.pop("signals"), new_dump.pop("roles")
     assert new_dump == old_dump and new_found == old_found
 
 
 def test_the_simple_settings_come_first_in_settings_toml():
     keys = [line.split()[0] for line in SETTINGS.splitlines() if line and not line.startswith(("#", " "))]
-    assert keys[:12] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", *NEW_IN_3_5_2,
+    assert keys[:13] == ["min_score", "max_display", "[collect]", "reread_hours", "continue_local", *NEW_IN_3_5_2,
                          "[kie]", "daily_budget_usd", "[local_models]"]
     assert "[[criteria]]" not in SETTINGS and "min_score" not in CRITERIA
 
@@ -60,7 +66,8 @@ def test_one_local_model_does_every_task_unless_a_task_has_its_own():
     assert models('[local_models]\nmatch = "qwen3:8b"\nletter = "gemma4:12b"\n') == ("qwen3:8b", "gemma4:12b")
 
 
-LABELS = "[match_labels]\napply_min = 70\nunknown_max = 0.25\n"
+LABELS = SETTINGS[SETTINGS.index("[match_labels]"):SETTINGS.index("years_gap_not_eligible = 3\n")
+                  + len("years_gap_not_eligible = 3\n")]
 LEVELS = SETTINGS[SETTINGS.index("[match_levels]"):SETTINGS.index('"léger" = 0.6\n') + len('"léger" = 0.6\n')]
 
 
@@ -87,6 +94,15 @@ def test_the_thresholds_of_the_labels_are_optional_and_checked():
     assert LABELS in SETTINGS
     labels = settings(SETTINGS.replace(LABELS, "")).match_labels
     assert (labels.apply_min, labels.unknown_max) == (70, 0.25)
+    assert (labels.coverage_weight, labels.role_weight, labels.years_gap_ok, labels.years_gap_not_eligible) == (
+        0.5, 0.5, 1, 3)
+    assert settings().match_labels == labels                                    # the example: the defaults
+    with pytest.raises(SystemExit, match="match_labels"):
+        settings(SETTINGS.replace(LABELS, "[match_labels]\ncoverage_weight = 0\nrole_weight = 0\n"))
+    with pytest.raises(SystemExit, match="match_labels"):
+        settings(SETTINGS.replace(LABELS, "[match_labels]\nyears_gap_ok = 2\nyears_gap_not_eligible = 2\n"))
+    with pytest.raises(SystemExit, match="match_labels.role_weight"):
+        settings(SETTINGS.replace(LABELS, "[match_labels]\nrole_weight = -1\n"))
     assert settings(SETTINGS.replace(LABELS, "[match_labels]\napply_min = 62.5\n")).match_labels.apply_min == 62.5
     with pytest.raises(SystemExit, match="match_labels.apply_min"):
         settings(SETTINGS.replace(LABELS, "[match_labels]\napply_min = 120\n"))

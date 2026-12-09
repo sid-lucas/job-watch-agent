@@ -55,7 +55,8 @@ def preview_text(app: App, found: Preview | None, selected: bool = False, workin
     else:
         text.append(f"{found.score if found.score is not None else '-'}", style="bold")
     text.append("   Match ")
-    text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking, found.musts, found.excluded))
+    text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking, found.musts,
+                                                                   found.excluded, found.parts.get("capped")))
     text.append("\n")
     if found.local:
         text.append(local_words(found.local) + "\n", style=tone(app, "warning"))

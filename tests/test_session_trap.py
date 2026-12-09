@@ -438,6 +438,9 @@ def test_detail_pages_are_accepted_only_with_the_title_and_never_outside_the_rul
     pages = {p.key: p for p in open_details(offers, f"{base}/offers.html", sleep=pauses.append,
                                             render_wait_ms=FAST_RENDER_MS)}
     assert pages["ok"].failure is None and "Kubernetes" in pages["ok"].text
+    # The noise of the page removed before the text is cut and stored: cookies, menus, other offers
+    assert "cookies" not in pages["ok"].text and "Apply now" not in pages["ok"].text
+    assert "Similar jobs" not in pages["ok"].text and "Platform Architect" not in pages["ok"].text
     assert pages["other"].failure == "title_not_found" and pages["other"].text == ""
     assert pages["robots"].failure == "not_allowed"
     assert pauses == [2, 2]                                             # between pages, not before the first

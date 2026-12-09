@@ -124,9 +124,10 @@ def outcome(case: Case, profile: str) -> Outcome:
     results, why = stored_results(offer, requirements, profile)
     if results is None:
         return Outcome(case=case, label=NOT_MATCHED, why=why, conditions=conditions(requirements))
-    found = score(requirements, results, profile, offer.get("title") or "")
+    found = score(requirements, results, profile, offer.get("title") or "", offer.get("description") or "")
     musts = sum(r.kind == "must" for r in requirements)
-    return Outcome(case=case, label=labels.label(found.percent, found.blocking, musts, found.excluded),
+    return Outcome(case=case, label=labels.label(found.percent, found.blocking, musts, found.excluded,
+                                                 found.parts.capped),
                    percent=found.percent, blocking=found.blocking, excluded=found.excluded,
                    conditions=conditions(requirements))
 

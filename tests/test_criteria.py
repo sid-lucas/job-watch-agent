@@ -313,3 +313,20 @@ def test_the_code_change_is_noted_in_the_run_journal(monkeypatch):
     scoring.ask(offer, full_ad=True, log=lines.append)
     assert lines[-1] == ("  checked: Does the ad require at least 4 years of…: yes turned to unknown, "
                          f"no 4+ years in {quote!r}")
+
+
+def test_signals_and_roles_are_optional_and_checked():
+    base = ("Short profile", [POINTS], [], ["Technology/IT"])
+    settings = load_settings(*base)
+    assert settings.signals.positive == settings.signals.negative == [] and settings.roles.target == []
+    settings = load_settings(*base, signals={"positive": [" junior ", "SOC"], "negative": ["(m/w/d)"]},
+                             roles={"target": [{"name": "SOC analyst", "description": "alerts and incidents"}],
+                                    "excluded": [{"name": "Sales engineer"}]})
+    assert settings.signals.positive == ["junior", "SOC"] and settings.signals.negative == ["(m/w/d)"]
+    assert settings.roles.target[0].name == "SOC analyst" and settings.roles.excluded[0].description == ""
+    for signals, roles, where in (({"positive": [""]}, None, "signals.positive"),
+                                  ({"neutral": ["x"]}, None, "signals.neutral"),
+                                  (None, {"target": [{"description": "no name"}]}, "roles.target"),
+                                  (None, {"maybe": []}, "roles.maybe")):
+        with pytest.raises(SystemExit, match=where.replace(".", r"\.")):
+            load_settings(*base, signals=signals, roles=roles)

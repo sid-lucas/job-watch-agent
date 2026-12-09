@@ -28,6 +28,7 @@ from job_watch.llm import calls_since, is_local, local_decides, model_calls
 from job_watch.offers.ask_criteria import OfferInput, answer_offer, ask_listing_batch, check_offer
 from job_watch.offers.criteria import Answer, Verdict, judge
 from job_watch.offers.dates import posted_in_text
+from job_watch.offers.prefilter import ad_language_reason
 
 
 class Asked(BaseModel):
@@ -56,7 +57,14 @@ def ask(query: OfferInput, full_ad: bool, log: Callable[[str], None] | None = No
 
     None: deferred (no cloud model answered, and no local model may replace it).
     log: optional, receives one line: progress, title, model and duration.
+    An ad written in a language the user does not accept (config.AD_LANGUAGES) is not sent: no answers,
+    and verdict() sets it aside.
     """
+    if language := ad_language_reason(query.ad, config.AD_LANGUAGES):
+        if log:
+            log(f"criteria{' ' + progress if progress else ''}: {query.title[:60]!r} {language}, not asked")
+        return Asked(criteria_questions=config.SETTINGS.questions_id, criteria_answers=[], criteria_model="",
+                     full_ad=full_ad)
     label = f"criteria{' ' + progress if progress else ''}: {query.title[:60]!r}"
     before, start = model_calls(), time.monotonic()
     _, raw = answer_offer(config.SETTINGS, query, full_ad=full_ad)
@@ -129,10 +137,13 @@ def posted_date(offer: dict) -> date | None:
 def verdict(query: OfferInput, asked: Asked | None, domain: str | None, posted: date | None = None,
             today: date | None = None) -> Verdict | None:
     """Verdict from the stored answers, checked again by the code. None when the answers were given
-    to other questions (the offer must be asked again to be scored)."""
+    to other questions (the offer must be asked again to be scored). An ad written in a language the user
+    does not accept is set aside first, whatever the answers."""
     rejected = domain_rejection(domain)
     if rejected:
         return rejected
+    if language := ad_language_reason(query.ad, config.AD_LANGUAGES):
+        return Verdict(status="rejected", score=0, reasons=[f"rejected: {language}"])
     if asked is None or asked.criteria_questions != config.SETTINGS.questions_id:
         return None
     checked = check_offer(config.SETTINGS, query, asked.full_ad, asked.criteria_answers)

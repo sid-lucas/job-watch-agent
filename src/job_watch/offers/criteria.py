@@ -20,7 +20,8 @@ import unicodedata
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
+from pydantic import (BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator,
+                      model_validator)
 from job_watch.text import fold
 
 MAX_PROFILE_CHARS = 1000    # a short context for the LLM, never a CV
@@ -140,8 +141,36 @@ class RssFeed(BaseModel):
     triage: bool
 
 
+Phrase = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class Signals(BaseModel):
+    """[signals] of criteria.toml: words or phrases of an ad that raise (positive) or lower (negative) the fit of
+    its role, found in code (whole words, any case and accents; matching/compare.py)."""
+    model_config = ConfigDict(extra="forbid")
+    positive: list[Phrase] = []
+    negative: list[Phrase] = []
+
+
+class Role(BaseModel):
+    """One role of [roles]: its name and a few words that describe it (for the extraction of step 2)."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1)
+    description: str = ""
+
+
+class Roles(BaseModel):
+    """[roles] of criteria.toml: the roles looked for first (target), accepted (secondary) and never (excluded).
+    The format only for now: not used yet."""
+    model_config = ConfigDict(extra="forbid")
+    target: list[Role] = []
+    secondary: list[Role] = []
+    excluded: list[Role] = []
+
+
 class Settings(BaseModel):
-    """profile, criteria, code_criteria, kept_domains, rss_feeds and companies of criteria.toml, validated together."""
+    """profile, criteria, code_criteria, kept_domains, rss_feeds, companies, signals and roles of criteria.toml,
+    validated together."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     profile: str = Field(min_length=1, max_length=MAX_PROFILE_CHARS)
     criteria: list[Criterion] = Field(min_length=1)
@@ -149,6 +178,8 @@ class Settings(BaseModel):
     kept_domains: list[str] = Field(min_length=1)
     rss_feeds: list[RssFeed] = []
     companies: dict[Annotated[str, Field(min_length=1)], Company] = {}
+    signals: Signals = Signals()
+    roles: Roles = Roles()
 
     def company(self, name: str) -> Company:
         """Settings of a company by its name (empty when it is not in companies)."""
@@ -219,6 +250,9 @@ def _where(location: tuple, raw: dict, file_name: str) -> str:
     name = str(location[0])
     if location[0] == "companies" and len(location) >= 2:
         return f"{name}[{location[1]!r}]"
+    if location[0] in ("signals", "roles") and len(location) >= 2:      # a table of lists: "signals.positive[0]"
+        index = location[2] if len(location) >= 3 and isinstance(location[2], int) else None
+        return f"{name}.{location[1]}" + (f"[{index}]" if index is not None else "")
     if len(location) < 2 or not isinstance(location[1], int):
         return name
     index = location[1]
@@ -231,11 +265,11 @@ def _where(location: tuple, raw: dict, file_name: str) -> str:
 
 
 def load_settings(profile, criteria, code_criteria, kept_domains, rss_feeds=(), companies=None,
-                  file_name: str = "criteria.toml") -> Settings:
+                  file_name: str = "criteria.toml", signals=None, roles=None) -> Settings:
     """Validate the settings; raise SystemExit with one clear line per problem."""
     raw = {"profile": profile, "criteria": criteria, "code_criteria": code_criteria, "kept_domains": kept_domains,
            "rss_feeds": list(rss_feeds) if isinstance(rss_feeds, (list, tuple)) else rss_feeds,
-           "companies": {} if companies is None else companies}
+           "companies": {} if companies is None else companies, "signals": signals or {}, "roles": roles or {}}
     try:
         return TypeAdapter(Settings).validate_python(raw)
     except ValidationError as error:
@@ -243,7 +277,8 @@ def load_settings(profile, criteria, code_criteria, kept_domains, rss_feeds=(), 
         for problem in error.errors():
             location = problem["loc"]
             # The union of code criteria adds the "type" tag to the location: not useful to the user
-            field = [str(part) for part in location[2:] if part not in CODE_TYPES]
+            nested = location[:1] in (("signals",), ("roles",)) and len(location) >= 3 and isinstance(location[2], int)
+            field = [str(part) for part in location[3 if nested else 2:] if part not in CODE_TYPES]
             message = problem["msg"].removeprefix("Value error, ")
             kind = problem["type"]
             if kind == "extra_forbidden":

@@ -36,6 +36,7 @@ class OfferRow(BaseModel):
     match: float | None = None      # match percent, None when not matched yet
     blocking: list[str] = []        # blocking gaps of the matching
     excluded: list[str] = []        # conditions of the ad the profile fails: Not eligible
+    parts: dict = {}                # parts of the match percent (compare.Parts), {} when stored before 3.7.0
     musts: int | None = None        # must requirements kept, when matched (few: the percent is no score)
     status: str = "new"             # new (never opened), seen, dismissed, closed
     docs: str = ""                  # documents already generated: "CV · L", "CV", "L", ""
@@ -45,7 +46,8 @@ class OfferRow(BaseModel):
     @property
     def label(self) -> str | None:
         """Apply, Long shot, Check, Not eligible (matching/labels.py); None when not matched yet."""
-        return None if self.match is None else labels.label(self.match, self.blocking, self.musts, self.excluded)
+        return None if self.match is None else labels.label(self.match, self.blocking, self.musts, self.excluded,
+                                                            self.parts.get("capped"))
 
 
 class HomeNumbers(BaseModel):
@@ -97,11 +99,11 @@ def must_count(offer: dict) -> int | None:
 
 
 def _row(offer: dict, matched: dict, done: dict, generated: Generated, to_redo) -> OfferRow:
-    match, blocking, excluded = matched.get((offer["company"], offer["key"]), (None, [], []))
+    match, blocking, excluded, parts = matched.get((offer["company"], offer["key"]), (None, [], [], {}))
     musts = must_count(offer) if match is not None else None
     return OfferRow(id=offer["id"], title=offer["title"], company=offer["company"], source=offer.get("source") or "",
                     score=offer["score"], fetched=(offer.get("fetched") or "")[:10], location=offer.get("location") or "",
-                    match=match, blocking=blocking, excluded=excluded, musts=musts,
+                    match=match, blocking=blocking, excluded=excluded, parts=parts, musts=musts,
                     status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated),
                     local=local_model(offer), redo=match is not None and to_redo(offer))
 
@@ -187,6 +189,7 @@ class Preview(BaseModel):
     match: float | None = None
     blocking: list[str] = []
     excluded: list[str] = []                    # conditions of the ad the profile fails: Not eligible
+    parts: dict = {}                            # parts of the match percent (compare.Parts)
     musts: int | None = None                    # must requirements kept, when matched
     status: str = "new"
     check_note: str = ""                        # the last check of its link ("closed: HTTP 404")
@@ -195,6 +198,7 @@ class Preview(BaseModel):
     missing: list[str] = []                     # must requirements missing (labels)
     why_no_details: str = ""                    # why the requirements are not shown
     has_ad: bool = True                         # the text of its ad is stored
+    full_ad: bool = True                        # that text is the whole ad (its page read, not cut)
     local: str = ""                             # local model it was judged by, until Gemini does
     ad_note: str = ""                           # why not ("title not found in the page, 2 tries")
 
@@ -208,6 +212,37 @@ def ad_note(offer: dict) -> str:
 def local_words(model: str) -> str:
     """What the mark "local" means, the same words in the preview and the detail."""
     return f"local: judged by {model}, provisional until Gemini judges it again (next collection)"
+
+
+def part_lines(found: "Preview") -> list[str]:
+    """How the match percent of a matched offer was reached, one line per part: the requirements covered,
+    the fit of the role, the signals found, the years of experience, the confidence (must requirements
+    kept) and the ad read (empty or not whole). Empty when not matched."""
+    if found.match is None:
+        return []
+    parts, lines = found.parts, []
+    if parts:
+        lines.append(f"Requirements {parts.get('coverage', 0):.0f}% · weight {config.MATCH_COVERAGE_WEIGHT:g}")
+        lines.append(f"Role fit {parts.get('role_fit', 0):.0f}% (role {parts.get('role', 'unknown')})"
+                     f" · weight {config.MATCH_ROLE_WEIGHT:g}")
+        signals = [*(f"+ {word}" for word in parts.get("positive", [])),
+                   *(f"- {word}" for word in parts.get("negative", []))]
+        lines.append(f"Signals {', '.join(signals)}" if signals else "Signals none found")
+        capped = parts.get("capped", [])
+        lines += [f"Years {reason}" for reason in capped]
+        if not capped and not any("years asked" in reason for reason in [*found.excluded, *found.blocking]):
+            ok = config.MATCH_YEARS_GAP_OK
+            lines.append(f"Years no gap above {ok:g} year{'' if ok == 1 else 's'}")
+    else:
+        lines.append("Parts not stored (job-watch match --rescore)")
+    if found.musts is not None:
+        few = " (too few: the percent is no score)" if labels.few_requirements(found.musts) else ""
+        lines.append(f"Confidence {found.musts} must requirements, {config.MATCH_MIN_REQUIREMENTS} at least{few}")
+    if not found.has_ad:
+        lines.append("Ad empty: matched on the listing only")
+    elif not found.full_ad:
+        lines.append("Ad not whole (cut, or a summary): some requirements may be missing")
+    return lines
 
 
 def no_ad_words(found: "Preview") -> str:
@@ -239,14 +274,15 @@ def preview(offer_id: int) -> Preview | None:
     offer = storage.offer_by_id(offer_id)
     if offer is None:
         return None
-    match, blocking, excluded = scores().get((offer["company"], offer["key"]), (None, [], []))
+    match, blocking, excluded, parts = scores().get((offer["company"], offer["key"]), (None, [], [], {}))
     found = Preview(title=offer["title"], company=offer["company"], location=offer.get("location") or "",
                     source=offer.get("source") or "", link=offer.get("link") or offer.get("list_url") or "",
                     score=offer.get("score"), fetched=offer.get("fetched") or "", match=match, blocking=blocking,
-                    excluded=excluded, musts=must_count(offer) if match is not None else None,
+                    excluded=excluded, parts=parts, musts=must_count(offer) if match is not None else None,
                     status=statuses().get((offer["company"], offer["key"]), "new"),
                     check_note=link_states().get((offer["company"], offer["key"]), {}).get("note", ""),
-                    generated=generated_for([offer])[0], has_ad=bool(offer.get("description")),
+                    generated=generated_for([offer])[0], has_ad=bool((offer.get("description") or "").strip()),
+                    full_ad=bool(offer.get("full_ad")),
                     ad_note=ad_note(offer), local=local_model(offer))
     results, why = stored_matching(offer)
     if results is None:

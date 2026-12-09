@@ -5,7 +5,8 @@ score of the matching (compare.py) and the settings of the user (settings.toml, 
   profile against the conditions of the ad), whatever the percent;
 - Check: the percent alone cannot be trusted: a blocking gap of the matching (a must language missing,
   a condition the code cannot settle), or fewer than MATCH_MIN_REQUIREMENTS must requirements kept;
-- Apply: the percent reaches MATCH_APPLY_MIN;
+- Apply: the percent reaches MATCH_APPLY_MIN, and the profile falls short of no condition (capped: a gap
+  of years, eligibility.py: at most Long shot);
 - Long shot: under it.
 Nothing is hidden: every matched offer keeps its label and its percent (Not eligible: no percent).
 """
@@ -21,14 +22,15 @@ def few_requirements(musts: int | None) -> bool:
     return musts is not None and musts < config.MATCH_MIN_REQUIREMENTS
 
 
-def label(percent: float, blocking: list[str], musts: int | None = None, excluded: list[str] | None = None) -> str:
+def label(percent: float, blocking: list[str], musts: int | None = None, excluded: list[str] | None = None,
+          capped: list[str] | None = None) -> str:
     """The label of a matched offer (musts: its must requirements kept, None when unknown; excluded: the
-    conditions of the ad the profile fails)."""
+    conditions of the ad the profile fails; capped: the ones it falls a little short of)."""
     if excluded:
         return NOT_ELIGIBLE
     if blocking or few_requirements(musts):
         return CHECK
-    return APPLY if percent >= config.MATCH_APPLY_MIN else LONG_SHOT
+    return APPLY if percent >= config.MATCH_APPLY_MIN and not capped else LONG_SHOT
 
 
 def rank(name: str) -> int:

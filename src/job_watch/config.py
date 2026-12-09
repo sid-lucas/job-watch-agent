@@ -163,6 +163,19 @@ MATCH_UNTAGGED_CATEGORIES = ("skill", "tool")
 # the must requirements (soft skills apart) are unknown (settings.toml, [match_labels])
 MATCH_APPLY_MIN = USER.match_labels.apply_min
 MATCH_UNKNOWN_MAX = USER.match_labels.unknown_max
+# The match percent: the coverage of the requirements (the score above) and the fit of the role, weighted
+# (settings.toml, [match_labels]). The fit of the role: ROLE_FIT of its role (always "unknown" until the
+# extraction names it), plus SIGNAL_POINTS per signal of criteria.toml found in the ad (whole words), each
+# kind at most SIGNAL_MAX_POINTS, kept from 0 to 100
+MATCH_COVERAGE_WEIGHT = USER.match_labels.coverage_weight
+MATCH_ROLE_WEIGHT = USER.match_labels.role_weight
+ROLE_FIT = {"target": 100, "secondary": 60, "unknown": 50}
+SIGNAL_POINTS = {"positive": 10, "negative": -15}
+SIGNAL_MAX_POINTS = {"positive": 20, "negative": -30}
+# Years of experience asked above the profile (matching/eligibility.py): a gap up to MATCH_YEARS_GAP_OK counts
+# for nothing; from MATCH_YEARS_GAP_NOT_ELIGIBLE the offer is Not eligible; in between, at most Long shot
+MATCH_YEARS_GAP_OK = USER.match_labels.years_gap_ok
+MATCH_YEARS_GAP_NOT_ELIGIBLE = USER.match_labels.years_gap_not_eligible
 
 # Application documents (step 3): personal data, local models only (MATCH_CHAIN). The model chooses
 # items of the catalog by id, the code inserts their exact text into the Typst template.
@@ -254,6 +267,7 @@ CONTINUE_LOCAL = USER.collect.continue_local
 COLLECT_COUNTRIES = USER.collect.countries
 SENIORITY_WORDS = USER.collect.seniority_words
 EXCLUDE_TITLE_WORDS = USER.collect.exclude_title_words
+AD_LANGUAGES = USER.collect.ad_languages      # languages accepted for the text of an ad (only German is recognised)
 LIST_MAX_PAGES = USER.collect.max_pages   # pages read at most per job list: past it, the reading is not complete
 # Links of active offers checked at each collection, the ones checked the longest ago (matching/links.py)
 LINK_CHECK_PER_RUN = 15

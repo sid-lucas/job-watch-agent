@@ -50,7 +50,7 @@ EXPECTED = [
         '      local call (reasoning, 1 requirements) started\n'
         '      local call (reasoning) done | ollama:qwen3:8b\n'
         '      compared with the profile | ollama:qwen3:8b 0s\n'
-        '      Check | match 100% | step 1 score 90\n'
+        '      Check | match 75% | step 1 score 90\n'
         '      must: 1 covered, 0 partial, 0 missing, 0 unknown\n'
         '      nice: 0 covered, 0 partial, 0 missing, 0 unknown\n'
         '      strengths: Python\n'
@@ -66,7 +66,7 @@ EXPECTED = [
         '#1  90  Dev @ Bank  [career_site]\n'
         '      1 requirements, 0 dropped |  stored, checked again\n'
         '      compared with the profile | ollama:qwen3:8b stored, checked again\n'
-        '      Check | match 100% | step 1 score 90\n'
+        '      Check | match 75% | step 1 score 90\n'
         '      must: 1 covered, 0 partial, 0 missing, 0 unknown\n'
         '      nice: 0 covered, 0 partial, 0 missing, 0 unknown\n'
         '      strengths: Python\n'
@@ -86,7 +86,7 @@ EXPECTED = [
         '      local call (reasoning, 1 requirements) started\n'
         '      local call (reasoning) done | ollama:qwen3:8b\n'
         '      compared with the profile | ollama:qwen3:8b 0s\n'
-        '      Check | match 100% | step 1 score 90\n'
+        '      Check | match 75% | step 1 score 90\n'
         '      must: 1 covered, 0 partial, 0 missing, 0 unknown\n'
         '      nice: 0 covered, 0 partial, 0 missing, 0 unknown\n'
         '      strengths: Python\n'
@@ -111,7 +111,7 @@ def test_callbacks_in_order_and_the_run_stops_between_offers(two_offers):
                         on_done=lambda i, r: events.append(("done", i, r.status)))
     assert events == [("start", 0, "a"), ("requirements", 0, "requirements_only"), ("done", 0, "matched"),
                       ("start", 1, "b"), ("done", 1, "no_text")]
-    assert runs[0].matching.score.percent == 100.0
+    assert runs[0].matching.score.percent == 75.0
     asked = []
     runs = match_offers(offers, read_profile(), on_done=lambda i, r: asked.append(i), stop=lambda: len(asked) == 1)
     assert len(runs) == 1 and asked == [0]                      # stopped after the current offer

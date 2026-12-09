@@ -13,7 +13,7 @@ from pathlib import Path
 
 SETTINGS_NAME, CRITERIA_NAME, OLD_NAME = "settings.toml", "criteria.toml", "user_config.toml"
 # The top-level keys of criteria.toml; every other key belongs to settings.toml
-CRITERIA_KEYS = ("profile", "kept_domains", "rss_feeds", "criteria", "code_criteria", "companies")
+CRITERIA_KEYS = ("profile", "kept_domains", "rss_feeds", "criteria", "code_criteria", "companies", "signals", "roles")
 # The head of the former example, wrong once split (the new heads replace it)
 OLD_HEAD = ("# Personal settings template. Copy this file to user_config.toml and edit it.\n"
             "# Read once at startup and checked: a problem stops the program with one line per problem.\n")

@@ -52,8 +52,8 @@ def test_the_labels_are_judged_again_and_measured_against_the_verdicts(stored, c
     before = store.scores()
     check_verdicts.main(["--cases", str(path)])
     out = capsys.readouterr().out
-    assert "OFF no        -> Apply 93%" in out and "reason (eligibility): why a" in out
-    assert "ok  apply     -> Apply 93%" in out and "ok  long_shot -> Long shot 0%" in out
+    assert "OFF no        -> Apply 72%" in out and "reason (eligibility): why a" in out
+    assert "ok  apply     -> Apply 72%" in out and "ok  long_shot -> Long shot 25%" in out
     assert "OFF apply     -> not matched" in out and "requirements or profile changed" in out
     assert "ok  no        -> not matched" in out and "offer not in offers.db" in out
     assert "no -> Apply: 1 (goal 0); by reason: eligibility 1" in out

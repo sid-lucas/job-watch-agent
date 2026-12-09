@@ -23,7 +23,7 @@ from job_watch import checks, report, stopping
 from job_watch.tui.ad_clean import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
                                 few_requirements, few_words, local_words, mark_seen, no_ad_words, match_offer, offer_detail,
-                                offer_steps, read_ad_again, score_offer, toggle_hidden)
+                                offer_steps, part_lines, read_ad_again, score_offer, toggle_hidden)
 from job_watch.tui.format import key_label, when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
@@ -332,7 +332,10 @@ class DetailScreen(TabScreen):
         for reason in detail.reasons:
             text.append(f"  {reason}\n", style=tone(self.app, "error") if reason.startswith("rejected:") else "")
         text.append("Match ", style="bold")
-        text.append_text(match_cell(self.app, offer.match, offer.blocking, offer.musts, offer.excluded))
+        text.append_text(match_cell(self.app, offer.match, offer.blocking, offer.musts, offer.excluded,
+                                           offer.parts.get("capped")))
+        for line in part_lines(offer):
+            text.append(f"\n  {line}", style=muted)
         for reason in offer.excluded:
             text.append(f"\n  ✗ {reason}", style=tone(self.app, "error"))
         for gap in offer.blocking:

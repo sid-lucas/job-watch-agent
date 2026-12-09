@@ -9,7 +9,8 @@ from job_watch import config
 from job_watch.list_agent import collect
 from job_watch.list_agent.extraction import CheckedOffer
 from job_watch.offers.career_sites import source_counts
-from job_watch.offers.prefilter import other_country, prefilter_reason, seniority_word
+from job_watch.offers.prefilter import (ad_language_reason, is_german_ad, other_country, prefilter_reason, seniority_word,
+                                       words_found)
 from job_watch.user_settings import CollectSettings
 
 SWITZERLAND = ["Switzerland"]
@@ -125,3 +126,57 @@ def test_a_seniority_word_is_named_first_and_no_list_means_no_filter():
     with pytest.raises(ValidationError):
         CollectSettings(exclude_title_words=["PhD", " "])
     assert CollectSettings(exclude_title_words=[" Roster "]).exclude_title_words == ["Roster"]
+
+
+# ---------- words of a title, language of the ad (3.7.0) ----------
+
+def test_words_found_are_whole_words_or_phrases_in_the_order_given():
+    title = "IT-Mitarbeiter:in Security (m/w/d), Junior"
+    assert words_found(title, ["junior", "(m/w/d)", "Mitarbeiter:in", "senior", "IT"]) == [
+        "junior", "(m/w/d)", "Mitarbeiter:in", "IT"]
+    assert words_found("Seniority matters", ["senior"]) == []                      # never inside a word
+    assert prefilter_reason("Analyst (m/w/d)", "Zurich", SWITZERLAND, [], ["(m/w/d)", "Mitarbeiter:in"]) == \
+        "filtered out: title words ((m/w/d))"
+    assert prefilter_reason("Mitarbeiter:in IT", "Zurich", SWITZERLAND, [], ["(m/w/d)", "Mitarbeiter:in"]) == \
+        "filtered out: title words (Mitarbeiter:in)"
+
+
+GERMAN = ("Wir suchen eine engagierte Person für unser Team in Zürich. Du bist verantwortlich für die Sicherheit "
+          "der Systeme und arbeitest mit den Kollegen von der Entwicklung und dem Betrieb zusammen.")
+ENGLISH = ("We are looking for a motivated person to join our team in Zurich. You are responsible for the security "
+           "of the systems and work with the colleagues of development and operations.")
+FRENCH = ("Nous recherchons une personne motivée pour rejoindre notre équipe à Genève. Vous êtes responsable de la "
+          "sécurité des systèmes et travaillez avec les collègues du développement.")
+
+
+def test_an_ad_in_german_is_recognised_by_its_common_words():
+    assert is_german_ad(GERMAN) and not is_german_ad(ENGLISH) and not is_german_ad(FRENCH)
+    assert not is_german_ad("") and not is_german_ad(ENGLISH + " Deutsch von Vorteil.")   # one German line
+
+
+def test_an_ad_language_not_accepted_is_set_aside_by_the_settings():
+    assert ad_language_reason(GERMAN, ["fr", "en"]) == "filtered out: ad language (de)"
+    assert ad_language_reason(GERMAN, ["fr", "en", "de"]) == ""                   # German accepted
+    assert ad_language_reason(GERMAN, []) == ""                                   # an empty list: no filter
+    assert ad_language_reason(ENGLISH, ["fr", "en"]) == ad_language_reason("", ["fr", "en"]) == ""
+    assert CollectSettings().ad_languages == ["fr", "en"]
+    assert CollectSettings(ad_languages=[" FR", "de"]).ad_languages == ["fr", "de"]
+    with pytest.raises(ValidationError, match="not a language code"):
+        CollectSettings(ad_languages=["french"])
+
+
+def test_a_german_ad_is_never_sent_to_a_model_and_its_verdict_sets_it_aside(monkeypatch):
+    from job_watch.offers import scoring
+    from job_watch.offers.ask_criteria import OfferInput
+    monkeypatch.setattr(config, "AD_LANGUAGES", ["fr", "en"])
+    monkeypatch.setattr(scoring, "answer_offer", lambda *a, **k: pytest.fail("no LLM call"))
+    query = OfferInput(company="Example Bank", title="Security Engineer", location="Zurich", ad=GERMAN)
+    lines = []
+    asked = scoring.ask(query, full_ad=True, log=lines.append)
+    assert asked.criteria_answers == [] and asked.criteria_model == "" and asked.full_ad
+    assert lines == ["criteria: 'Security Engineer' filtered out: ad language (de), not asked"]
+    found = scoring.verdict(query, asked, "Technology/IT")
+    assert (found.status, found.score, found.reasons) == ("rejected", 0, ["rejected: filtered out: ad language (de)"])
+    assert scoring.verdict(query, None, "Technology/IT").status == "rejected"      # stored before 3.7.0 too
+    monkeypatch.setattr(config, "AD_LANGUAGES", [])
+    assert scoring.verdict(query, None, "Technology/IT") is None                  # no filter: asked as before

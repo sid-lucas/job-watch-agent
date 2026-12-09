@@ -1,6 +1,8 @@
 """Pre-filter of a listed offer by the code, before any LLM call (settings.toml, [collect]): its location
 names another country than the ones of the user, or its title holds a seniority word or another word to
 exclude (a doctoral position, an open application...). An empty list in the settings: no filter.
+Once the ad text is read (a career-site page, an RSS description), an ad written in a language the user does not
+accept is set aside too (ad_language_reason; only German is recognised: is_german_ad).
 
 Country: the location shown in the list is searched for country names (ISO 3166-1, in LANGUAGES), country
 codes (ISO alpha-2 and alpha-3, written in capitals) and first-level subdivisions (ISO 3166-2: states,
@@ -22,6 +24,12 @@ PREFILTERED = "filtered out:"                     # start of the reasons of the 
 COUNTRY = f"{PREFILTERED} country"
 SENIORITY = f"{PREFILTERED} seniority"
 TITLE_WORDS = f"{PREFILTERED} title words"
+AD_LANGUAGE = f"{PREFILTERED} ad language"
+# Common German words that are not French or English words (is_german_ad, since 3.0; restored in 3.7.0)
+GERMAN_STOPWORDS = {
+    "und", "der", "die", "das", "wir", "mit", "für", "bei", "sowie", "deine",
+    "dich", "dein", "bist", "oder", "ist", "von", "zu", "auf", "ein", "eine",
+}
 
 
 def fold(text: str) -> str:
@@ -111,12 +119,33 @@ def other_country(location: str, countries: list[str]) -> str:
     return pycountry.countries.get(alpha_2=named).name
 
 
+def words_found(text: str, words: list[str]) -> list[str]:
+    """The words (or phrases) that the text holds as whole words, any case and accents, in the order given."""
+    folded = fold(text)
+    return [word for word in words if re.search(rf"(?<![a-z0-9]){re.escape(fold(word))}(?![a-z0-9])", folded)]
+
+
 def seniority_word(title: str, words: list[str]) -> str:
     """The first of the words (or phrases) that the title holds as a whole word, any case and accents, ""
     when none."""
-    folded = fold(title)
-    return next((word for word in words if re.search(rf"(?<![a-z0-9]){re.escape(fold(word))}(?![a-z0-9])", folded)),
-                "")
+    return next(iter(words_found(title, words)), "")
+
+
+def is_german_ad(text: str, threshold: float = 0.08) -> bool:
+    """Return True when the text is mostly written in German."""
+    words = re.findall(r"\b\w+\b", text.lower())
+    if not words:
+        return False
+    hits = sum(word in GERMAN_STOPWORDS for word in words)
+    return hits / len(words) > threshold
+
+
+def ad_language_reason(text: str, accepted: list[str]) -> str:
+    """Why an ad is set aside for its language ("filtered out: ad language (de)"), "" when it is kept: no text,
+    no list of accepted languages (no filter), or not written in a language recognised and not accepted."""
+    if text and accepted and "de" not in accepted and is_german_ad(text):
+        return f"{AD_LANGUAGE} (de)"
+    return ""
 
 
 def prefilter_reason(title: str, location: str, countries: list[str], words: list[str],

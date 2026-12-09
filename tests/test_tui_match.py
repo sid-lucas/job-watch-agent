@@ -144,11 +144,11 @@ def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
             await app.workers.wait_for_complete()
             await pilot.pause()
             row = [str(c) for c in screen.query_one("#run-results").get_row_at(0)]
-            assert row[:3] == ["Apply 100%", "Bank", "Job [a]"] and row[4] == ""
+            assert row[:3] == ["Apply 75%", "Bank", "Job [a]"] and row[4] == ""
             assert str(screen.query_one("#run-what").render()).startswith("0 offers waiting")    # read again
             assert screen.check_action("match", ()) is None                      # nothing left to match
     asyncio.run(run())
-    assert store.scores() == {("Bank", "a"): (100.0, [], [])}
+    assert store.scores()[("Bank", "a")][:3] == (75.0, [], [])
 
 
 def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypatch):
@@ -238,7 +238,7 @@ def test_a_match_to_redo_after_a_profile_change_is_marked_and_r_redoes_it_once_c
             await pilot.press("2")
             await pilot.pause()
             offers = app.screen
-            assert str(offers.query_one("#offers").get_row_at(0)[2]) == "100% ↻"
+            assert str(offers.query_one("#offers").get_row_at(0)[2]) == "75% ↻"
             assert "1 ↻ to redo" in str(offers.query_one("#count").render())
             screen = await _match(app, pilot)
             assert str(screen.query_one("#run-what").render()).splitlines()[2:] == [
@@ -254,7 +254,7 @@ def test_a_match_to_redo_after_a_profile_change_is_marked_and_r_redoes_it_once_c
             await pilot.press("R", "y")
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert [str(c) for c in screen.query_one("#run-results").get_row_at(0)][:3] == ["Apply 100%", "Bank", "Job [a]"]
+            assert [str(c) for c in screen.query_one("#run-results").get_row_at(0)][:3] == ["Apply 75%", "Bank", "Job [a]"]
             assert screen.redo == [] and screen.check_action("match_redo", ()) is None
             await pilot.press("R")
             await pilot.pause()

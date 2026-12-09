@@ -132,7 +132,11 @@ def test_enter_opens_the_detail_of_the_offer_and_esc_goes_back(monkeypatch, tmp_
             scores = str(screen.query_one("#detail-scores").render()).splitlines()
             assert scores[:3] == ["Score 90  (kept)", "  SOC (+25): 'security platform'",
                                   "  Is the main workplace in Geneva? (+15): 'Geneva'"]
-            assert scores[3].startswith("Match Apply 100%")
+            assert scores[3].startswith("Match Apply 75%")
+            assert scores[4:] == ["  Requirements 100% · weight 0.5", "  Role fit 50% (role unknown) · weight 0.5",
+                                  "  Signals none found", "  Years no gap above 1 year",
+                                  "  Confidence 1 must requirements, 1 at least",
+                                  "  Ad not whole (cut, or a summary): some requirements may be missing"]
             requirements = str(screen.query_one("#detail-requirements").render()).splitlines()
             assert requirements[0] == "Requirements"
             assert requirements[1].startswith("must  covered  Python  — L18 ")              # verdict and proof
@@ -912,3 +916,19 @@ def test_the_filter_window_applies_with_enter_resets_with_r_cancels_with_esc_and
             await pilot.pause()
             assert len(_titles(table)) == 3 and offers.view.filter == OfferFilter()
     asyncio.run(again())
+
+
+def test_the_parts_of_the_match_one_line_each():
+    found = data.Preview(title="t", company="c", location="", source="", link="", score=50, fetched="", match=60.0,
+                         musts=2, has_ad=True, full_ad=True, blocking=[],
+                         parts={"coverage": 70.0, "role_fit": 50.0, "role": "unknown", "positive": ["junior"],
+                                "negative": ["senior"], "capped": ["4 years asked, 2 (gap 2): at most Long shot"]})
+    assert data.part_lines(found) == [
+        "Requirements 70% · weight 0.5", "Role fit 50% (role unknown) · weight 0.5", "Signals + junior, - senior",
+        "Years 4 years asked, 2 (gap 2): at most Long shot",
+        f"Confidence 2 must requirements, {config.MATCH_MIN_REQUIREMENTS} at least"
+        + (" (too few: the percent is no score)" if 2 < config.MATCH_MIN_REQUIREMENTS else "")]
+    old = found.model_copy(update={"parts": {}, "has_ad": False, "musts": None})       # stored before 3.7.0
+    assert data.part_lines(old) == ["Parts not stored (job-watch match --rescore)",
+                                    "Ad empty: matched on the listing only"]
+    assert data.part_lines(found.model_copy(update={"match": None})) == []

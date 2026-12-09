@@ -21,12 +21,17 @@ model answers a verdict and the ids of 1 to 3 lines that show it; the code reads
   missing below that;
 - a requirement with options takes the best verdict of its options;
 - min_years above the total experience of the summary caps the verdict at partial.
-Score: sum(weight x value) / sum(weight) over the requirements not unknown (config.MATCH_WEIGHTS: must 2,
-nice 1, soft skill 0.25, an availability 0; MATCH_VALUES: a covered value times the factor of the level of
-its line, MATCH_LEVEL_VALUES, a skill or a tool shown by a line without any tag 0). What the percent cannot
-settle (blocking: the label is Check): a must language missing, more than MATCH_UNKNOWN_MAX of the must
-requirements unknown (soft skills apart), a condition of the ad the code cannot settle; the conditions the
-profile certainly fails (excluded: Not eligible), eligibility.py.
+Score, in two parts weighted by MATCH_COVERAGE_WEIGHT and MATCH_ROLE_WEIGHT (settings.toml, [match_labels]):
+- coverage: sum(weight x value) / sum(weight) over the requirements not unknown (config.MATCH_WEIGHTS: must 2,
+  nice 1, soft skill 0.25, an availability 0; MATCH_VALUES: a covered value times the factor of the level of
+  its line, MATCH_LEVEL_VALUES, a skill or a tool shown by a line without any tag 0);
+- role fit: ROLE_FIT of the role (unknown until the extraction names it), plus SIGNAL_POINTS per signal of
+  criteria.toml ([signals]) found in the title or the ad as whole words, each kind at most SIGNAL_MAX_POINTS,
+  kept from 0 to 100.
+What the percent cannot settle (blocking: the label is Check): a must language missing, a must skill or tool
+asked for at most one year and missing, more than MATCH_UNKNOWN_MAX of the must requirements unknown (soft
+skills apart), a condition of the ad the code cannot settle; the conditions the profile certainly fails
+(excluded: Not eligible) or falls a little short of (capped: at most Long shot), eligibility.py.
 Answers and score are stored in data/personal/matching.db (store.py), never in offers.db.
 """
 from collections.abc import Callable
@@ -45,6 +50,7 @@ from job_watch.matching.eligibility import professional
 from job_watch.matching.profile import (WEAK_LEVELS, Level, ProfileLine, language_level, language_name, line_level,
                                         numbered, profile_id, profile_lines, read_facts, section_key, total_years)
 from job_watch.matching.requirements import Requirement
+from job_watch.offers.prefilter import words_found
 
 MAX_REASON_CHARS = 200
 # A professional context in an experience requirement: projects and courses cannot cover it
@@ -162,10 +168,21 @@ class Matched(BaseModel):
     notes: list[str] = []               # corrections and caps applied by the code
 
 
+class Parts(BaseModel):
+    """The parts of the match percent, kept to show how it was reached."""
+    coverage: float = 0.0               # the requirements covered, 0 to 100
+    role: str = "unknown"               # target, secondary or unknown (config.ROLE_FIT)
+    role_fit: float = 0.0               # ROLE_FIT of the role plus the signals, 0 to 100
+    positive: list[str] = []            # signals of criteria.toml found in the title or the ad
+    negative: list[str] = []
+    capped: list[str] = []              # at most Long shot (eligibility.py: a gap of years)
+
+
 class Score(BaseModel):
     percent: float                      # 0 to 100
     blocking: list[str]                 # what the percent cannot settle: the label is Check
     excluded: list[str] = []            # conditions of the ad the profile certainly fails: Not eligible
+    parts: Parts = Parts()
 
 
 class Matching(BaseModel):
@@ -290,22 +307,53 @@ def unknown_share(results: list[Matched]) -> tuple[int, int]:
     return sum(m.verdict == "unknown" for m in hard), len(hard)
 
 
-def score(requirements: list[Requirement], results: list[Matched], profile: str, title: str = "") -> Score:
-    """Match score in percent from the verdicts (the unknown ones left out), what it cannot settle
-    (blocking: a must language missing, more than MATCH_UNKNOWN_MAX of the must requirements unknown, a
-    condition of the ad the code cannot settle) and the conditions the profile certainly
-    fails (excluded: eligibility.py, the facts of the profile against the conditions of the ad; title:
-    the title of the offer)."""
-    known = [m for m in results if m.verdict != "unknown"]           # unknown: left out of the percent
+def coverage(results: list[Matched]) -> float:
+    """The requirements covered, in percent: the unknown ones left out."""
+    known = [m for m in results if m.verdict != "unknown"]
     total = sum(weight(m) for m in known)
-    percent = 100 * sum(weight(m) * value(m) for m in known) / total if total else 0.0
+    return 100 * sum(weight(m) * value(m) for m in known) / total if total else 0.0
+
+
+def role_fit(title: str, ad: str, role: str = "unknown") -> tuple[float, list[str], list[str]]:
+    """(fit of the role, positive signals found, negative signals found): ROLE_FIT of the role plus the
+    points of the signals of criteria.toml found in the title or the ad (whole words), each kind capped."""
+    text = f"{title}\n{ad}"
+    positive = words_found(text, config.SETTINGS.signals.positive)
+    negative = words_found(text, config.SETTINGS.signals.negative)
+    points = (min(len(positive) * config.SIGNAL_POINTS["positive"], config.SIGNAL_MAX_POINTS["positive"])
+              + max(len(negative) * config.SIGNAL_POINTS["negative"], config.SIGNAL_MAX_POINTS["negative"]))
+    return min(max(config.ROLE_FIT[role] + points, 0.0), 100.0), positive, negative
+
+
+def score(requirements: list[Requirement], results: list[Matched], profile: str, title: str = "",
+          ad: str = "") -> Score:
+    """Match score in percent (the coverage of the requirements and the fit of the role, weighted; title and
+    ad: the title and the text of the offer), what it cannot settle (blocking: a must language missing, a
+    must skill or tool of at most one year missing, more than MATCH_UNKNOWN_MAX of the must requirements
+    unknown, a condition of the ad the code cannot settle), the conditions the profile certainly fails
+    (excluded) and the ones it falls a little short of (capped): eligibility.py."""
+    covered = coverage(results)
+    fit, positive, negative = role_fit(title, ad)
+    weights = config.MATCH_COVERAGE_WEIGHT + config.MATCH_ROLE_WEIGHT
+    percent = (config.MATCH_COVERAGE_WEIGHT * covered + config.MATCH_ROLE_WEIGHT * fit) / weights
     blocking = [f"{r.label}{f' {r.level}' if r.level else ''}: missing" for r, m in zip(requirements, results)
                 if r.category == "language" and r.kind == "must" and m.verdict == "missing"]
+    blocking += [f"{r.label} ({r.min_years} year{'s' if r.min_years != 1 else ''} asked): missing"
+                 for r, m in zip(requirements, results)
+                 if r.category in ("skill", "tool") and r.kind == "must" and r.min_years is not None
+                 and r.min_years <= 1 and m.verdict == "missing"]
     unknown, hard = unknown_share(results)
     if hard and unknown / hard > config.MATCH_UNKNOWN_MAX:
         blocking.append(f"{unknown} of {hard} must requirements unknown: the percent leaves them out")
     gate = eligibility.check(requirements, read_facts(profile)[0], title)
-    return Score(percent=round(percent, 1), blocking=blocking + gate.to_check, excluded=gate.excluded)
+    parts = Parts(coverage=round(covered, 1), role_fit=round(fit, 1), positive=positive, negative=negative,
+                  capped=gate.capped)
+    return Score(percent=round(percent, 1), blocking=blocking + gate.to_check, excluded=gate.excluded, parts=parts)
+
+
+def offer_ad(offer: dict) -> str:
+    """The text of the ad of a stored offer, as read for the signals."""
+    return offer.get("description") or ""
 
 
 def _ask(requirements: list[Requirement], profile: str, log: Callable[[str], None]) -> tuple[dict, str]:
@@ -358,13 +406,14 @@ def match_offer(offer: dict, requirements: list[Requirement], profile: str, refr
         except LocalCallFailed as failure:
             return Matching(results=[], failure=failure.reason)
     results = judge_all(requirements, answers, profile)
-    result_score = score(requirements, results, profile, offer.get("title") or "")
+    result_score = score(requirements, results, profile, offer.get("title") or "", offer_ad(offer))
+    parts = result_score.parts.model_dump()
     if reused:
         store.update_score(offer["company"], offer["key"], result_score.percent, result_score.blocking,
-                           result_score.excluded)
+                           result_score.excluded, parts)
     else:
         store.save(offer["company"], offer["key"], answers, model, fingerprint, result_score.percent,
-                   result_score.blocking, basis_id(requirements, profile), result_score.excluded)
+                   result_score.blocking, basis_id(requirements, profile), result_score.excluded, parts)
     return Matching(results=results, score=result_score, model=model, reused=reused)
 
 
@@ -414,12 +463,14 @@ def rescore_all(profile: str, write: bool = True) -> RescoreReport:
         if reason:
             report.not_rescored.append(f"{name}: {reason}")
             continue
-        new = score(requirements, judge_all(requirements, match["answers"], profile), profile, offer["title"])
+        new = score(requirements, judge_all(requirements, match["answers"], profile), profile, offer["title"],
+                    offer_ad(offer))
         report.rescored += 1
         if new.excluded:
             report.not_eligible.append(f"{name}: {new.excluded[0]}")
         if match["score"] != new.percent:
             report.changes.append(f"{name}: {match['score'] if match['score'] is not None else '-'}% -> {new.percent}%")
         if write:
-            store.update_score(match["company"], match["key"], new.percent, new.blocking, new.excluded)
+            store.update_score(match["company"], match["key"], new.percent, new.blocking, new.excluded,
+                               new.parts.model_dump())
     return report

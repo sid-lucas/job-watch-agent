@@ -1,6 +1,6 @@
 """The text of an ad cleaned for display only (tui/ad_clean.py); fictitious extracts equivalent to two
 real ads: a career site page (cookies, menus, footer) and an RSS ad (Markdown)."""
-from job_watch.tui.ad_clean import clean_ad
+from job_watch.tui.ad_clean import clean_ad, without_page_noise
 
 PARAGRAPH = ("You join our global security department and help the whole company protect its data, with a "
              "service-minded way of working and many contacts across the business.")
@@ -135,3 +135,17 @@ def test_navigation_words_without_case_or_end_punctuation():
 def test_few_short_lines_before_the_first_sentence_are_kept():
     ad = f"Security Engineer\nGeneva\n{PARAGRAPH}"
     assert lines(ad) == ["Security Engineer", "Geneva", PARAGRAPH]
+
+
+def test_other_offers_after_the_ad_are_cut_and_never_a_short_ad():
+    page = f"Security Analyst\n{PARAGRAPH}\nYour profile:\n- Python\nOffres similaires\nSenior Architect\nHead of IT"
+    assert lines(page) == ["Security Analyst", PARAGRAPH, "# Your profile:", "- Python"]
+    short = "Similar jobs\nSecurity Analyst\nPython and SIEM"         # no long line before it: kept (menus apart)
+    assert lines(short) == ["Security Analyst", "Python and SIEM"]
+
+
+def test_the_noise_of_a_page_is_removed_before_its_text_is_stored_and_the_rest_kept_as_it_is():
+    page = (f"Skip to main content\nWe use cookies on this site.\nJob Info\n1481\nGeneva\nFull time\n"
+            f"**Security Analyst**\n{PARAGRAPH}\nApply now\n\nÄhnliche Jobs\nSenior Architect\nPrivacy\nImprint")
+    assert without_page_noise(page) == f"Job Info\n1481\nGeneva\nFull time\n**Security Analyst**\n{PARAGRAPH}"
+    assert without_page_noise("Menu\nShare") == ""                  # nothing left: the caller keeps the page

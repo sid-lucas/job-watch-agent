@@ -21,7 +21,11 @@ seniority_words = ["Senior", "Sr", "Staff", "Principal", "Lead", "Head", "Direct
 # positions, open applications... (internships are kept)
 exclude_title_words = ["PhD", "Ph.D", "Doctoral", "Doctorate", "Postdoc", "Postdoctoral", "Post-doc", "Doktorand",
                        "Doktorandin", "Doctorant", "Doctorante", "Spontaneous Application", "Unsolicited Application",
-                       "Open Application", "Candidature spontanée", "Initiativbewerbung", "Roster", "Surprise us"]
+                       "Open Application", "Candidature spontanée", "Initiativbewerbung", "Roster", "Surprise us",
+                       "(m/w/d)", "Mitarbeiter:in"]
+# Languages accepted for the text of an ad, once read (ISO codes; an empty list: no filter). An ad written in
+# another language is set aside (only German is recognised for now)
+ad_languages = ["fr", "en"]
 # Pages read at most per job list: past it, the reading stops and does not count as complete (no offer closed)
 max_pages = 10
 
@@ -43,6 +47,13 @@ default = "gemma4:12b"
 [match_labels]
 apply_min = 70
 unknown_max = 0.25
+# The match percent: the requirements covered and the fit of the role ([signals] of criteria.toml), weighted
+coverage_weight = 0.5
+role_weight = 0.5
+# Years of experience asked above the profile: a gap up to years_gap_ok counts for nothing; from
+# years_gap_not_eligible the offer is Not eligible; in between, at most Long shot
+years_gap_ok = 1
+years_gap_not_eligible = 3
 
 # Cover letter: its language (supported: "fr"), and the tools it may only name when its sources name them
 # (tech_terms, and every word shaped like a tool name: PyTorch, AWS, S3), except term_exceptions

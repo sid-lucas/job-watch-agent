@@ -195,7 +195,7 @@ def test_a_covered_value_depends_on_the_level_of_its_line():
                                    "r3": answer("covered", ["L28"])})
     assert [compare.value(m) for m in results] == [1.0, 0.8, 0.6]           # Pro, Projet, Labo
     # 2 x 1.0 + 1 x 0.8 + 1 x 0.6 over 4
-    assert compare.score(requirements, results, PROFILE).percent == round(100 * 3.4 / 4, 1)
+    assert compare.score(requirements, results, PROFILE).parts.coverage == round(100 * 3.4 / 4, 1)
     [no_level] = judge([req("Bachelor", category="education")], {"r1": answer("covered", ["L13"])})
     assert compare.value(no_level) == 1.0
 
@@ -205,24 +205,26 @@ def test_match_score_weights_and_values():
     results = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("partial", ["L30"]),
                                    "r3": answer("missing"), "r4": answer("unknown"), "r5": answer("missing")})
     # must 2 x (1 + 0.5 + 0), nice 1 x 0; the unknown soft skill left out: 3 / 7
-    assert compare.score(requirements, results, PROFILE).percent == round(100 * 3 / 7, 1)
-    assert compare.score([], [], PROFILE).percent == 0
+    assert compare.score(requirements, results, PROFILE).parts.coverage == round(100 * 3 / 7, 1)
+    assert compare.score([], [], PROFILE).parts.coverage == 0
 
 
 def test_blocking_gaps_and_the_eligibility_of_the_ad():
     german = req("German", category="language").model_copy(update={"level": "B2"})
     requirements = [german, req("German", kind="nice", category="language"),
                     req("SOC", category="experience", min_years=5, quote="5 years in a SOC"),
-                    req("SOC", category="experience", min_years=3, quote="3 years of professional experience"),
+                    req("SOC", category="experience", min_years=4, quote="4 years of professional experience"),
+                    req("SOC", category="experience", min_years=3, quote="3 years in security"),
                     req("SOC", kind="nice", category="experience", min_years=9, quote="ideally 9 years")]
     results = judge(requirements, {"r1": answer("covered", ["L35"]), "r2": answer("missing"),
                                    "r3": answer("covered", ["L15"]), "r4": answer("covered", ["L15"]),
-                                   "r5": answer("missing")})
+                                   "r5": answer("covered", ["L15"]), "r6": answer("missing")})
     found = compare.score(requirements, results, PROFILE, "SOC Analyst")
-    assert found.blocking == ["German B2: missing",                                        # Check
-                              '5 years asked, 2 of total experience in the profile: "5 years in a SOC"']
-    assert found.excluded == ['3 years asked, 2 of total experience in the profile: '      # Not eligible
-                              '"3 years of professional experience"']                     # a nice one: neither
+    assert found.blocking == ["German B2: missing"]                                         # Check
+    assert found.excluded == ['5 years asked, 2 of total experience in the profile (gap 3): '   # Not eligible
+                              '"5 years in a SOC"']
+    assert found.parts.capped == ['4 years asked, 2 of total experience in the profile (gap 2): at most Long '
+                                  'shot: "4 years of professional experience"']         # gap 1, a nice one: neither
 
 
 # ---------- local calls, storage ----------
@@ -319,10 +321,14 @@ def test_stored_matches_are_scored_again_without_any_call(monkeypatch, tmp_path)
     monkeypatch.setattr(compare, "local_call", lambda *a, **k: pytest.fail("no LLM call"))
     dry = compare.rescore_all(PROFILE, write=False)
     assert dry.rescored == 2 and store.scores()[("Bank", "a")][0] == 50.0       # nothing written
+    monkeypatch.setattr(config.SETTINGS.signals, "negative", ["senior"])
     report = compare.rescore_all(PROFILE)
-    expected = round(100 * (2 * 1.0 + 1 * 0.8) / 3, 1)
-    assert store.scores()[("Bank", "a")][0] == expected and store.scores()[("Bank", "c")][0] == expected
-    assert report.changes == [f"Bank | Job a: 50.0% -> {expected}%", f"Bank | Senior Job c: 50.0% -> {expected}%"]
+    coverage = 100 * (2 * 1.0 + 1 * 0.8) / 3
+    expected = round((coverage + config.ROLE_FIT["unknown"]) / 2, 1)                   # weights 0.5 and 0.5
+    senior = round((coverage + config.ROLE_FIT["unknown"] + config.SIGNAL_POINTS["negative"]) / 2, 1)
+    assert store.scores()[("Bank", "a")][0] == expected and store.scores()[("Bank", "c")][0] == senior
+    assert store.scores()[("Bank", "c")][3]["negative"] == ["senior"]                   # the parts stored
+    assert report.changes == [f"Bank | Job a: 50.0% -> {expected}%", f"Bank | Senior Job c: 50.0% -> {senior}%"]
     assert report.not_rescored == ["Bank | Job b: requirements or profile changed (job-watch match)"]
     assert report.not_eligible == ['Bank | Senior Job c: senior position (title): "Senior Job c"']
     assert store.scores()[("Bank", "c")][2] == ['senior position (title): "Senior Job c"']     # stored
@@ -388,12 +394,12 @@ def test_the_profile_and_the_matching_answers_never_go_to_a_cloud_prompt(monkeyp
     for run in range(2):                                  # extracted and compared, then both reused
         match_offers.main(["--top", "1"] + (["--refresh"] if run else []))
     out = capsys.readouterr().out
-    assert "match 100% | step 1 score 90" in out and "must: 1 covered, 0 partial, 0 missing, 0 unknown" in out
+    assert "match 75% | step 1 score 90" in out                            # coverage 100, role fit 50 and "must: 1 covered, 0 partial, 0 missing, 0 unknown" in out
     assert "strengths: Python" in out and "L18" not in out                  # the detail only with --details
     match_offers.main(["--top", "1", "--details"])
     assert "L18 - Scripts d'automatisation en Python [Pro]" in capsys.readouterr().out
     assert len(clients.cloud_prompts) == 1 and len(clients.local_prompts) == 2
-    assert store.scores() == {("Bank", "a"): (100.0, [], [])}
+    assert list(store.scores()) == [("Bank", "a")] and store.scores()[("Bank", "a")][:3] == (75.0, [], [])
     stored_answers = json.dumps(store.stored("Bank", "a")["answers"], ensure_ascii=False)
     profile_lines = [line.strip() for line in PROFILE.splitlines() if len(line.strip()) > 12]
     for prompt in clients.cloud_prompts:
@@ -421,7 +427,8 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
         text = path.read_text(encoding="utf-8")
         if relative.startswith(("job_watch/matching/", "job_watch/application/")) or relative == "job_watch/config.py":
             continue
-        if relative == "evals/check_verdicts.py":       # the verdicts of the user: judged again, no model at all
+        if relative in ("evals/check_verdicts.py",      # the verdicts of the user: judged again, no model at all
+                        "evals/check_audit.py"):        # an audit of the user: the results read, no model at all
             assert not any(i.startswith("job_watch.llm") for i in _imports(path)), relative
             continue
         assert not any(name in text for name in personal), relative
@@ -497,7 +504,7 @@ def test_an_availability_is_never_counted_nor_a_gap():
     requirements = [req("Python"), available]
     results = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("missing")})
     assert results[1].verdict == "missing" and not results[1].counted and compare.weight(results[1]) == 0
-    assert compare.score(requirements, results, PROFILE).percent == 100.0
+    assert compare.score(requirements, results, PROFILE).parts.coverage == 100.0
 
 
 # ---------- values of the levels, unknown requirements ----------
@@ -528,7 +535,59 @@ def test_unknown_requirements_are_left_out_and_too_many_make_the_label_check(mon
     one = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("unknown"), "r3": answer("covered", ["L18"]),
                                "r4": answer("unknown")})
     found = compare.score(requirements, one, PROFILE)
-    assert found.percent == 100.0 and found.blocking == [
+    assert found.parts.coverage == 100.0 and found.blocking == [
         "1 of 3 must requirements unknown: the percent leaves them out"]          # 1/3 > 0.25, soft skill apart
     monkeypatch.setattr(config, "MATCH_UNKNOWN_MAX", 0.34)
     assert compare.score(requirements, one, PROFILE).blocking == []
+
+
+# ---------- the parts of the percent: coverage, role fit, signals (3.7.0) ----------
+
+@pytest.fixture
+def signals(monkeypatch):
+    monkeypatch.setattr(config.SETTINGS.signals, "positive", ["junior", "SOC", "SIEM", "entry level"])
+    monkeypatch.setattr(config.SETTINGS.signals, "negative", ["senior", "lead", "proven track record", "(m/w/d)"])
+
+
+def test_signals_are_whole_words_with_points_capped_by_kind(signals):
+    assert compare.role_fit("Analyst", "") == (50.0, [], [])                    # role unknown, nothing found
+    assert compare.role_fit("Junior SOC Analyst", "Our SIEM...") == (70.0, ["junior", "SOC", "SIEM"], [])  # +30 -> +20
+    assert compare.role_fit("Lead (m/w/d)", "Senior, with a proven track record")[0] == 20.0        # -60 -> -30
+    assert compare.role_fit("Junior Analyst", "Leading the SOCIAL team")[1:] == (["junior"], [])     # whole words
+
+
+def test_the_percent_weighs_coverage_and_role_fit_from_the_settings(signals, monkeypatch):
+    requirements = [req("Python")]
+    results = judge(requirements, {"r1": answer("covered", ["L18"])})
+    found = compare.score(requirements, results, PROFILE, "Junior SOC Analyst", "SIEM and Python")
+    assert found.parts.coverage == 100.0 and found.parts.role_fit == 70.0 and found.percent == 85.0
+    assert found.parts.positive == ["junior", "SOC", "SIEM"] and found.parts.role == "unknown"
+    monkeypatch.setattr(config, "MATCH_ROLE_WEIGHT", 0.0)
+    assert compare.score(requirements, results, PROFILE, "Junior SOC Analyst").percent == 100.0   # coverage only
+    monkeypatch.setattr(config, "MATCH_ROLE_WEIGHT", 1.0)
+    monkeypatch.setattr(config, "MATCH_COVERAGE_WEIGHT", 3.0)
+    assert compare.score(requirements, results, PROFILE, "Senior Analyst").percent == round((300 + 35) / 4, 1)
+
+
+def test_a_must_tool_of_at_most_one_year_missing_makes_the_label_check():
+    requirements = [req("Splunk", category="tool", min_years=1), req("Rust", min_years=2), req("Go", kind="nice",
+                                                                                              min_years=1)]
+    results = judge(requirements, {"r1": answer("missing"), "r2": answer("missing"), "r3": answer("missing")})
+    assert compare.score(requirements, results, PROFILE).blocking == ["Splunk (1 year asked): missing"]
+
+
+def test_the_parts_are_stored_and_a_database_before_them_gets_the_column(monkeypatch, tmp_path):
+    import sqlite3
+    monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    (tmp_path / "personal").mkdir()
+    old = sqlite3.connect(tmp_path / "personal" / "matching.db")             # as created by 3.6
+    old.execute("CREATE TABLE matches (company TEXT NOT NULL, key TEXT NOT NULL, match_answers TEXT NOT NULL, "
+                "match_model TEXT, match_prompt TEXT, matched TEXT, match_score REAL, match_blocking TEXT, "
+                "match_basis TEXT, match_excluded TEXT, PRIMARY KEY (company, key))")
+    old.execute("INSERT INTO matches VALUES ('Bank', 'a', '{}', 'm', 'p', '', 60.0, '[]', 'b', '[]')")
+    old.commit()
+    old.close()
+    assert store.scores() == {("Bank", "a"): (60.0, [], [], {})}             # stored before: no parts
+    parts = compare.Parts(coverage=80.0, role_fit=40.0, negative=["senior"], capped=["gap 2"]).model_dump()
+    store.update_score("Bank", "a", 60.0, [], [], parts)
+    assert store.scores()[("Bank", "a")][3] == parts

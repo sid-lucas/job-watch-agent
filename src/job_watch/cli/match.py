@@ -49,7 +49,8 @@ VERDICTS = ("covered", "partial", "missing", "unknown")
 def show_summary(offer: dict, matching: Matching) -> None:
     """Match %, step 1 score, counts by kind, strengths and gaps."""
     musts = sum(m.kind == "must" for m in matching.results)
-    print(f"      {label(matching.score.percent, matching.score.blocking, musts, matching.score.excluded)} | match "
+    print(f"      {label(matching.score.percent, matching.score.blocking, musts, matching.score.excluded,
+                        matching.score.parts.capped)} | match "
           f"{matching.score.percent:.0f}% | step 1 score {offer['score']}")
     for kind in ("must", "nice"):
         counts = Counter(m.verdict for m in matching.results if m.kind == kind)

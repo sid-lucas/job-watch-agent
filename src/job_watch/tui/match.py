@@ -45,7 +45,7 @@ def result_cells(app, run: OfferRun) -> tuple:
     score = run.matching.score if run.status == "matched" else None
     musts = sum(r.kind == "must" for r in run.extraction.requirements) if score and run.extraction else None
     return (match_cell(app, score.percent if score else None, score.blocking if score else [], musts,
-                       score.excluded if score else []),
+                       score.excluded if score else [], score.parts.capped if score else []),
             run.offer["company"], run.offer["title"], duration(run.requirements_seconds + run.match_seconds),
             note(run))
 

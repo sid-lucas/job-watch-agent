@@ -90,6 +90,24 @@ type = "posted_older_than_days"
 days = 30
 points = -5
 
+# Signals of the fit of the role (optional): words or phrases of an ad (whole words, any case and accents) that
+# raise (positive) or lower (negative) its match percent, found by the code
+[signals]
+positive = ["junior", "graduate", "entry level", "SOC", "SIEM"]
+negative = ["senior", "lead", "principal", "proven track record"]
+
+# Roles (optional, not used yet): looked for first (target), accepted (secondary), never (excluded)
+[[roles.target]]
+name = "SOC analyst"
+description = "monitors alerts and handles security incidents"
+
+[[roles.secondary]]
+name = "DevSecOps engineer"
+description = "security in CI/CD pipelines and containers"
+
+[[roles.excluded]]
+name = "Sales engineer"
+
 # Target companies: their career sites are read (registry). For each one, all optional:
 #   tier: a name used by the "company_tier" code criteria above (e.g. "top", "good");
 #   aliases: other names of the same company (matched as the company);

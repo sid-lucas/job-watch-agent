@@ -1,5 +1,6 @@
 """The eligibility gate (matching/eligibility.py): the conditions of an ad against the facts of a profile,
 decided in code. Fictitious facts and requirements only."""
+from job_watch import config
 from job_watch.matching import eligibility
 from job_watch.matching.profile import Facts
 from job_watch.matching.requirements import Requirement
@@ -18,40 +19,38 @@ def gate(*requirements, facts=FACTS, title=""):
     return found.excluded, found.to_check
 
 
-def test_years_after_the_degree_or_in_a_professional_context_rule_out():
-    since = req("2 years of professional experience since graduation", "experience", min_years=2, after_degree=True)
-    assert gate(since) == (['2 years asked, 1 of experience after the degree in the profile: '
-                            '"2 years of professional experience since graduation"'], [])
-    pro = req("3 years of professional experience", "experience", min_years=3)
-    assert gate(pro)[0] == ['3 years asked, 2 of total experience in the profile: "3 years of professional experience"']
-    assert gate(req("2 years of professional experience", "experience", min_years=2)) == ([], [])   # enough
+def capped(*requirements, facts=FACTS, title=""):
+    return eligibility.check(list(requirements), facts, title).capped
 
 
-def test_years_in_one_technology_or_a_fact_not_given_are_to_check():
-    python = req("3 years with Python", "experience", min_years=3)
-    assert gate(python) == ([], ['3 years asked, 2 of total experience in the profile: "3 years with Python"'])
+def test_a_gap_of_years_counts_from_the_thresholds_of_the_settings(monkeypatch):
+    monkeypatch.setattr(config, "MATCH_YEARS_GAP_OK", 1)
+    monkeypatch.setattr(config, "MATCH_YEARS_GAP_NOT_ELIGIBLE", 3)
+    three = req("3 years with Python", "experience", min_years=3)                     # 2 in the profile: gap 1
+    assert gate(three) == ([], []) and capped(three) == []
+    four = req("4 years of professional experience", "experience", min_years=4)         # gap 2: at most Long shot
+    assert gate(four) == ([], []) and capped(four) == [
+        '4 years asked, 2 of total experience in the profile (gap 2): at most Long shot: '
+        '"4 years of professional experience"']
+    five = req("5 years in a SOC", "experience", min_years=5)                           # gap 3: Not eligible
+    assert gate(five) == (['5 years asked, 2 of total experience in the profile (gap 3): "5 years in a SOC"'], [])
+    since = req("3 years since graduation", "experience", min_years=3, after_degree=True)   # 1 after the degree
+    assert capped(since) == ['3 years asked, 1 of experience after the degree in the profile (gap 2): '
+                             'at most Long shot: "3 years since graduation"']
+    monkeypatch.setattr(config, "MATCH_YEARS_GAP_NOT_ELIGIBLE", 2)
+    assert gate(four)[0] and capped(four) == []                                         # settings.toml
+
+
+def test_years_not_given_are_to_check_and_a_nice_one_is_never_a_condition():
     since = req("2 years since graduation", "experience", min_years=2, after_degree=True)
     assert gate(since, facts=FACTS.model_copy(update={"years_after_degree": None})) == (
         [], ['2 years asked, experience after the degree not given in the profile: "2 years since graduation"'])
     assert gate(req("ideally 9 years of professional experience", "experience", kind="nice", min_years=9)) == ([], [])
 
 
-def test_a_title_for_beginners_turns_missing_years_into_check_only():
-    corporate = req("At least two years experience in a corporate environment", "experience", min_years=2)
-    assert gate(corporate, facts=FACTS.model_copy(update={"total_years": 1}))[0]            # no title: ruled out
-    for title in ("Junior Data Scientist", "Graduate Programme IT", "Entry-level Analyst", "Entry Level Engineer",
-                  "Développeuse débutante"):
-        assert gate(corporate, facts=FACTS.model_copy(update={"total_years": 1}), title=title) == (
-            [], ['2 years asked, 1 of total experience in the profile (position for beginners): '
-                 '"At least two years experience in a corporate environment"']), title
-    since = req("2 years since graduation", "experience", min_years=2, after_degree=True)
-    assert gate(since, title="Junior Engineer") == ([], [
-        '2 years asked, 1 of experience after the degree in the profile (position for beginners): '
-        '"2 years since graduation"'])
-    master = req("you have a master's degree", "education", condition="degree", degree="master")
-    assert gate(master, title="Junior Engineer")[0]                     # other conditions: unchanged
-    permit = req("You hold a valid Swiss work permit", condition="work_permit")
-    assert gate(permit, facts=FACTS.model_copy(update={"work_permit": "aucune"}), title="Junior Engineer")[0]
+def test_a_title_for_beginners_does_not_change_the_gap():
+    five = req("5 years in a SOC", "experience", min_years=5)
+    assert gate(five, title="Junior SOC Analyst")[0] == gate(five)[0] != []
 
 
 def test_a_degree_above_the_profile_rules_out_unless_an_equivalent_is_accepted():
