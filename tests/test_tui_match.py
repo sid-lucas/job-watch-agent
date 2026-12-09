@@ -8,7 +8,7 @@ from job_watch.tui import match as tui_match
 from job_watch.tui.app import JobWatchApp
 from job_watch.tui.table import tone
 from job_watch.tui.table import SPINNER
-from tests.tui_helpers import GATE_SECONDS, _offer, _fake_match, _frames, _match, _rows, _count_builds, _wait_until
+from tests.tui_helpers import GATE_SECONDS, _offer, _fake_match, _frames, _match, _rows, _wait_until
 
 
 def test_match_counts_the_offers_waiting_and_greys_m_when_all_are_matched(databases, monkeypatch):
@@ -57,10 +57,10 @@ def test_match_match_runs_in_a_worker_with_progress_last_three_lines_and_results
             assert lines == ["line 2.3", "line 2.4", "LLM error (all models), attempt 1/2: overloaded"]
             table = screen.query_one("#run-results")
             assert [str(c.label) for c in table.columns.values()] == ["Match", "Company", "Title", "Time", "Note"]
-            assert [str(c) for c in table.get_row_at(0)] == ["Check 72%", "Bank", "Job [a]", "   3s", "! German B2: missing"]
+            assert [str(c) for c in table.get_row_at(2)] == ["Check 72%", "Bank", "Job [a]", "   3s", "! German B2: missing"]
             assert [str(c) for c in table.get_row_at(1)] == ["-", "Bank", "Job [b]", "   0s", "no ad text stored"]
-            assert table.row_count == 3                                          # best score first, in order
-            assert table.get_row_at(0)[0].style == tone(app, "warning")          # blocking gap: Check, warning color
+            assert table.row_count == 3                                          # the latest finished first
+            assert table.get_row_at(2)[0].style == tone(app, "warning")          # blocking gap: Check, warning color
             assert screen.spinner is None and "current" not in table.keys
             assert str(screen.query_one("#run-now").render()) == "Done: 1 of 3 offers matched."
             assert screen.check_action("match", ()) is True and not screen.running
@@ -152,8 +152,8 @@ def test_match_match_through_the_real_run_with_fake_models(monkeypatch, tmp_path
 
 
 def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypatch):
-    """5 offers: the one in progress fixed at the top, each finished one added at the end, the rows shown
-    never rebuilt, reordered or removed during the run."""
+    """5 offers: the one in progress fixed at the top, each finished one under it, the latest first: each new
+    row pushes the others down (as the Collect tab)."""
     import threading
     from job_watch.matching.run import OfferRun
     storage.save_offers([_offer(f"m{i}", "Bank", 90 - i, "2026-11-30") for i in range(5)])
@@ -171,7 +171,6 @@ def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypat
             done.append(run)
         return done
     monkeypatch.setattr(tui_match, "match_with_profile", match)
-    builds = _count_builds(monkeypatch)
 
     async def run():
         app = JobWatchApp()
@@ -181,18 +180,17 @@ def test_match_adds_one_row_per_offer_in_the_order_they_end(databases, monkeypat
             await pilot.press("r")
             assert await _wait_until(pilot, lambda: table.row_count and _rows(table)[0][1] == "Job [m0]")
             assert table.fixed_rows == 1
-            built, shown = len(builds), []
+            shown = []
             for index in range(4):
                 gates[index].set()
                 assert await _wait_until(pilot, lambda: _rows(table)[0][1] == f"Job [m{index + 1}]")   # the next one
                 now = _rows(table)
-                assert now[1:len(shown) + 1] == shown and now[len(shown) + 1][1] == f"Job [m{index}]"
+                assert now[1][1] == f"Job [m{index}]" and now[2:] == shown       # under it, pushing the others down
                 shown = now[1:]
-            assert len(builds) == built                                      # never rebuilt meanwhile
             gates[4].set()
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert [title for _, title, _ in _rows(table)] == [f"Job [m{i}]" for i in range(5)]
+            assert [title for _, title, _ in _rows(table)] == [f"Job [m{i}]" for i in range(4, -1, -1)]
             assert table.fixed_rows == 0
     asyncio.run(run())
 
@@ -284,4 +282,23 @@ def test_r_and_shift_r_are_greyed_each_with_its_own_reason(databases, monkeypatc
             await pilot.press("R")
             await pilot.pause()
             assert list(app._notifications)[-1].message.startswith("No match to redo: the requirements and the profile")
+    asyncio.run(run())
+
+
+def test_the_match_column_shows_every_label_in_full_even_changed_in_place(databases, three_waiting):
+    from rich.text import Text
+    from job_watch.tui.table import MATCH_CELL_WIDTH
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _match(app, pilot)
+            table = screen.query_one("#run-results")
+            table.show([(Text("⠋"), "Bank", "Job [a]", Text("0s"), "reading...")], ["current"])   # an indicator only
+            await pilot.pause()
+            assert table.columns["Match"].width == MATCH_CELL_WIDTH >= len("Long shot 100%")
+            table.update_row("current", (Text("Not eligible"), "Bank", "Job [a]", Text("1s"), ""))   # in place
+            await pilot.pause()
+            assert table.columns["Match"].width >= len("Not eligible")
+            assert "Not eligible" in "".join(segment.text for segment in table.render_line(1))
     asyncio.run(run())

@@ -932,3 +932,16 @@ def test_the_parts_of_the_match_one_line_each():
     assert data.part_lines(old) == ["Parts not stored (job-watch match --rescore)",
                                     "Ad empty: matched on the listing only"]
     assert data.part_lines(found.model_copy(update={"match": None})) == []
+
+
+def test_the_label_column_shows_every_label_in_full(databases):
+    from job_watch.tui.table import LABEL_WIDTH
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            assert LABEL_WIDTH == len("Not eligible") and table.columns["Label"].width >= LABEL_WIDTH
+    asyncio.run(run())

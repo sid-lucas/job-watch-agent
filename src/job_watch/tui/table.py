@@ -17,6 +17,11 @@ from job_watch.matching import labels
 
 # Loading indicator of a run (braille), one frame per tick, in the accent color
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+# Columns of labels: wide enough for every label in full, whatever the rows shown when the table was drawn
+# (a cell changed in place keeps the width of its column). LABEL_WIDTH: the label alone ("Not eligible");
+# MATCH_CELL_WIDTH: the label and its percent ("Long shot 100%"), as match_cell shows it
+LABEL_WIDTH = max(cell_len(name) for name in labels.LABELS)
+MATCH_CELL_WIDTH = max(LABEL_WIDTH, *(cell_len(f"{name} 100%") for name in labels.LABELS if name != labels.NOT_ELIGIBLE))
 SPINNER_SECONDS = 0.08
 SPINNER_CELL_SECONDS = 0.15     # the indicator in one cell of a table (a row an action runs on): slower
 

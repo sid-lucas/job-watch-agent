@@ -16,8 +16,8 @@ from job_watch.tui.filters import FilterScreen
 from job_watch.tui.format import age, when
 from job_watch.tui.offer_view import (COLUMN_SORTS, LABEL_CHOICES, SORTS, load_view, passes, row_label, save_view,
                                       searched, sorted_rows, summary)
-from job_watch.tui.table import (SPINNER, SPINNER_CELL_SECONDS, Column, OfferTable, Tailed, label_cell, link_text,
-                                 match_cell, percent_cell, spinner_cell, tone)
+from job_watch.tui.table import (LABEL_WIDTH, SPINNER, SPINNER_CELL_SECONDS, Column, OfferTable, Tailed, label_cell,
+                                 link_text, match_cell, percent_cell, spinner_cell, tone)
 from job_watch.tui.tabs import TabScreen
 
 
@@ -104,7 +104,7 @@ class SearchInput(Input):
 
 class OffersScreen(TabScreen):
     TAB = "offers"
-    COLUMNS = [Column(" "), Column("Label"), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
+    COLUMNS = [Column(" "), Column("Label", width=LABEL_WIDTH), Column("Match"), Column("Score"), Column("Company", config.TUI_COMPANY_WIDTH),
                Column("Title", config.TUI_TITLE_WIDTH, mark=2), Column("Age")]
     BINDINGS = [Binding("enter", "open_detail", "Open", show=True), Binding("space", "select", "Select"),
                 Binding("h", "hide", "Hide"), Binding("l", "open_link", "Link"),

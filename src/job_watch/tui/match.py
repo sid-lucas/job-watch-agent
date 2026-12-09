@@ -14,10 +14,10 @@ from job_watch import checks, config, report
 from job_watch.matching.run import OfferRun, match_with_profile, offers_to_redo, waiting_offers
 from job_watch.tui.confirm import ConfirmScreen
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
-from job_watch.tui.table import Column, OfferTable, match_cell, spinner_cell
+from job_watch.tui.table import MATCH_CELL_WIDTH, Column, OfferTable, match_cell, spinner_cell
 
 
-MATCH_COLUMNS = [Column("Match"), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
+MATCH_COLUMNS = [Column("Match", width=MATCH_CELL_WIDTH), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
                  Column("Time", width=TIME_WIDTH), Column("Note", config.TUI_NOTE_WIDTH)]
 REASONS = {"no_text": "no ad text stored", "no_requirement": "no requirement found in the ad",
            "requirements_only": "requirements only"}
@@ -153,11 +153,11 @@ class MatchScreen(RunScreen):
             self.query_one("#run-results", OfferTable).set_cell("current", "Note", self.stage)
 
     def offer_done(self, run: OfferRun) -> None:
-        """One row added at the end, in the order the offers end; the others never move."""
+        """A finished offer: its row under the one in progress, the latest first (as the Collect tab)."""
         self.advance()
         self.runs.append(run)
         self.current = None
-        self.query_one("#run-results", OfferTable).append_row(str(run.offer["id"]), result_cells(self.app, run))
+        self.draw_results()
 
     def finished(self, runs: list[OfferRun], total: int, error: str) -> None:
         matched = sum(run.status == "matched" for run in runs)
@@ -177,9 +177,10 @@ class MatchScreen(RunScreen):
         return self.started
 
     def draw_results(self) -> None:
-        """The offer being matched first (indicator, time so far, step), then the finished ones."""
-        rows = [result_cells(self.app, run) for run in self.runs]
-        keys = [str(run.offer["id"]) for run in self.runs]
+        """The offer being matched first (indicator, time so far, step), then the finished ones, the latest
+        first: each new row pushes the others down."""
+        rows = [result_cells(self.app, run) for run in self.runs[::-1]]
+        keys = [str(run.offer["id"]) for run in self.runs[::-1]]
         if self.current is not None:
             rows.insert(0, self.current_cells())
             keys.insert(0, "current")
