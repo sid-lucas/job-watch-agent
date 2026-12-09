@@ -46,6 +46,7 @@ class RunScreen(TabScreen):
     at once. Each tab binds both: x "stop" then x "stop_now"."""
     KIND = ""
     COLUMNS: list[Column] = []
+    TABLE = OfferTable                          # the table of the results (OpenTable: Enter opens a row)
     STOP_AFTER = ""                             # "offer", "company": what s lets finish
 
     def __init__(self):
@@ -66,7 +67,7 @@ class RunScreen(TabScreen):
             yield ProgressBar(id="run-progress", show_eta=False)
             yield Static(id="run-now", classes="run-line")
             yield Static(id="run-lines")
-            yield OfferTable(self.COLUMNS, id="run-results")
+            yield self.TABLE(self.COLUMNS, id="run-results")
             yield Static(id="run-summary", classes="run-summary")
 
     def on_mount(self) -> None:

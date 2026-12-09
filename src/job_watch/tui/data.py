@@ -11,6 +11,7 @@ from job_watch.application.files import EditableFile, editable_files
 from job_watch.application.document import Generated, generated_for
 from job_watch.application.run import Generation, What, generate
 from job_watch.matching import labels
+from job_watch.matching.eligibility import unquoted
 from job_watch.matching.requirements import stored_requirements
 from job_watch.matching.run import match_with_profile, redo_checker, stored_matching, waiting_offers
 from job_watch.offers.career_sites import ListsState, lists_state
@@ -212,6 +213,36 @@ def ad_note(offer: dict) -> str:
 def local_words(model: str) -> str:
     """What the mark "local" means, the same words in the preview and the detail."""
     return f"local: judged by {model}, provisional until Gemini judges it again (next collection)"
+
+
+def why_lines(found: "Preview") -> list[str]:
+    """Why this label and this percent, in plain words, built from the stored parts (no LLM): what blocks
+    first (Not eligible, Check), then how the percent is made, then a gap of years that caps it. Empty when
+    not matched."""
+    if found.match is None:
+        return []
+    parts, lines = found.parts, []
+    name = labels.label(found.match, found.blocking, found.musts, found.excluded, parts.get("capped"))
+    reasons = found.excluded if name == labels.NOT_ELIGIBLE else found.blocking if name == labels.CHECK else []
+    if reasons:
+        more = f" (and {len(reasons) - 1} more, below)" if len(reasons) > 1 else ""
+        lines.append(f"{name}: {unquoted(reasons[0])}{more}.")
+    elif name == labels.CHECK:                      # too few must requirements
+        lines.append(f"{name}: only {found.musts} must requirement{'' if found.musts == 1 else 's'} in the ad, "
+                     "the percent is not a score.")
+    if not parts:
+        return lines
+    counts = {verdict: sum(kind.get(verdict, 0) for kind in found.counts.values()) for verdict in VERDICTS}
+    shown = []
+    if sum(counts.values()):
+        shown.append(f"{counts['covered']} of {sum(counts.values())} covered")
+        shown += [f"{counts[verdict]} {verdict}" for verdict in ("partial", "unknown") if counts[verdict]]
+    requirements = f"requirements {parts.get('coverage', 0):.0f}%" + (f" ({', '.join(shown)})" if shown else "")
+    role = [f"role {parts.get('role', 'unknown')}", *(f"+{word}" for word in parts.get("positive", [])),
+            *(f"-{word}" for word in parts.get("negative", []))]
+    lines.append(f"{found.match:.0f}% = {requirements} + role fit {parts.get('role_fit', 0):.0f}% ({', '.join(role)}).")
+    lines += [f"Years: {unquoted(reason)}." for reason in parts.get("capped", [])]
+    return lines
 
 
 def part_lines(found: "Preview") -> list[str]:

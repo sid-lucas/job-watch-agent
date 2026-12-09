@@ -9,6 +9,7 @@ from typing import NamedTuple
 from rich.cells import cell_len
 from rich.text import Text
 from textual.app import App
+from textual.binding import Binding
 from textual.color import Color, ColorParseError
 from textual.widgets import DataTable
 
@@ -256,3 +257,10 @@ class OfferTable(DataTable):
         if self.rows_data:                          # the same row and the same scroll: the list never jumps
             self.move_cursor(row=min(cursor, len(self.rows_data) - 1), scroll=False)
             self.call_after_refresh(self.scroll_to, x=scrolled[0], y=scrolled[1], animate=False)
+
+
+class OpenTable(OfferTable):
+    """A table whose Enter opens the detail of the offer of its row (the screen handles DataTable.RowSelected),
+    shown in the footer as "[ENTER] Open". The DataTable binds Enter hidden, and the focused table comes
+    before the screen in the footer: without this, Enter was never shown."""
+    BINDINGS = [Binding("enter", "select_cursor", "Open")]

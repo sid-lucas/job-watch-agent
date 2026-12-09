@@ -16,8 +16,8 @@ from job_watch.tui.filters import FilterScreen
 from job_watch.tui.format import age, when
 from job_watch.tui.offer_view import (COLUMN_SORTS, LABEL_CHOICES, SORTS, load_view, passes, row_label, save_view,
                                       searched, sorted_rows, summary)
-from job_watch.tui.table import (LABEL_WIDTH, SPINNER, SPINNER_CELL_SECONDS, Column, OfferTable, Tailed, label_cell,
-                                 link_text, match_cell, percent_cell, spinner_cell, tone)
+from job_watch.tui.table import (LABEL_WIDTH, SPINNER, SPINNER_CELL_SECONDS, Column, OfferTable, OpenTable, Tailed,
+                                 label_cell, link_text, match_cell, percent_cell, spinner_cell, tone)
 from job_watch.tui.tabs import TabScreen
 
 
@@ -83,13 +83,6 @@ def preview_text(app: App, found: Preview | None, selected: bool = False, workin
     return text
 
 
-class OffersTable(OfferTable):
-    """The table of the Offers tab: its own Enter (which opens the detail, see on_data_table_row_selected)
-    shown in the footer as "[ENTER] Open". The DataTable binds Enter hidden, and the focused table comes
-    before the screen in the footer: without this, Enter was never shown."""
-    BINDINGS = [Binding("enter", "select_cursor", "Open")]
-
-
 class SearchInput(Input):
     """The search above the table ([/]): Esc clears it, then goes back to the table; Enter or down goes back
     to the table, the search kept."""
@@ -127,7 +120,7 @@ class OffersScreen(TabScreen):
             yield Static(id="view-line")
         yield Static(id="count")
         with Horizontal(id="offers-row"):
-            yield OffersTable(self.COLUMNS, id="offers")
+            yield OpenTable(self.COLUMNS, id="offers")
             with VerticalScroll(id="preview"):
                 yield Static(id="preview-text")
                 yield Static(id="preview-working")

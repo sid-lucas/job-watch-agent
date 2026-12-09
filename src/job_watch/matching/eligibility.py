@@ -65,6 +65,12 @@ def _quoted(reason: str, quote: str) -> str:
     return f'{reason}: "{shown}"'
 
 
+def unquoted(reason: str) -> str:
+    """A reason without the quote of the ad that _quoted added (a short summary); other reasons unchanged."""
+    head, quoted, tail = reason.rpartition(': "')
+    return head if quoted and tail.endswith('"') else reason
+
+
 def _words(text: str, words: tuple[str, ...]) -> bool:
     folded = fold(text, spaces=True)
     return any(re.search(rf"\b{re.escape(word)}\b", folded) for word in words)

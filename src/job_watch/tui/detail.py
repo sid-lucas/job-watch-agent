@@ -1,4 +1,4 @@
-"""The detail of an offer, opened with Enter from the Offers tab (on top of it: Esc goes back): the
+"""The detail of an offer, opened with Enter from the Offers or the Match tab (on top of it: Esc goes back): the
 offer in full, its link (one line, cut with "…", clickable to the whole URL; l opens it in the browser),
 its score with the criteria that counted and their quotes, its match with each requirement, its
 verdict and its proof in the profile (personal data, shown locally only), and the text of the ad.
@@ -23,7 +23,7 @@ from job_watch import checks, report, stopping
 from job_watch.tui.ad_clean import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
                                 few_requirements, few_words, local_words, mark_seen, no_ad_words, match_offer, offer_detail,
-                                offer_steps, part_lines, read_ad_again, score_offer, toggle_hidden)
+                                offer_steps, part_lines, read_ad_again, score_offer, toggle_hidden, why_lines)
 from job_watch.tui.format import key_label, when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
 from job_watch.tui.tabs import TabScreen, blocked_reason
@@ -52,8 +52,9 @@ class DetailScreen(TabScreen):
                 Binding("h", "hide", "Hide/restore"), Binding("d", "open_folder", "Docs folder"),
                 Binding("escape", "app.close", "Back")]
 
-    def __init__(self, offer_id: int):
+    def __init__(self, offer_id: int, tab: str = "offers"):
         super().__init__()
+        self.TAB = tab                              # the tab it was opened from, marked in the tab bar
         self.offer_id = offer_id
         self.detail: Detail | None = None
         self.steps: Steps | None = None
@@ -334,6 +335,8 @@ class DetailScreen(TabScreen):
         text.append("Match ", style="bold")
         text.append_text(match_cell(self.app, offer.match, offer.blocking, offer.musts, offer.excluded,
                                            offer.parts.get("capped")))
+        for line in why_lines(offer):               # why, in plain words, before the parts in detail
+            text.append(f"\n  {line}")
         for line in part_lines(offer):
             text.append(f"\n  {line}", style=muted)
         for reason in offer.excluded:

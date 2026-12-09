@@ -1,20 +1,22 @@
 """The Match tab: the offers waiting to be matched (score of at least MIN_SCORE, not matched yet), best
 score first, compared with the profile (local models only); with R, once confirmed, the matches to redo
-instead (↻ in the Offers tab: their requirements or the profile changed since). Stopped after the current
-offer on request, or at once (the match in progress not written; its requirements are kept once read).
+instead (↻ in the Offers tab: their requirements or the profile changed since). Enter on a row: the detail
+of that offer (as in the Offers tab). Stopped after the current offer on request, or at once (the match in
+progress not written; its requirements are kept once read).
 Its lines and results hold personal data: shown here only, never written to the run journal.
 """
 import time
 
 from rich.text import Text
 from textual.binding import Binding
-from textual.widgets import Static
+from textual.widgets import DataTable, Static
 
 from job_watch import checks, config, report
 from job_watch.matching.run import OfferRun, match_with_profile, offers_to_redo, waiting_offers
 from job_watch.tui.confirm import ConfirmScreen
+from job_watch.tui.detail import DetailScreen
 from job_watch.tui.run_base import TIME_WIDTH, RunScreen, duration
-from job_watch.tui.table import MATCH_CELL_WIDTH, Column, OfferTable, match_cell, spinner_cell
+from job_watch.tui.table import MATCH_CELL_WIDTH, Column, OfferTable, OpenTable, match_cell, spinner_cell
 
 
 MATCH_COLUMNS = [Column("Match", width=MATCH_CELL_WIDTH), Column("Company", config.TUI_COMPANY_WIDTH), Column("Title", config.TUI_TITLE_WIDTH),
@@ -52,6 +54,7 @@ def result_cells(app, run: OfferRun) -> tuple:
 
 class MatchScreen(RunScreen):
     TAB, KIND, COLUMNS, STOP_AFTER = "match", "match", MATCH_COLUMNS, "offer"
+    TABLE = OpenTable                           # Enter: the detail of the offer of the row
     GEMINI_CHAIN = "REQUIREMENTS_CHAIN"         # the requirements of the ads (the comparison is local)
     START_ACTIONS = ("match", "match_redo")
     BINDINGS = [Binding("r", "match", "Run"), Binding("R", "match_redo", "Run, redo"),
@@ -95,6 +98,15 @@ class MatchScreen(RunScreen):
     def on_screen_resume(self) -> None:
         self.show_what()                        # a collect may have added offers
         super().on_screen_resume()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        """Enter on a row: the detail of that offer, the same screen as in the Offers tab (Esc comes back)."""
+        event.stop()
+        key = event.row_key.value
+        offer = self.current if key == "current" else None
+        offer_id = offer["id"] if offer is not None else (int(key) if key and key.isdigit() else None)
+        if offer_id is not None:
+            self.app.push_screen(DetailScreen(offer_id, tab=self.TAB))
 
     def action_match(self) -> None:
         if self.app.task:

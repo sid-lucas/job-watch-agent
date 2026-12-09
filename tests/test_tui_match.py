@@ -302,3 +302,32 @@ def test_the_match_column_shows_every_label_in_full_even_changed_in_place(databa
             assert table.columns["Match"].width >= len("Not eligible")
             assert "Not eligible" in "".join(segment.text for segment in table.render_line(1))
     asyncio.run(run())
+
+
+def test_enter_on_a_match_row_opens_the_detail_of_the_offers_tab_and_esc_comes_back(databases, three_waiting,
+                                                                                    monkeypatch):
+    from job_watch.tui.detail import DetailScreen
+    from tests.tui_helpers import active_tab
+    monkeypatch.setattr(tui_match, "match_with_profile", _fake_match())
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = await _match(app, pilot)
+            await pilot.press("r")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            table = screen.query_one("#run-results")
+            table.focus()
+            table.move_cursor(row=2)                                             # Job [a], finished first
+            await pilot.pause()
+            assert app.active_bindings["enter"].binding.description == "Open" and app.active_bindings["enter"].binding.show
+            await pilot.press("enter")
+            await pilot.pause()
+            detail = app.screen
+            assert isinstance(detail, DetailScreen) and app.current_mode == "match" and active_tab(app) == "match"
+            assert str(detail.query_one("#detail-head").render()).startswith("Job [a]\nBank")
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen is screen
+    asyncio.run(run())

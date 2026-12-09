@@ -133,7 +133,8 @@ def test_enter_opens_the_detail_of_the_offer_and_esc_goes_back(monkeypatch, tmp_
             assert scores[:3] == ["Score 90  (kept)", "  SOC (+25): 'security platform'",
                                   "  Is the main workplace in Geneva? (+15): 'Geneva'"]
             assert scores[3].startswith("Match Apply 75%")
-            assert scores[4:] == ["  Requirements 100% · weight 0.5", "  Role fit 50% (role unknown) · weight 0.5",
+            assert scores[4] == "  75% = requirements 100% (1 of 1 covered) + role fit 50% (role unknown)."   # why
+            assert scores[5:] == ["  Requirements 100% · weight 0.5", "  Role fit 50% (role unknown) · weight 0.5",
                                   "  Signals none found", "  Years no gap above 1 year",
                                   "  Confidence 1 must requirements, 1 at least",
                                   "  Ad not whole (cut, or a summary): some requirements may be missing"]
@@ -932,6 +933,31 @@ def test_the_parts_of_the_match_one_line_each():
     assert data.part_lines(old) == ["Parts not stored (job-watch match --rescore)",
                                     "Ad empty: matched on the listing only"]
     assert data.part_lines(found.model_copy(update={"match": None})) == []
+
+
+def test_why_the_percent_in_plain_words_from_the_stored_parts():
+    found = data.Preview(title="t", company="c", location="", source="", link="", score=50, fetched="", match=61.6,
+                         musts=5, blocking=[], counts={"must": {"covered": 3, "partial": 1, "missing": 1, "unknown": 0},
+                                                       "nice": {"covered": 1, "partial": 0, "missing": 0, "unknown": 0}},
+                         parts={"coverage": 72.0, "role_fit": 52.0, "role": "unknown", "positive": ["junior"],
+                                "negative": ["senior"],
+                                "capped": ['3 years asked, 1.5 of total experience in the profile (gap 1.5): at most '
+                                           'Long shot: "3+ years of experience"']})
+    assert data.why_lines(found) == [
+        "62% = requirements 72% (4 of 6 covered, 1 partial) + role fit 52% (role unknown, +junior, -senior).",
+        "Years: 3 years asked, 1.5 of total experience in the profile (gap 1.5): at most Long shot."]
+    excluded = found.model_copy(update={"excluded": ['5 years asked, 1 of total experience in the profile (gap 4): '
+                                                     '"5 years"', "a work permit asked"], "parts": {}})
+    assert data.why_lines(excluded) == [                    # the blocking reason first; parts not stored: nothing more
+        "Not eligible: 5 years asked, 1 of total experience in the profile (gap 4) (and 1 more, below)."]
+    check = found.model_copy(update={"blocking": ["German B2: missing"]})
+    assert data.why_lines(check)[0] == "Check: German B2: missing."
+    assert data.why_lines(check)[1].startswith("62% = requirements 72%")
+    few = found.model_copy(update={"musts": 1, "parts": {**found.parts, "capped": []}, "counts": {}})
+    if config.MATCH_MIN_REQUIREMENTS > 1:
+        assert data.why_lines(few) == ["Check: only 1 must requirement in the ad, the percent is not a score.",
+                                       "62% = requirements 72% + role fit 52% (role unknown, +junior, -senior)."]
+    assert data.why_lines(found.model_copy(update={"match": None})) == []
 
 
 def test_the_label_column_shows_every_label_in_full(databases):
