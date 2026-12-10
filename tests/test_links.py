@@ -181,6 +181,7 @@ def test_save_reading_keeps_why(tmp_path):
 def offers(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
     monkeypatch.setattr(config, "MATCH_DB_PATH", tmp_path / "personal" / "matching.db")
+    monkeypatch.setattr(config, "DETAIL_PAUSE_SECONDS", 0)          # the pause per site: tested apart
     storage.save_offers([{"company": "Bank", "key": key, "link": f"https://bank.ch/jobs/{key}", "title": f"Job {key}",
                           "location": "Geneva", "source": "career_site", "fetched": "2026-11-30", "score": 50,
                           "status": "new", "reasons": []} for key in ("a", "b")])
@@ -254,6 +255,42 @@ def test_run_checks_shares_one_browser(offers, web, monkeypatch):
     monkeypatch.setattr(config, "LINK_CHECK_PER_RUN", 2)
     links.run_checks([_reading("a")])
     assert len(web.renderers) == 1 and web.renderers[0].closed
+
+
+def test_two_requests_to_the_same_site_wait_the_pause_from_the_end_of_the_last_one(monkeypatch):
+    monkeypatch.setattr(config, "DETAIL_PAUSE_SECONDS", 2)
+    now, slept = [10.0], []
+    pacer = links.SitePacer(clock=lambda: now[0], sleep=slept.append)
+    pacer.wait("https://www.bank.ch/jobs/a")                    # the first of the site: no wait
+    pacer.done("https://www.bank.ch/jobs/a")
+    now[0] = 10.5
+    pacer.wait("https://watch.example/jobs/b")                  # another site: no wait
+    pacer.wait("https://bank.ch/jobs/c")                        # the same site (www. or not): the rest of 2 s
+    now[0] = 13.0
+    pacer.wait("https://bank.ch/jobs/d")                        # 3 s later: no wait
+    assert slept == [1.5]
+
+
+def test_the_estimate_counts_a_second_per_link_and_the_pause_between_two_of_one_site(monkeypatch):
+    monkeypatch.setattr(config, "DETAIL_PAUSE_SECONDS", 2)
+    bank, other, watch = ({"link": "https://bank.ch/a"}, {"link": "https://bank.ch/b"}, {"link": "https://watch.example/c"})
+    assert links.estimate_seconds([]) == 0
+    assert links.estimate_seconds([bank, other, watch]) == 5.0          # 1 s, the 2 s pause, 1 s, then 1 s
+    assert links.estimate_seconds([bank, watch, other]) == 4.0          # the other site fills part of the pause
+
+
+def test_check_offers_checks_those_given_closes_the_gone_ones_and_leaves_the_unknown_ones(offers, web):
+    web.answers["https://bank.ch/jobs/a"] = _response(404)
+    web.answers["https://bank.ch/jobs/b"] = _response(403)              # a bot protection: unknown
+    given = storage.kept_offers()
+    done = []
+    assert links.check_offers(given, on_done=lambda offer, check: done.append((offer["key"], check.result))) == (2, True)
+    assert done == [("a", "closed"), ("b", "unknown")]
+    assert (_status("a"), _status("b")) == ("closed", "new")
+    assert store.link_states()[("Bank", "a")]["note"] == "closed: HTTP 404"
+    assert store.meta("links_fully_checked") == ""                      # not a check of every offer
+    asked = []
+    assert links.check_offers(given, stop=lambda: asked.append(1) or len(asked) > 1) == (1, False)   # stopped
 
 
 # --- the browser of a batch (fake Playwright) ---

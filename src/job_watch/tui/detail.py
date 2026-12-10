@@ -27,9 +27,18 @@ from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fet
 from job_watch.tui.format import key_label, when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
 
-# How a status is said in the head: (words, theme color or None); "new": never opened before this time
+# How a status is said in the head of the detail and in the preview of Offers: (words, theme color or None)
 STATUS_WORDS = {"new": ("New: not opened yet", "accent"), "seen": ("Seen", None),
                 "dismissed": ("Hidden ([h] Hide/restore)", "warning"), "closed": ("Closed: no longer online", "warning")}
+
+
+def status_text(app, status: str, check_note: str = "") -> Text:
+    """The status of an offer in words, in its color; a closed offer with why ("HTTP 404": the note of the
+    last check of its link)."""
+    words, color = STATUS_WORDS.get(status, (status, None))
+    if status == "closed" and check_note:
+        words += f" ({check_note.removeprefix('closed: ')})"
+    return Text(words, style=tone(app, color) if color else tone(app, "foreground-muted", "dim"))
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
 def open_folder(folder: str) -> None:
@@ -298,11 +307,9 @@ class DetailScreen(TabScreen):
         head = Text(offer.title + "\n", style="bold")
         head.append(" · ".join(p for p in (offer.company, offer.location, offer.source) if p), style=muted)
         head.append(f"\nFirst seen {when(offer.fetched)}", style=muted)
-        status = "new" if self.opened_new and offer.status == "seen" else offer.status
-        words, color = STATUS_WORDS.get(status, (status, None))
-        if status == "closed" and offer.check_note:
-            words += f" ({offer.check_note.removeprefix('closed: ')})"    # why: "HTTP 404"
-        head.append(f"\n{words}", style=tone(self.app, color) if color else muted)
+        head.append("\n")
+        head.append_text(status_text(self.app, "new" if self.opened_new and offer.status == "seen" else offer.status,
+                                     offer.check_note))
         generated = offer.generated
         head.append(f"\n{docs_words(generated)}", style=tone(self.app, "success") if generated.folder else muted)
         if generated.folder:

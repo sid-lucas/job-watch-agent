@@ -30,6 +30,7 @@ def _journey_setup(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
     monkeypatch.setattr(config, "REGISTRY_PATH", tmp_path / "career_sites.json")
     monkeypatch.setattr(config, "GEMINI_USAGE_PATH", tmp_path / "gemini_usage.json")
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 10_000)                 # the table alone
     monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "personal" / "applications")
     monkeypatch.setattr(config, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(config, "MIN_SCORE", 20)

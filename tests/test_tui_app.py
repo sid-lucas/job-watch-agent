@@ -366,6 +366,21 @@ def test_the_palette_is_shown_as_settings_at_the_right_of_the_footer(databases):
     asyncio.run(run())
 
 
+def test_every_key_of_the_offers_footer_fits_120_columns_before_the_settings(databases):
+    from textual.widgets._footer import FooterKey
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            keys = list(app.screen.query(FooterKey))
+            settings = next(k for k in keys if k.has_class("-command-palette"))
+            assert [k.key for k in keys if k is not settings][-1] == "q"
+            assert all(k.region.right <= settings.region.x for k in keys if k is not settings)
+    asyncio.run(run())
+
+
 def test_one_long_task_at_a_time_in_the_whole_app(databases, three_waiting, monkeypatch):
     import threading
     holding, release = threading.Event(), threading.Event()
@@ -674,7 +689,7 @@ def test_every_footer_writes_its_keys_as_key_then_action(databases):
             await pilot.pause()
             offers = [text for text, _ in _check_footer(app.screen)]
             assert offers == ["[ENTER] Open", "[SPACE] Select", "[h] Hide", "[l] Link", "[f] Display",
-                              "[?] Keys", "[q] Quit", "[CTRL+P] Settings"]
+                              "[p] Preview", "[c] Links", "[?] Keys", "[q] Quit", "[CTRL+P] Settings"]
             await pilot.press("enter")                                           # the detail
             await pilot.pause()
             detail = [text for text, _ in _check_footer(app.screen)]

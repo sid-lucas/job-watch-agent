@@ -173,13 +173,20 @@ def best_rows(rows: list[OfferRow], sort: str, reverse: bool = False, count: int
 
 class OffersView(BaseModel):
     """What the Offers tab keeps between launches: every display option (the search apart). The sort is set by a
-    view, then by a click on a column header (not in the Display panel). Keys of older versions are ignored
-    (preview), or read as the new ones (grouping "all": every offer; the sorts label, age, title)."""
+    view, then by a click on a column header, and the preview by [p] (neither in the Display panel). Keys of
+    older versions are ignored, or read as the new ones (grouping "all": every offer; the sorts label, age,
+    title; the preview "auto", null: shown)."""
     model_config = ConfigDict(extra="ignore")
     filter: OfferFilter = OfferFilter()
     per_company: Literal[1, 2, 3] | None = 2    # None: every offer
     sort: Sort = "match"
     reverse: bool = False
+    preview: bool = True                        # wanted ([p]); shown when the terminal is wide enough
+
+    @field_validator("preview", mode="before")
+    @classmethod
+    def _old_preview(cls, value):
+        return True if value is None else value
 
     @model_validator(mode="before")
     @classmethod
@@ -209,9 +216,9 @@ CUSTOM = "Custom"
 
 
 def _options(view: OffersView) -> dict:
-    """The options that make a view (the sort apart: a click on a header keeps the view); labels compared as a
-    set."""
-    found = view.model_dump(exclude={"sort", "reverse"})
+    """The options that make a view (the sort and the preview apart: a header click or [p] keeps the view);
+    labels compared as a set."""
+    found = view.model_dump(exclude={"sort", "reverse", "preview"})
     found["filter"]["labels"] = sorted(found["filter"]["labels"])
     found["filter"]["statuses"] = sorted(found["filter"]["statuses"])
     return found
@@ -224,11 +231,11 @@ def view_name(view: OffersView) -> str:
 
 def with_options(view: OffersView, chosen: OffersView) -> OffersView:
     """The options chosen in the Display panel, applied: the sort of their view when it is another view (a
-    preset sets the first sort), else the sort kept."""
+    preset sets the first sort), else the sort kept; the preview always kept."""
     name = view_name(chosen)
     if name != CUSTOM and name != view_name(view):
-        return chosen.model_copy(update={"sort": preset(name).sort, "reverse": False})
-    return chosen.model_copy(update={"sort": view.sort, "reverse": view.reverse})
+        return chosen.model_copy(update={"sort": preset(name).sort, "reverse": False, "preview": view.preview})
+    return chosen.model_copy(update={"sort": view.sort, "reverse": view.reverse, "preview": view.preview})
 
 
 def summary(view: OffersView) -> str:

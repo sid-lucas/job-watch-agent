@@ -167,11 +167,17 @@ def test_an_older_settings_file_with_removed_keys_loads_and_unknown_keys_are_ign
            "reverse": True, "preview": False, "later": {"x": 1}}
     config.UI_SETTINGS_PATH.write_text(json.dumps({"offers": old, "theme": "nord", "version": 1}))
     assert load_view() == OffersView(filter=OfferFilter(labels=["Apply", "Check"], statuses=["new"]), per_company=None,
-                                     sort="match", reverse=True)
-    config.UI_SETTINGS_PATH.write_text(json.dumps({"offers": {"grouping": "company", "sort": "age", "preview": True}}))
-    assert load_view() == OffersView(sort="date")
+                                     sort="match", reverse=True, preview=False)
+    config.UI_SETTINGS_PATH.write_text(json.dumps({"offers": {"grouping": "company", "sort": "age", "preview": None}}))
+    assert load_view() == OffersView(sort="date") and load_view().preview is True        # "auto": shown
     save_view(load_view())
-    assert set(json.loads(config.UI_SETTINGS_PATH.read_text())["offers"]) == {"filter", "per_company", "sort", "reverse"}
+    assert set(json.loads(config.UI_SETTINGS_PATH.read_text())["offers"]) == {"filter", "per_company", "sort", "reverse",
+                                                                              "preview"}
+
+
+def test_the_preview_is_no_option_of_a_view_and_a_view_chosen_keeps_it():
+    assert view_name(OffersView(preview=False)) == "To apply"
+    assert with_options(OffersView(preview=False), preset("All")).preview is False
 
 
 # ---------- offers per company ----------

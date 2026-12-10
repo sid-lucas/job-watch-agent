@@ -33,4 +33,4 @@ class QuotasScreen(ModalScreen):
         with Vertical(id="quotas-box"):
             yield Static(Text("Gemini quotas", style="bold"))
             yield Static(quota_lines(self.app), id="quotas")
-        yield Footer()
+        yield Footer(compact=True)

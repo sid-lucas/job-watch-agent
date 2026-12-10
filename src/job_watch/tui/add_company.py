@@ -82,7 +82,7 @@ class AddCompanyScreen(ModalScreen[str | None]):
             yield Static(id="add-result")
             yield Static(id="add-question")
             yield Static(id="add-usage")
-        yield Footer()
+        yield Footer(compact=True)
 
     def on_mount(self) -> None:
         self.query_one("#add-name", Input).focus()

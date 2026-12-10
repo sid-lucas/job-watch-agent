@@ -83,7 +83,11 @@ class JobWatchApp(App):
     #search { width: 1fr; height: 1; }
     #view-line { width: auto; margin-left: 2; color: $foreground-muted; }
     #count { height: 1; margin: 0 2; color: $foreground-muted; }
-    #offers { height: 1fr; width: 1fr; margin: 0 2; background: $surface; border: round $accent 40%; }
+    #offers-row { height: 1fr; margin: 0 2; }
+    #offers { height: 1fr; width: 1fr; background: $surface; border: round $accent 40%; }
+    #preview { width: 40%; height: 1fr; margin-left: 1; padding: 0 1; background: $surface;
+               border: round $accent 40%; }
+    #preview-working { height: 1; display: none; }
     .link-line { height: 1; margin-top: 1; text-wrap: nowrap; text-overflow: ellipsis; }
     #detail-body { height: 1fr; margin: 1 2 0 2; padding: 0 1; background: $surface; border: round $accent 40%; }
     #detail-body:focus { border: round $accent; }
@@ -120,6 +124,14 @@ class JobWatchApp(App):
     .display-group { margin-top: 1; }
     .display-gap { margin-top: 1; }
     #display-help { margin-top: 1; color: $foreground-muted; }
+    LinkCheckScreen { align: center middle; }
+    #links-box { width: 72; max-width: 100%; height: auto; max-height: 100%; padding: 1 2; background: $surface;
+                 border: round $accent; }
+    #links-box RadioSet { layout: horizontal; width: auto; height: 1; border: none; }
+    #links-box RadioButton { width: auto; margin-right: 2; }
+    .links-line { height: auto; margin-top: 1; }
+    #links-progress { margin-top: 1; }
+    .links-help { margin-top: 1; color: $foreground-muted; }
     #confirm-box { width: 64; max-width: 100%; height: auto; padding: 1 2; background: $surface; border: round $accent; }
     #confirm-detail { margin-top: 1; }
     #confirm-help { margin-top: 1; color: $foreground-muted; }

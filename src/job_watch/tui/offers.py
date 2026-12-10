@@ -1,27 +1,87 @@
-"""The Offers tab: the table of the offers (by default the best 2 per company, best match first), the selection
-for Generate (Space), hide / restore (h), the search (/), the Display panel (f, tui/display.py: the view, the
-offers per company, the labels, the other filters), a sort by a click on a column header, and the detail
-(Enter). The display options and the sort are kept between launches (tui/offer_view.py); the search is not."""
+"""The Offers tab: the table of the offers (by default the best 2 per company, best match first), the preview of
+the selected one at the right (p shows or hides it), the selection for Generate (Space), hide / restore (h),
+the search (/), the Display panel (f, tui/display.py: the view, the offers per company, the labels, the other
+filters), the check of the links (c, tui/link_check.py), a sort by a click on a column header, and the detail
+(Enter). The display options, the sort and the
+preview are kept between launches (tui/offer_view.py); the search is not."""
 from rich.text import Text
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal
+from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import DataTable, Input, Static
 
 from job_watch import config
-from job_watch.tui.data import OfferRow, offer_row, offer_rows, preview, toggle_hidden
-from job_watch.tui.detail import DetailScreen
+from job_watch.tui.data import (OfferRow, Preview, docs_words, few_requirements, few_words, links_to_check, local_words,
+                                no_ad_words, offer_row, offer_rows, preview, toggle_hidden)
+from job_watch.tui.detail import DetailScreen, status_text
 from job_watch.tui.display import DisplayScreen
-from job_watch.tui.format import age
+from job_watch.tui.link_check import LinkCheckScreen
+from job_watch.tui.format import age, when
 from job_watch.tui.offer_view import (LABEL_CHOICES, NOT_KEPT, best_rows, load_view, passes, row_label,
                                       save_view, searched, summary)
-from job_watch.tui.table import (LABEL_WIDTH, SPINNER_CELL_SECONDS, Column, OfferTable, OpenTable, Tailed, label_cell,
-                                 percent_cell, spinner_cell, tone)
-from job_watch.tui.tabs import TabScreen
+from job_watch.tui.table import (LABEL_WIDTH, SPINNER, SPINNER_CELL_SECONDS, Column, OfferTable, OpenTable, Tailed,
+                                 label_cell, link_text, match_cell, percent_cell, spinner_cell, tone)
+from job_watch.tui.tabs import TabScreen, blocked_reason
 
 
 # A click on a column header sorts by its column (a second click: the other way)
 COLUMN_SORTS = {"Label": "match", "Match": "match", "Score": "score", "Company": "company", "Age": "date"}
+
+
+def preview_text(app: App, found: Preview | None, selected: bool = False, working: str = "") -> Text:
+    """The preview panel: the offer in full (plain text: titles from the web are never markup)."""
+    if found is None:
+        return Text("No offer selected.", style=tone(app, "foreground-muted", "dim"))
+    muted = tone(app, "foreground-muted", "dim")
+    text = Text(found.title + "\n", style="bold")
+    text.append(" · ".join(part for part in (found.company, found.location, found.source) if part) + "\n", style=muted)
+    text.append_text(status_text(app, found.status, found.check_note))     # the words of the detail head
+    if selected:
+        text.append(" · ✓ selected for Generate", style=f"bold {tone(app, 'accent')}")
+    text.append("\n")
+    spinner = Text("…", style=tone(app, "accent"))  # the value being computed (the state line below turns)
+    generated = found.generated.cv or found.generated.letter
+    if working == "Docs":                       # an action runs on this offer: its value is being computed
+        text.append("Docs: ")
+        text.append_text(spinner)
+        text.append("\n")
+    else:
+        text.append(docs_words(found.generated) + "\n", style=tone(app, "success") if generated else muted)
+    text.append(f"First seen {when(found.fetched)}\n\n", style=muted)
+    text.append("Score ")
+    if working == "Score":
+        text.append_text(spinner)
+    else:
+        text.append(f"{found.score if found.score is not None else '-'}", style="bold")
+    text.append("   Match ")
+    text.append_text(spinner if working == "Match" else match_cell(app, found.match, found.blocking, found.musts,
+                                                                   found.excluded, found.parts.get("capped")))
+    text.append("\n")
+    if found.local:
+        text.append(local_words(found.local) + "\n", style=tone(app, "warning"))
+    for reason in found.excluded:
+        text.append(f"✗ {reason}\n", style=tone(app, "error"))
+    for gap in found.blocking:
+        text.append(f"! {gap}\n", style=tone(app, "warning"))
+    if found.match is not None and few_requirements(found.musts):
+        text.append(few_words(found.musts) + " (detail: [a] Read ad again)\n", style=tone(app, "warning"))
+    if found.counts:
+        for kind in ("must", "nice"):
+            counts = found.counts[kind]
+            if sum(counts.values()):
+                text.append(f"{kind:<5}", style=muted)
+                text.append(f"{counts['covered']} covered, {counts['partial']} partial, {counts['missing']} missing"
+                            + (f", {counts['unknown']} unknown" if counts["unknown"] else "") + "\n")
+        if found.missing:
+            text.append("Missing: " + ", ".join(found.missing[:5]) + ("…" if len(found.missing) > 5 else "") + "\n",
+                        style=tone(app, "warning"))
+    else:
+        text.append(f"Requirements: {found.why_no_details or '-'} (Match tab)\n", style=muted)
+    if not found.has_ad:
+        text.append(no_ad_words(found) + "\n", style=tone(app, "warning"))
+    return text
+
+
 class SearchInput(Input):
     """The search above the table ([/]): Esc clears it, then goes back to the table; Enter or down goes back
     to the table, the search kept."""
@@ -41,12 +101,14 @@ class OffersScreen(TabScreen):
     BINDINGS = [Binding("enter", "open_detail", "Open", show=True), Binding("space", "select", "Select"),
                 Binding("h", "hide", "Hide"), Binding("l", "open_link", "Link"),
                 # / is written in the search box (and in the [?] panel): a footer short enough for 120 columns
-                Binding("slash", "search", "Search", show=False), Binding("f", "display", "Display")]
+                Binding("slash", "search", "Search", show=False), Binding("f", "display", "Display"),
+                Binding("p", "preview", "Preview"), Binding("c", "check_links", "Links")]
 
     def __init__(self):
         super().__init__()
         self.view = load_view()                     # every display option, kept between launches
         self.hidden = 0                             # the rows the offers per company hide
+        self.shown: Preview | None = None           # the offer of the preview
         self.rows: dict[int, OfferRow] = {}         # every row read last (the shown and the filtered out)
         self.turning: set[int] = set()              # the offers an action ran on (their rows read again at its end)
         self.query_text = ""                        # the search ([/]), not kept
@@ -56,7 +118,12 @@ class OffersScreen(TabScreen):
             yield SearchInput(placeholder="[/] Search a title, a company, a place", id="search", compact=True)
             yield Static(id="view-line")
         yield Static(id="count")
-        yield OpenTable(self.COLUMNS, id="offers")
+        with Horizontal(id="offers-row"):
+            yield OpenTable(self.COLUMNS, id="offers")
+            with VerticalScroll(id="preview"):
+                yield Static(id="preview-text")
+                yield Static(id="preview-working")
+                yield Static(id="preview-link", classes="link-line")
 
     def on_mount(self) -> None:
         self.draw()
@@ -81,6 +148,16 @@ class OffersScreen(TabScreen):
                                                               Text(" ") + spinner_cell(self.app, self.tick)))
             else:
                 table.set_cell(str(offer_id), column, spinner_cell(self.app, self.tick))
+        self.show_working()
+
+    def show_working(self) -> None:
+        """The state line of the preview (its only line drawn at each frame): "Match: ⠋ running…"."""
+        line = self.query_one("#preview-working", Static)
+        column = self.app.working.get(self.selected(), "") if self.selected() is not None else ""
+        line.display = bool(column)
+        if column:
+            line.update(Text(f"{column}: ") + Text(SPINNER[self.tick % len(SPINNER)], style=tone(self.app, "accent"))
+                        + Text(" running…", style=tone(self.app, "foreground-muted", "dim")))
 
     def task_changed(self) -> None:
         """A task started or ended: the rows whose action ended are read again, one by one (the value
@@ -89,6 +166,47 @@ class OffersScreen(TabScreen):
         for offer_id in self.turning - set(self.app.working):
             self.refresh_row(offer_id)
         self.turning = set(self.app.working)
+
+    def on_resize(self) -> None:
+        self.place_preview()
+
+    def wide(self) -> bool:
+        return self.size.width >= config.TUI_PREVIEW_MIN_WIDTH
+
+    def place_preview(self) -> None:
+        """At the right, 40 % of the width, when wanted ([p]) and the terminal has PREVIEW_MIN_WIDTH columns;
+        hidden below."""
+        panel = self.query_one("#preview")
+        shown = self.view.preview and self.wide()
+        if panel.display != shown:
+            panel.display = shown
+            if shown:
+                self.show_preview()
+
+    def action_preview(self) -> None:
+        """p: the preview shown or hidden, kept between launches; in a narrow terminal, why it stays hidden."""
+        if not self.wide():
+            self.notify(f"Preview: needs a terminal of {config.TUI_PREVIEW_MIN_WIDTH} columns at least "
+                        f"(now {self.size.width}).", timeout=4, markup=False)
+            return
+        self.view.preview = not self.view.preview
+        save_view(self.view)
+        self.place_preview()
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        self.show_preview()
+
+    def show_preview(self) -> None:
+        """The offer under the cursor in the preview (read only when the preview is shown)."""
+        if not self.query_one("#preview").display:
+            return
+        found = preview(self.selected()) if self.selected() is not None else None
+        self.shown = found                          # kept for the indicator (no read at each frame)
+        self.query_one("#preview-text", Static).update(
+            preview_text(self.app, found, selected=self.selected() in self.app.selection,
+                         working=self.app.working.get(self.selected(), "")))
+        self.show_working()
+        self.query_one("#preview-link", Static).update(link_text(found.link if found else "", self.app))
 
     def selected(self) -> int | None:
         """The id of the offer selected in the table."""
@@ -148,6 +266,26 @@ class OffersScreen(TabScreen):
                 self.view = found
                 save_view(self.view)
         self.app.push_screen(DisplayScreen(self.view, [row.company for row in self.rows.values()]), chosen)
+
+    def action_check_links(self) -> None:
+        """c: check the links of the offers ticked, shown, or every kept one (a choice on top of the tab); the
+        offers whose page is gone become Closed. The ticks are cleared after a check of the ticked offers."""
+        if reason := blocked_reason(self.app.task):
+            self.notify(reason, severity="warning", timeout=4, markup=False)
+            return
+        table = self.query_one("#offers", OfferTable)
+        scopes = {"selected": links_to_check(set(self.app.selection)) if self.app.selection else [],
+                  "displayed": links_to_check({int(key) for key in table.keys}) if table.keys else [],
+                  "all": links_to_check()}
+
+        def ended(found) -> None:
+            if found is None:
+                return
+            if found["scope"] == "selected":
+                self.app.selection.clear()
+            self.draw()                             # closed offers leave the default view; the preview too
+            self.notify(f"Links: {found['summary']}", timeout=6, markup=False)
+        self.app.push_screen(LinkCheckScreen(scopes), ended)
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         """A click on a column header: sorted by that column; clicked again, the other way."""
@@ -212,6 +350,8 @@ class OffersScreen(TabScreen):
         self.rows[offer_id] = row
         table.update_row(str(offer_id), self.cells(row))
         self.show_count()
+        if self.selected() == offer_id:
+            self.show_preview()
 
     def show_count(self) -> None:
         """The lines above the table, from the rows read last (no read of the databases): the view, the offers per
@@ -258,3 +398,5 @@ class OffersScreen(TabScreen):
         with self.app.batch_update():
             table.show([self.cells(row) for row in shown], [str(row.id) for row in shown])
             self.show_count()
+            self.place_preview()
+            self.show_preview()

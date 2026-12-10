@@ -9,12 +9,17 @@ in data/personal/matching.db (matching/store.py), with the other statuses.
   A reading that is not complete closes nothing (the log says why). An offer closed that is listed
   again is active again.
 - Each collection also checks the LINK_CHECK_PER_RUN active offers checked the longest ago.
-- check_all: every active offer, for the app (a long task that can be stopped).
-Each batch (the checks of a collection, check_all) shares one headless browser, for the links whose raw
+- check_offers: the offers given, for the app (Offers: the ticked, the displayed or every kept offer;
+  check_all in Collect: every active offer); a long task that can be stopped, each check written alone.
+Each batch (the checks of a collection, check_offers) shares one headless browser, for the links whose raw
 answer is ambiguous (web/link_check.py): launched only if one needs it, closed at the end or the stop.
+Out of politeness, two requests to the same site in a batch are config.DETAIL_PAUSE_SECONDS apart (SitePacer,
+the pause between two offer pages of the collection); estimate_seconds says how long a batch takes.
 """
+import time
 from collections.abc import Callable
 from datetime import date
+from urllib.parse import urlsplit
 
 from job_watch import config, stopping
 from job_watch.matching import store
@@ -25,6 +30,47 @@ from job_watch.web.link_check import LinkCheck, check_link
 
 ACTIVE = ("new", "seen")
 ABSENCES_TO_CLOSE = 2
+REQUEST_SECONDS = 1.0           # a check, for the estimate only (most answer in less; a timeout takes 15 s)
+
+
+def _site(url: str) -> str:
+    return urlsplit(url).netloc.lower().removeprefix("www.")
+
+
+class SitePacer:
+    """Two requests to the same site at least config.DETAIL_PAUSE_SECONDS apart (from the end of the last
+    one); the wait ends at once on a stop now (stopping.sleep)."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] | None = None):
+        self.clock, self.sleep = clock, sleep or stopping.sleep
+        self.last: dict[str, float] = {}
+
+    def wait(self, url: str) -> None:
+        last = self.last.get(_site(url))
+        if last is not None and (left := config.DETAIL_PAUSE_SECONDS - (self.clock() - last)) > 0:
+            self.sleep(left)
+
+    def done(self, url: str) -> None:
+        self.last[_site(url)] = self.clock()
+
+    def check(self, url: str, list_url: str = "", renderer: PageRenderer | None = None) -> LinkCheck:
+        """check_link, paced."""
+        self.wait(url)
+        try:
+            return check_link(url, list_url, renderer=renderer) if list_url else check_link(url, renderer=renderer)
+        finally:
+            self.done(url)
+
+
+def estimate_seconds(offers: list[dict], request: float = REQUEST_SECONDS) -> float:
+    """How long checking these links takes, in this order: each REQUEST_SECONDS, and the pause of SitePacer
+    between two of the same site (the links of other sites fill it)."""
+    now, last = 0.0, {}
+    for offer in offers:
+        site = _site(offer.get("link") or "")
+        start = max(now, last[site] + config.DETAIL_PAUSE_SECONDS) if site in last else now
+        now = last[site] = start + request
+    return now
 
 
 def _record(offer: dict, check: LinkCheck) -> str:
@@ -36,9 +82,10 @@ def _record(offer: dict, check: LinkCheck) -> str:
 
 
 def close_missing(collections: list, log: Callable[[str], None] = lambda line: None,
-                  renderer: PageRenderer | None = None) -> int:
+                  renderer: PageRenderer | None = None, pacer: SitePacer | None = None) -> int:
     """The offers missing from complete readings of their company list (see the module docstring); the
     number of offers closed."""
+    pacer = pacer or SitePacer()
     closed = 0
     states = store.link_states()
     for collection in collections:
@@ -59,7 +106,7 @@ def close_missing(collections: list, log: Callable[[str], None] = lambda line: N
                 continue
             if state["status"] == "closed":
                 continue
-            check = check_link(offer.get("link") or "", collection.url, renderer=renderer)
+            check = pacer.check(offer.get("link") or "", collection.url, renderer=renderer)
             if _record(offer, check):
                 closed += 1
                 log(f"  closed: {offer['title'][:60]!r} (missing from the list; its page: {check.note})")
@@ -92,11 +139,12 @@ def inactive_offers() -> set[tuple[str, str]]:
 
 
 def check_oldest(count: int, log: Callable[[str], None] = lambda line: None,
-                 renderer: PageRenderer | None = None) -> int:
+                 renderer: PageRenderer | None = None, pacer: SitePacer | None = None) -> int:
     """Check the links of the count active offers checked the longest ago; the number closed."""
+    pacer = pacer or SitePacer()
     closed = 0
     for offer in active_offers()[:count]:
-        check = check_link(offer["link"], renderer=renderer)
+        check = pacer.check(offer["link"], renderer=renderer)
         if _record(offer, check):
             closed += 1
             log(f"  closed: {offer['title'][:60]!r} ({check.note})")
@@ -110,13 +158,13 @@ def check_one(offer: dict) -> LinkCheck:
     return check
 
 
-def check_all(on_start: Callable[[int, dict], None] | None = None,
-              on_done: Callable[[dict, LinkCheck], None] | None = None,
-              stop: Callable[[], bool] | None = None) -> tuple[int, bool]:
-    """Check every active offer, the longest ago first; (offers checked, every one was checked). The date
-    of the full check is kept only when it was not stopped. Stopped now: the link in progress is left
-    unchecked (each check is written alone)."""
-    offers = active_offers()
+def check_offers(offers: list[dict], on_start: Callable[[int, dict], None] | None = None,
+                 on_done: Callable[[dict, LinkCheck], None] | None = None,
+                 stop: Callable[[], bool] | None = None) -> tuple[int, bool]:
+    """Check these offers in their order, paced per site; (offers checked, every one was checked). A check
+    that closes nothing (working, or unknown: blocked, an error) leaves the status as it was. Stopped now:
+    the link in progress (or its pause) is left unchecked; each check is written alone."""
+    pacer = SitePacer()
     with PageRenderer() as renderer:
         for index, offer in enumerate(offers):
             if (stop and stop()) or stopping.stop_requested():
@@ -124,19 +172,30 @@ def check_all(on_start: Callable[[int, dict], None] | None = None,
             if on_start:
                 on_start(index, offer)
             try:
-                check = check_link(offer["link"], renderer=renderer)
+                check = pacer.check(offer["link"], renderer=renderer)
             except stopping.Cancelled:
                 return index, False
             _record(offer, check)
             if on_done:
                 on_done(offer, check)
-    store.set_meta("links_fully_checked", date.today().isoformat())
     return len(offers), True
+
+
+def check_all(on_start: Callable[[int, dict], None] | None = None,
+              on_done: Callable[[dict, LinkCheck], None] | None = None,
+              stop: Callable[[], bool] | None = None) -> tuple[int, bool]:
+    """Check every active offer, the longest ago first (check_offers); the date of the full check is kept
+    only when it was not stopped."""
+    checked, every = check_offers(active_offers(), on_start, on_done, stop)
+    if every:
+        store.set_meta("links_fully_checked", date.today().isoformat())
+    return checked, every
 
 
 def run_checks(collections: list, log: Callable[[str], None] = lambda line: None) -> str:
     """The checks of a collection: the offers missing from complete readings, then the oldest ones."""
+    pacer = SitePacer()
     with PageRenderer() as renderer:
-        closed = close_missing(collections, log, renderer)
-        closed += check_oldest(config.LINK_CHECK_PER_RUN, log, renderer)
+        closed = close_missing(collections, log, renderer, pacer)
+        closed += check_oldest(config.LINK_CHECK_PER_RUN, log, renderer, pacer)
     return f"{closed} offers closed"

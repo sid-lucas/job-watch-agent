@@ -98,7 +98,7 @@ class DisplayScreen(ModalScreen[OffersView | None]):
                              allow_blank=False, compact=True, id="days")
             yield Static(Text("[TAB] next · [SPACE] tick or open · [f] [ENTER] apply · [r] reset · [ESC] cancel"),
                          id="display-help")
-        yield Footer()
+        yield Footer(compact=True)
 
     def on_mount(self) -> None:
         self.show(self.current)

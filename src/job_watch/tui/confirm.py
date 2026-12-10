@@ -22,7 +22,7 @@ class ConfirmScreen(ModalScreen[bool]):
             if self.detail:
                 yield Static(Text(self.detail), id="confirm-detail")
             yield Static(Text("[y] Yes · [n] No"), id="confirm-help")
-        yield Footer()
+        yield Footer(compact=True)
 
     def action_answer(self, yes: bool) -> None:
         self.dismiss(yes)

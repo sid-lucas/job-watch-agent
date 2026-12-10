@@ -104,6 +104,8 @@ def databases(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
     monkeypatch.setattr(config, "REGISTRY_PATH", tmp_path / "career_sites.json")
     monkeypatch.setattr(config, "GEMINI_USAGE_PATH", tmp_path / "gemini_usage.json")
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 10_000)                 # the table alone (see preview tests)
+    monkeypatch.setattr(config, "DETAIL_PAUSE_SECONDS", 0)                       # link checks: no pause per site
     from job_watch import quota
     quota.forget_current()
     config.REGISTRY_PATH.write_text(json.dumps({                                   # 2 career sites to collect

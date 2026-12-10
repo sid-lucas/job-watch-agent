@@ -22,7 +22,7 @@ from job_watch.offers.ad_text import AdFetch, fetch_ad
 from job_watch.offers.provisional import local_model
 from job_watch.offers.rescore import score_one
 from job_watch.offers.scoring import offer_verdict
-from job_watch.matching.links import LinkCheck, active_offers, check_all, check_one
+from job_watch.matching.links import LinkCheck, active_offers, check_all, check_offers, check_one, estimate_seconds
 from job_watch.matching.store import link_states, meta, scores, set_status, statuses
 from job_watch.offers import storage
 
@@ -189,7 +189,7 @@ VERDICTS = ("covered", "partial", "missing", "unknown")
 
 
 class Preview(BaseModel):
-    """One offer in brief for the detail (and its link for [l] in the table): its scores, its requirements."""
+    """One offer in brief for the preview of Offers and the detail: its scores, its requirements."""
     title: str
     company: str
     location: str
@@ -320,7 +320,7 @@ def read_ad_again(offer_id: int, log=None) -> tuple[AdFetch | None, str]:
 
 
 def preview(offer_id: int) -> Preview | None:
-    """The offer of this id, for the detail (None when it is not stored any more)."""
+    """The offer of this id, for the preview and the detail (None when it is not stored any more)."""
     offer = storage.offer_by_id(offer_id)
     if offer is None:
         return None
@@ -463,9 +463,18 @@ def check_offer_link(offer_id: int) -> LinkCheck | None:
     return check_one(offer) if offer else None
 
 
-def links_to_check() -> list[dict]:
-    """The active offers with a link, checked the longest ago first."""
-    return active_offers()
+def links_to_check(ids: set[int] | None = None) -> list[dict]:
+    """The active offers with a link (among these ids; None: every kept offer), checked the longest ago first."""
+    return [offer for offer in active_offers() if ids is None or offer["id"] in ids]
+
+
+def links_estimate(offers: list[dict]) -> float:
+    """Seconds to check these links (matching/links.estimate_seconds)."""
+    return estimate_seconds(offers)
+
+
+def check_links(offers: list[dict], on_start=None, on_done=None, stop=None) -> tuple[int, bool]:
+    return check_offers(offers, on_start=on_start, on_done=on_done, stop=stop)
 
 
 def check_all_links(on_start=None, on_done=None, stop=None) -> tuple[int, bool]:

@@ -18,6 +18,7 @@ TASKS = {"collect": ("Collecting", "collect", "Collect", True), "match": ("Match
          "queue": ("Generating", "generation", "Generate", True),
          "links": ("Checking", "link check", "Collect", True),
          "check-offer": ("Checking", "link check", "Offers", False),
+         "check-links": ("Checking", "link check", "Offers", True),
          "fetch-ad": ("Fetching", "ad text", "Offers", False)}
 
 # The tabs, always shown at the top: (mode, label); the key of each one is its number
@@ -152,7 +153,7 @@ class TabScreen(Screen):
         yield TabBar(self.TAB)
         yield from self.body()
         yield TaskBar(id="task-bar")
-        yield Footer()
+        yield Footer(compact=True)                   # compact on every screen: the Offers keys fit 120 columns
 
     def task_changed(self) -> None:
         """A long task started or ended (here or in another tab): keys, messages and task bar of this tab.

@@ -50,6 +50,106 @@ def test_the_label_column_is_colored_and_the_match_column_marks_gaps_and_matches
     asyncio.run(run())
 
 
+def preview_title(app) -> str:
+    return str(app.screen.query_one("#preview-text").render()).splitlines()[0]
+
+
+def cursor_title(app) -> str:
+    table = app.screen.query_one("#offers")
+    return str(table.get_row_at(table.cursor_row)[5])
+
+
+def test_p_shows_or_hides_the_preview_kept_between_launches_and_a_narrow_terminal_says_why(databases, monkeypatch):
+    from job_watch.tui.offer_view import load_view
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+
+    async def wide():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 45)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            panel, table = app.screen.query_one("#preview"), app.screen.query_one("#offers")
+            assert panel.display and preview_title(app) == cursor_title(app)
+            row = app.screen.query_one("#offers-row").region
+            assert panel.region.x > table.region.x and abs(panel.region.width - 0.4 * row.width) <= 2
+            assert app.screen.max_scroll_y == 0
+            await pilot.press("p")                                               # hidden
+            await pilot.pause()
+            assert not panel.display and load_view().preview is False
+    asyncio.run(wide())
+
+    async def restored():
+        app = JobWatchApp()                                                      # a new launch: still hidden
+        async with app.run_test(size=(160, 45)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            panel = app.screen.query_one("#preview")
+            assert not panel.display
+            await pilot.press("p")                                               # shown again
+            await pilot.pause()
+            assert panel.display and load_view().preview is True
+    asyncio.run(restored())
+
+    async def narrow():
+        app = JobWatchApp()
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            panel = app.screen.query_one("#preview")
+            assert not panel.display                                             # too narrow: hidden
+            await pilot.press("p")
+            await pilot.pause()
+            assert not panel.display and load_view().preview is True             # the choice unchanged
+            assert [n.message for n in app._notifications][-1] == \
+                "Preview: needs a terminal of 110 columns at least (now 100)."
+    asyncio.run(narrow())
+
+
+def test_the_preview_follows_the_cursor_after_a_sort_and_a_change_of_offers_per_company(databases, monkeypatch):
+    from textual.widgets import DataTable
+    from tests.test_tui_display import apply, open_panel
+    from job_watch.tui.offer_view import OffersView
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 45)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            table = app.screen.query_one("#offers")
+            assert preview_title(app) == cursor_title(app) == "Job [b]"
+            column = table.ordered_columns[3]                                    # a click on Score
+            table.post_message(DataTable.HeaderSelected(table, column.key, 3, column.label))
+            await pilot.pause()
+            assert cursor_title(app) == "Job [a]" and preview_title(app) == "Job [a]"
+            await pilot.press("down")
+            await pilot.pause()
+            assert preview_title(app) == cursor_title(app) == "Job [b]"
+            await apply(pilot, await open_panel(pilot, app), OffersView(per_company=1, sort="score"))
+            assert preview_title(app) == cursor_title(app)
+            await pilot.press("p", "p")
+            await pilot.pause()
+            assert preview_title(app) == cursor_title(app)
+    asyncio.run(run())
+
+
+def test_the_preview_says_the_status_in_words_and_why_an_offer_closed(databases, monkeypatch):
+    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
+    store.record_link("Watch", "c", status="closed", note="closed: HTTP 404", checked=True)
+
+    async def run():
+        app = JobWatchApp()
+        async with app.run_test(size=(160, 45)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            lines = str(app.screen.query_one("#preview-text").render()).splitlines()
+            assert lines[:3] == ["Job [b]", "Bank · Geneva · career_site", "New: not opened yet"]
+            await _set_filter(pilot, app, statuses=["closed"])
+            lines = str(app.screen.query_one("#preview-text").render()).splitlines()
+            assert lines[0] == "Job [c]" and lines[2] == "Closed: no longer online (HTTP 404)"
+    asyncio.run(run())
+
+
 def test_enter_opens_the_detail_of_the_offer_and_esc_goes_back(monkeypatch, tmp_path):
     from job_watch.tui.detail import DetailScreen
     _matched(monkeypatch, tmp_path)

@@ -89,7 +89,7 @@ class CompaniesScreen(ModalScreen[tuple[bool, bool, set[str]]]):
                               "[CTRL+A] / [CTRL+N] tick / untick the companies shown; [ESC] clear, then back."),
                          id="companies-help")
             yield CompanyList(id="companies")
-        yield Footer()
+        yield Footer(compact=True)
 
     def on_mount(self) -> None:
         self.fill()
