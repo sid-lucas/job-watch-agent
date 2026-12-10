@@ -21,7 +21,11 @@ Rules (the most careful choice when a case is not certain):
   looks for: never a reason; a condition that names no level is to check, unless the level of the whole ad
   (AdFacts.seniority) is known and not excluded;
 - work permit: asked while the profile has none: not eligible;
-- nationality, student status: to check (the code cannot compare a list of states or an enrolment).
+- nationality: met (no reason) when nationality_met() settles it: a group of states (CERN, ITU/UN, EU, EFTA,
+  EEA: fixed lists of countries.py) holding a nationality of the profile, a country named held as a
+  nationality, or, for a residence or a right to work, as the country of residence or with a Swiss work
+  permit for Switzerland; else to check;
+- student status: to check (the code cannot compare an enrolment).
 A nice requirement is never a condition, except the level of the position.
 
 The facts of the whole ad (requirements.AdFacts, given by the extraction; None for requirements stored
@@ -46,6 +50,7 @@ import re
 from pydantic import BaseModel
 
 from job_watch import config
+from job_watch.matching import countries
 from job_watch.matching.profile import LANGUAGE_NAMES, Facts
 from job_watch.matching.requirements import AdFacts, Requirement
 from job_watch.text import fold
@@ -132,6 +137,50 @@ def _years(r: Requirement, facts: Facts, found: Eligibility, asked: str = "") ->
         found.excluded.append(_quoted(asked, r.quote))
     else:
         found.capped.append(_quoted(f"{asked} (long shot)", r.quote))
+
+
+# Words of a nationality condition (EN, FR, DE): a group of states, a residence or a right to work
+_CERN = re.compile(r"\bcern\b")
+_ASSOCIATE = re.compile(r"\bassocia\w*")
+_UN = re.compile(r"\b(united nations|nations unies|vereinte\w* nationen|(un|itu|uno)( |-)member\w*|"
+                 r"(of|in) the (un|itu)\b|\bonu\b|\buit\b)")
+_ITU = re.compile(r"\b(itu|uit|international telecommunication union|union internationale des telecommunications)\b")
+_EU = re.compile(r"\b(eu|ue|european union|union europeenne|europaischen union|eu-\w+)\b")
+_EFTA = re.compile(r"\b(efta|aele|association europeenne de libre-echange)\b")
+_EEA = re.compile(r"\b(eea|eee|ewr|european economic area|espace economique europeen)\b")
+_RIGHT_TO_WORK = re.compile(r"\b(residen\w*|reside\w*|domicil\w*|permits?|visas?|work authori[sz]ation|"
+                            r"authori[sz]ed to work|right to work|eligible to work|permis|autorisation de travail|"
+                            r"droit de travailler|sejour|bewilligung\w*|arbeitsbewilligung\w*|aufenthalt\w*|"
+                            r"wohnsitz\w*|arbeitserlaubnis)\b")
+
+
+def nationality_met(quote: str, facts: Facts) -> bool:
+    """True when the profile meets a nationality condition of the ad, compared in code (countries.py): a
+    group of states (CERN, ITU/UN, EU, EFTA, EEA) holding one of its nationalities; or a country the
+    quote names, held as a nationality, or, for a residence or a right to work, as the country of
+    residence, or Switzerland with a Swiss work permit. False when not met or not known (to check)."""
+    text = fold(quote, spaces=True)
+    mine = countries.codes(facts.nationalities)
+    if facts.work_permit == "nationalité suisse":
+        mine |= {"CH"}
+    groups = []
+    if _CERN.search(text):
+        groups.append(countries.CERN_MEMBERS | (countries.CERN_ASSOCIATES if _ASSOCIATE.search(text) else set()))
+    if _UN.search(text) or _ITU.search(text):
+        groups.append(countries.ITU_MEMBERS if _ITU.search(text) else countries.UN_MEMBERS)
+    if _EU.search(text) or _EFTA.search(text) or _EEA.search(text):
+        groups.append((countries.EU_MEMBERS if _EU.search(text) else set())
+                      | (countries.EFTA_MEMBERS if _EFTA.search(text) else set())
+                      | (countries.EEA_MEMBERS if _EEA.search(text) else set()))
+    if any(mine & group for group in groups):
+        return True
+    named = countries.named(quote)
+    if mine & named:
+        return True
+    if not _RIGHT_TO_WORK.search(text):
+        return False
+    swiss_permit = facts.work_permit not in (None, "aucune")
+    return bool(countries.codes(facts.residence) & named) or ("CH" in named and swiss_permit)
 
 
 def lowest_degree(r: Requirement) -> str:
@@ -251,7 +300,8 @@ def check(requirements: list[Requirement], facts: Facts, title: str = "", ad: Ad
                 found.excluded.append(_quoted("work permit asked, none in the profile", r.quote))
         elif r.condition == "nationality":
             mine = facts.nationalities or []
-            if not any(_words(r.quote, (fold(name, spaces=True),)) for name in mine):
+            if not any(_words(r.quote, (fold(name, spaces=True),)) for name in mine) \
+                    and not nationality_met(r.quote, facts):
                 found.to_check.append(_quoted("nationality asked" + ("" if mine else ", not given in the profile"),
                                               r.quote))
         elif r.condition == "student" and facts.student is not True:

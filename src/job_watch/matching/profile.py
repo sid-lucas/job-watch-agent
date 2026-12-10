@@ -8,8 +8,8 @@ a cloud model could receive it. Also read here by the code, never by the LLM:
   "(ancien)": practised years ago, "(léger)": used only a little);
 - the level of a language (CEFR, and the usual words);
 - the facts of the summary section ("0. Résumé"): lines "- Key : value" of known keys (FACT_KEYS: total
-  experience, experience after the degree, highest degree, its year, work permit, nationalities, student,
-  driving licences), each with a fixed format; job-watch doctor names a line that cannot be read;
+  experience, experience after the degree, highest degree, its year, work permit, nationalities, country of
+  residence (optional), student, driving licences), each with a fixed format; job-watch doctor names a line that cannot be read;
 - the languages listed in the languages section ("Langues"), as ISO codes (LANGUAGE_CODES), for the
   languages an ad requires.
 Format of the profile: sections "## N. Title" (see examples/profile_example.md of the package,
@@ -210,8 +210,9 @@ YES_NO = {"oui": True, "non": False}
 # field -> the key as written in the profile
 FACT_KEYS = {"total_years": "Expérience totale", "years_after_degree": "Expérience après diplôme",
              "degree": "Diplôme le plus élevé", "degree_year": "Année du diplôme",
-             "work_permit": "Autorisation de travail", "nationalities": "Nationalités", "student": "Étudiant",
-             "driving_licences": "Permis de conduire"}
+             "work_permit": "Autorisation de travail", "nationalities": "Nationalités",
+             "residence": "Pays de résidence", "student": "Étudiant", "driving_licences": "Permis de conduire"}
+OPTIONAL_FACTS = ("residence",)          # not named by job-watch doctor when missing
 _YEARS = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:ans?|years?)\b")
 _LICENCE = re.compile(r"[a-z][a-z0-9]{0,2}")
 _NAME = re.compile(r"[^\W\d_][^\W\d_' -]*")
@@ -225,6 +226,7 @@ class Facts(BaseModel):
     degree_year: int | None = None
     work_permit: str | None = None          # one of WORK_PERMITS
     nationalities: list[str] | None = None  # lower case, accents kept
+    residence: list[str] | None = None      # countries of residence, lower case, accents kept (optional)
     student: bool | None = None
     driving_licences: list[str] | None = None   # categories ("B", "A1"), empty for "aucun"
     languages: list[str] | None = None      # ISO codes of the languages section, None without it
@@ -269,9 +271,10 @@ def _fact(field: str, value: str):
         if not all(_LICENCE.fullmatch(name) for name in names):
             raise ValueError("expected categories separated by commas (\"B\", \"A1, B\") or aucun")
         return [name.upper() for name in names]
-    names = [" ".join(name.split()).casefold() for name in value.split(",")]        # nationalities
+    names = [" ".join(name.split()).casefold() for name in value.split(",")]        # nationalities, residence
     if not all(_NAME.fullmatch(name) for name in names):
-        raise ValueError("expected names separated by commas (\"suisse\", \"suisse, française\")")
+        example = '"Suisse", "Suisse, France"' if field == "residence" else '"suisse", "suisse, française"'
+        raise ValueError(f"expected names separated by commas ({example})")
     return names
 
 
@@ -298,8 +301,8 @@ def read_facts(profile: str) -> tuple[Facts, list[str]]:
 
 
 def missing_facts(facts: Facts) -> list[str]:
-    """The keys of the facts not given (or not readable), as written in the profile."""
-    return [key for field, key in FACT_KEYS.items() if getattr(facts, field) is None]
+    """The keys of the facts not given (or not readable), as written in the profile; optional ones apart."""
+    return [key for field, key in FACT_KEYS.items() if getattr(facts, field) is None and field not in OPTIONAL_FACTS]
 
 
 def check_profile() -> tuple[str, list[str], list[str]] | None:

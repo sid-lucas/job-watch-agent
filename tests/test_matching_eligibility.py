@@ -272,3 +272,38 @@ def test_a_senior_level_is_not_eligible_and_a_level_without_a_name_follows_the_w
     assert eligibility.check([unclear], LANGUAGES, "", ad()).to_check == ['level of the position: "Experienced profile"']
     assert eligibility.check([unclear], LANGUAGES, "", ad(seniority="junior")).to_check == []   # the whole ad: junior
     assert eligibility.check([unclear], LANGUAGES, "", ad(seniority="mid")).to_check == []      # not excluded
+
+
+# Nationality conditions compared in code (countries.py). Fictitious profiles only.
+def nationality(quote, **facts):
+    profile = FACTS.model_copy(update={"nationalities": None, "work_permit": None, "residence": None, **facts})
+    return gate(req(quote, condition="nationality"), facts=profile)[1]
+
+
+def test_a_swiss_residence_or_right_to_work_is_met_by_a_swiss_nationality_residence_or_permit():
+    for quote in ("Swiss Residence", "Valid Swiss work permit", "Right to work in Switzerland",
+                  "Permis de travail suisse valable", "Gültige Schweizer Arbeitsbewilligung"):
+        assert nationality(quote, nationalities=["suisse"]) == [], quote
+        assert nationality(quote, nationalities=["française"], residence=["suisse"]) == [], quote
+        assert nationality(quote, nationalities=["française"], work_permit="permis B") == [], quote
+        assert nationality(quote, nationalities=["française"]) != [], quote             # not met: Check kept
+    assert nationality("Swiss nationality required", nationalities=["française"], work_permit="permis B") != []
+
+
+def test_a_member_state_of_a_group_is_met_by_one_nationality_of_the_profile():
+    cern = "National of a CERN Member State or Associate Member State"
+    assert nationality(cern, nationalities=["française"]) == []
+    assert nationality(cern, nationalities=["indien"]) == []                            # an associate member
+    assert nationality("National of a CERN Member State", nationalities=["indien"]) != []   # members only
+    assert nationality(cern, nationalities=["canadienne"]) != []
+    assert nationality("Citizen of an ITU Member State", nationalities=["brésilienne"]) == []
+    assert nationality("Citizen of a UN Member State", nationalities=["japanese"]) == []
+    assert nationality("EU/EFTA nationality", nationalities=["suisse"]) == []
+    assert nationality("EU nationality", nationalities=["suisse"]) != []                # EU only: not Swiss
+    assert nationality("Ressortissant de l'UE ou de l'AELE", nationalities=["norvégienne"]) == []
+
+
+def test_without_a_nationality_in_the_profile_the_check_is_kept():
+    assert nationality("Swiss Residence") == ['nationality asked, not given in the profile: "Swiss Residence"']
+    assert nationality("National of a CERN Member State") != []
+    assert nationality("Citizen of a UN Member State", nationalities=["atlantide"]) != []   # not recognised

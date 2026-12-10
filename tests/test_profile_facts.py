@@ -50,3 +50,11 @@ def test_the_facts_are_lines_of_the_profile_as_any_other():
     lines = [line for line in profile_lines(PROFILE) if line.section == "0. Résumé"]
     assert [line.id for line in lines] == [f"L{n}" for n in range(1, 12)]
     assert lines[6].text == "- Diplôme le plus élevé : bachelor"
+
+
+def test_the_country_of_residence_is_an_optional_fact():
+    from job_watch.matching.profile import missing_facts, read_facts
+    facts, problems = read_facts("## 0. Résumé\n- Pays de résidence : Suisse\n")
+    assert facts.residence == ["suisse"] and problems == []
+    assert "Pays de résidence" not in missing_facts(facts) and "Pays de résidence" not in missing_facts(
+        read_facts("## 0. Résumé\n")[0])
