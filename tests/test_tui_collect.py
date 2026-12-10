@@ -465,7 +465,6 @@ def test_collect_and_match_never_scroll_at_usual_sizes(databases, three_waiting,
 
 def test_collect_c_checks_every_link_and_the_closed_view_shows_them(databases, monkeypatch):
     calls = _fake_links(monkeypatch)
-    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 110)
 
     async def run():
         app = JobWatchApp()
@@ -485,7 +484,9 @@ def test_collect_c_checks_every_link_and_the_closed_view_shows_them(databases, m
             await _set_filter(pilot, app, statuses=["closed"])                   # the closed offers
             table = app.screen.query_one("#offers")
             assert table.row_count == 1
-            assert "Closed: no longer online (HTTP 404)" in str(app.screen.query_one("#preview-text").render())
+            await pilot.press("enter")                                           # its detail: why it closed
+            await pilot.pause()
+            assert "\nClosed: no longer online (HTTP 404)\n" in str(app.screen.query_one("#detail-head").render())
     asyncio.run(run())
 
 

@@ -33,7 +33,6 @@ def _journey_setup(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "APPLICATIONS_DIR", tmp_path / "personal" / "applications")
     monkeypatch.setattr(config, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(config, "MIN_SCORE", 20)
-    monkeypatch.setattr(config, "TUI_PREVIEW_MIN_WIDTH", 10_000)                 # the table alone
     config.REGISTRY_PATH.write_text(json.dumps({"Bank": {"status": "ok", "jobs_url": "https://bank.example/jobs"}}))
     monkeypatch.setattr(config.SETTINGS, "rss_feeds", [RssFeed(name="jobs", url="https://feed.example/rss", triage=False)])
     monkeypatch.setattr(nodes.feedparser, "parse", lambda url: feedparser.FeedParserDict(entries=[ENTRY]))

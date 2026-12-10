@@ -63,13 +63,13 @@ A former `user_config.toml` is split into these two files by `job-watch init` (a
 - `data/personal/catalog.md`: projects, skills and sentences, used to generate the CV and the letter.
 - `data/personal/templates/`: the CV and letter templates, in Typst. Keep the format of the examples, including the `{{...}}` tags.
 
-`data/ui_settings.json` is written by the app only: theme, Offers filter and sort, Collect sources and companies ticked.
+`data/ui_settings.json` is written by the app only: theme, Offers display options and the start of the last visit, Collect sources and companies ticked.
 
 ```bash
 job-watch
 ```
 
-A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown at the bottom of the screen, `[?]` explains them, `[CTRL+P]` opens the settings. The same letter does the same thing everywhere: `[r]` runs the task of the tab, `[x]` stops it, `[h]` hides an offer. Companies to follow are added in Collect with `[n]`. In Offers, `[/]` searches, `[f]` filters (Not eligible, hidden and closed offers are left out by default), `[o]` sorts; the filter and the sort are kept between launches. An offer marked `↻` has a match made on another profile or other requirements: `[R]` in Match does it again.
+A terminal app with five tabs: Home, Offers, Collect, Match, Generate. Keys are shown at the bottom of the screen, `[?]` explains them, `[CTRL+P]` opens the settings. The same letter does the same thing everywhere: `[r]` runs the task of the tab, `[x]` stops it, `[h]` hides an offer. Companies to follow are added in Collect with `[n]`. In Offers, `[/]` searches and `[f]` opens the Display panel: a view (To apply, New, All), the offers per company (the best 1, 2 or 3, or all), the labels shown and other filters, kept between launches with the sort (a click on a column header). The line above the table says how many offers the best per company hide: All shows them. An offer marked `↻` has a match made on another profile or other requirements: `[R]` in Match does it again.
 
 Every step is also available from the command line: `job-watch --help`.
 

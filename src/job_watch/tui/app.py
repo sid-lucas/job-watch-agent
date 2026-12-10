@@ -18,6 +18,7 @@ from job_watch.tui.data import HomeNumbers, OfferRow, files_to_edit
 from job_watch.tui.editor import edit_file
 from job_watch.tui.format import key_label
 from job_watch.tui.home import HomeScreen, home_text
+from job_watch.tui.offer_view import start_visit
 from job_watch.tui.offers import OffersScreen
 from job_watch.tui.quotas import QuotasScreen
 from job_watch.tui.collect import CollectScreen
@@ -82,12 +83,8 @@ class JobWatchApp(App):
     #search { width: 1fr; height: 1; }
     #view-line { width: auto; margin-left: 2; color: $foreground-muted; }
     #count { height: 1; margin: 0 2; color: $foreground-muted; }
-    #offers-row { height: 1fr; margin: 0 2; }
-    #offers { height: 1fr; width: 1fr; background: $surface; border: round $accent 40%; }
-    #preview { width: 40%; height: 1fr; margin-left: 1; padding: 0 1; background: $surface;
-               border: round $accent 40%; }
+    #offers { height: 1fr; width: 1fr; margin: 0 2; background: $surface; border: round $accent 40%; }
     .link-line { height: 1; margin-top: 1; text-wrap: nowrap; text-overflow: ellipsis; }
-    #preview-working { height: 1; display: none; }
     #detail-body { height: 1fr; margin: 1 2 0 2; padding: 0 1; background: $surface; border: round $accent 40%; }
     #detail-body:focus { border: round $accent; }
     .detail-section { height: auto; margin-top: 1; }
@@ -109,15 +106,20 @@ class JobWatchApp(App):
     #choose-sources { height: 1; margin-bottom: 1; }
     #choose-sources Checkbox { width: auto; height: 1; margin-right: 2; }
     ConfirmScreen { align: center middle; }
-    FilterScreen { align: center middle; }
-    #filter-box { width: 96; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; padding: 1 2;
-                  background: $surface; border: round $accent; }
-    .filter-line { height: auto; margin-top: 1; }
-    .filter-line Checkbox { width: auto; height: 1; margin-right: 2; }
-    .filter-line Select { width: 24; }
-    .filter-name { width: 12; }
-    .filter-next { margin-left: 4; }
-    #filter-help { margin-top: 1; color: $foreground-muted; }
+    DisplayScreen { align: center middle; }
+    #display-box { width: 86; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; padding: 1 2;
+                   background: $surface; border: round $accent; }
+    .display-line { height: 1; }
+    .display-line Checkbox { width: auto; height: 1; margin-right: 2; }
+    .display-line RadioSet { layout: horizontal; width: auto; height: 1; border: none; }
+    .display-line RadioButton { width: auto; margin-right: 2; }
+    .display-line Select { width: 22; }
+    .display-name { width: 20; }
+    .display-next { width: 12; margin-left: 3; }
+    .display-title { margin-bottom: 1; }
+    .display-group { margin-top: 1; }
+    .display-gap { margin-top: 1; }
+    #display-help { margin-top: 1; color: $foreground-muted; }
     #confirm-box { width: 64; max-width: 100%; height: auto; padding: 1 2; background: $surface; border: round $accent; }
     #confirm-detail { margin-top: 1; }
     #confirm-help { margin-top: 1; color: $foreground-muted; }
@@ -143,6 +145,7 @@ class JobWatchApp(App):
         self.working: dict[int, str] = {}       # offers an action runs on -> the column being computed
         self.told_local: set[str] = set()       # why the local model answers, already notified in this task
         self.setup: dict | None = None          # checks.Check by name (Chromium, Ollama...), None until checked
+        self.previous_visit = start_visit()     # this visit kept; the start of the previous one (view New of Offers)
 
     def on_mount(self) -> None:
         if problem := ui_problem():             # said once; the defaults are used, a change writes it again

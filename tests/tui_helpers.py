@@ -335,15 +335,24 @@ def _check_footer(screen) -> list[tuple[str, bool]]:
 
 
 async def _set_filter(pilot, app, **values) -> None:
-    """[f] in the Offers tab, the filter set to these values (the others by default), applied with Enter."""
-    from job_watch.tui.filters import FilterScreen
+    """[f] in the Offers tab, the Display panel set to these filters (the others by default; the offers per
+    company and the sort kept), applied with Enter."""
+    from job_watch.tui.display import DisplayScreen
     from job_watch.tui.offer_view import OfferFilter
     await pilot.press("f")
     await pilot.pause()
-    assert isinstance(app.screen, FilterScreen)
-    app.screen.show(OfferFilter(**values))
+    assert isinstance(app.screen, DisplayScreen)
+    app.screen.show(app.screen.current.model_copy(update={"filter": OfferFilter(**values)}))
+    await pilot.pause()
     await pilot.press("enter")
     await pilot.pause()
+
+
+def _flat() -> None:
+    """The Offers tab saved with every offer shown (All per company), sorted by match: the tests of other
+    features keep one row per offer."""
+    from job_watch.tui.offer_view import OffersView, save_view
+    save_view(OffersView(per_company=None))
 
 
 EVERY_STATUS = ["new", "seen", "dismissed", "closed"]

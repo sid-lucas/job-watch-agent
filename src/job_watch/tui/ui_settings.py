@@ -1,5 +1,5 @@
 """The display settings of the terminal app kept between launches (config.UI_SETTINGS_PATH, a JSON object
-written by the app only): the theme, the filter, sort and preview of the Offers tab, and the sources and
+written by the app only): the theme, the display options and the sort of the Offers tab, and the sources and
 companies ticked in the Collect tab. Display only, nothing personal.
 
 Each value is checked by its reader (a wrong one gives its default); unknown keys are kept and ignored, so

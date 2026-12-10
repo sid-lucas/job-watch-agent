@@ -45,6 +45,8 @@ class OfferRow(BaseModel):
     docs: str = ""                  # documents already generated: "CV · L", "CV", "L", ""
     local: str = ""                 # local model it was judged by, until Gemini does (offers/provisional.py)
     redo: bool = False              # its match must be done again: requirements or profile changed (↻)
+    kept: bool = True               # kept by the collection with a score of at least MIN_SCORE; False: Not kept
+    first_seen: str = ""            # when it was first seen, in full (fetched: its day only)
 
     @property
     def label(self) -> str | None:
@@ -69,15 +71,20 @@ class HomeNumbers(BaseModel):
     lists: ListsState = ListsState()    # the company lists of the registry and their last readings
 
 
-def offer_rows(min_score: int | None = None) -> list[OfferRow]:
+def offer_rows(min_score: int | None = None, not_kept: bool = False) -> list[OfferRow]:
     """Kept offers with a score of at least min_score (MIN_SCORE by default), by label (Apply, Long shot,
     Check, Not eligible), best match first in each (in Check, the offers matched on too few must
     requirements last: their percent is no score), the offers not matched last; equal matches by
-    score, then the most recently first seen."""
+    score, then the most recently first seen. not_kept: also the offers the collection did not keep (rejected,
+    not scored, or under min_score), last, with kept False."""
     min_score = config.MIN_SCORE if min_score is None else min_score
     matched, done, kept, to_redo = scores(), statuses(), storage.kept_offers(min_score=min_score), redo_checker()
     rows = [_row(o, matched, done, generated, to_redo) for o, generated in zip(kept, generated_for(kept))]
-    rows.sort(key=lambda r: (r.match is None, *label_order(r)))                       # stable
+    if not_kept:
+        others = storage.not_kept_offers(min_score)
+        rows += [_row(o, matched, done, generated, to_redo).model_copy(update={"kept": False})
+                 for o, generated in zip(others, generated_for(others))]
+    rows.sort(key=lambda r: (not r.kept, r.match is None, *label_order(r)))           # stable
     return rows
 
 
@@ -91,7 +98,7 @@ few_requirements = labels.few_requirements
 
 
 def few_words(musts: int) -> str:
-    """Why the match percent of an offer is not a score, the same words in the preview and the detail."""
+    """Why the match percent of an offer is not a score, the same words in the detail and the table."""
     return f"Only {musts} must requirement{'' if musts == 1 else 's'} in the ad: the percent is not a score"
 
 
@@ -105,7 +112,8 @@ def _row(offer: dict, matched: dict, done: dict, generated: Generated, to_redo) 
     match, blocking, excluded, parts = matched.get((offer["company"], offer["key"]), (None, [], [], {}))
     musts = must_count(offer) if match is not None else None
     return OfferRow(id=offer["id"], title=offer["title"], company=offer["company"], source=offer.get("source") or "",
-                    score=offer["score"], fetched=(offer.get("fetched") or "")[:10], location=offer.get("location") or "",
+                    score=offer["score"] or 0, fetched=(offer.get("fetched") or "")[:10],
+                    first_seen=offer.get("fetched") or "", location=offer.get("location") or "",
                     match=match, blocking=blocking, excluded=excluded, parts=parts, musts=musts,
                     status=done.get((offer["company"], offer["key"]), "new"), docs=docs_mark(generated),
                     local=local_model(offer), redo=match is not None and to_redo(offer))
@@ -181,7 +189,7 @@ VERDICTS = ("covered", "partial", "missing", "unknown")
 
 
 class Preview(BaseModel):
-    """The panel next to the offers table: the offer in full, its scores, its requirements in brief."""
+    """One offer in brief for the detail (and its link for [l] in the table): its scores, its requirements."""
     title: str
     company: str
     location: str
@@ -213,7 +221,7 @@ def ad_note(offer: dict) -> str:
 
 
 def local_words(model: str) -> str:
-    """What the mark "local" means, the same words in the preview and the detail."""
+    """What the mark "local" means, the same words in the detail and the table."""
     return f"local: judged by {model}, provisional until Gemini judges it again (next collection)"
 
 
@@ -288,7 +296,7 @@ def part_lines(found: "Preview") -> list[str]:
 
 
 def no_ad_words(found: "Preview") -> str:
-    """"No ad text (reason)", the same words in the preview and the detail."""
+    """"No ad text (reason)", the same words in the detail and the table."""
     return f"No ad text ({found.ad_note})" if found.ad_note else "No ad text"
 
 
@@ -312,7 +320,7 @@ def read_ad_again(offer_id: int, log=None) -> tuple[AdFetch | None, str]:
 
 
 def preview(offer_id: int) -> Preview | None:
-    """The offer of this id, for the preview panel (None when it is not stored any more)."""
+    """The offer of this id, for the detail (None when it is not stored any more)."""
     offer = storage.offer_by_id(offer_id)
     if offer is None:
         return None

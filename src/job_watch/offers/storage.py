@@ -158,6 +158,20 @@ def kept_offers(company: str | None = None, min_score: int | None = None,
     return [row_to_offer(row) for row in rows]
 
 
+def not_kept_offers(min_score: int) -> list[dict]:
+    """The offers the collection did not keep: rejected, not scored, or with a score under min_score (the Not
+    kept label of the Offers tab), the most recently first seen first, read only."""
+    conn = _read_only()
+    if conn is None:
+        return []
+    try:
+        rows = conn.execute("SELECT rowid AS id, * FROM offers WHERE status != 'new' OR score IS NULL OR score < ? "
+                            "ORDER BY fetched DESC", (min_score,)).fetchall()
+    finally:
+        conn.close()
+    return [row_to_offer(row) for row in rows]
+
+
 def summary() -> dict:
     """Counts of the whole database, read only: offers stored, kept (scored, not rejected), rejected,
     and the last fetch date. Zeros when the database does not exist (nothing created)."""

@@ -23,9 +23,13 @@ from job_watch import checks, report, stopping
 from job_watch.tui.ad_clean import clean_ad, plain_line
 from job_watch.tui.data import (Detail, Steps, check_offer_link, docs_words, fetch_ad_text, generate_documents,
                                 few_requirements, few_words, local_words, mark_seen, no_ad_words, match_offer, offer_detail,
-                                offer_steps, part_lines, read_ad_again, score_offer, toggle_hidden, why_lines)
+                                offer_status, offer_steps, part_lines, read_ad_again, score_offer, toggle_hidden, why_lines)
 from job_watch.tui.format import key_label, when
 from job_watch.tui.table import SPINNER, SPINNER_SECONDS, link_text, match_cell, tone
+
+# How a status is said in the head: (words, theme color or None); "new": never opened before this time
+STATUS_WORDS = {"new": ("New: not opened yet", "accent"), "seen": ("Seen", None),
+                "dismissed": ("Hidden ([h] Hide/restore)", "warning"), "closed": ("Closed: no longer online", "warning")}
 from job_watch.tui.tabs import TabScreen, blocked_reason
 
 def open_folder(folder: str) -> None:
@@ -73,6 +77,7 @@ class DetailScreen(TabScreen):
             yield Static(id="detail-ad", classes="detail-section")
 
     def on_mount(self) -> None:
+        self.opened_new = offer_status(self.offer_id) == "new"     # said in the head, though opened now
         mark_seen(self.offer_id)                    # opened: no longer new (a hidden offer stays hidden)
         self.set_interval(SPINNER_SECONDS, self.spin)
         self.draw()
@@ -268,7 +273,8 @@ class DetailScreen(TabScreen):
 
     def action_hide(self) -> None:
         status = toggle_hidden(self.offer_id)
-        self.notify("Hidden ([f] Filter in Offers shows the hidden offers)." if status == "dismissed" else "Restored.", timeout=3,
+        self.opened_new = False                     # restored: seen, no longer new
+        self.notify("Hidden ([f] Display in Offers shows the hidden offers)." if status == "dismissed" else "Restored.", timeout=3,
                     markup=False)
         self.draw()
 
@@ -292,9 +298,11 @@ class DetailScreen(TabScreen):
         head = Text(offer.title + "\n", style="bold")
         head.append(" · ".join(p for p in (offer.company, offer.location, offer.source) if p), style=muted)
         head.append(f"\nFirst seen {when(offer.fetched)}", style=muted)
-        words, color = {"dismissed": ("Hidden ([h] Hide/restore)", "warning")}.get(offer.status, ("", None))
-        if words:
-            head.append(f"\n{words}", style=tone(self.app, color))
+        status = "new" if self.opened_new and offer.status == "seen" else offer.status
+        words, color = STATUS_WORDS.get(status, (status, None))
+        if status == "closed" and offer.check_note:
+            words += f" ({offer.check_note.removeprefix('closed: ')})"    # why: "HTTP 404"
+        head.append(f"\n{words}", style=tone(self.app, color) if color else muted)
         generated = offer.generated
         head.append(f"\n{docs_words(generated)}", style=tone(self.app, "success") if generated.folder else muted)
         if generated.folder:

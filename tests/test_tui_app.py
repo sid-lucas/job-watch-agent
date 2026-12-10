@@ -5,6 +5,7 @@ import json
 import re
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import ANY
 
 import pytest
 from textual.widgets import Footer
@@ -141,7 +142,7 @@ def test_default_theme_then_the_chosen_one_is_kept_and_colors_follow_it(database
             cell = app.screen.query_one("#offers").get_row_at(0)[1]           # 80%: success
             assert str(cell.style) == tone(app, "success")
     asyncio.run(run("tokyo-night", new_theme="nord"))
-    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": "nord", "version": 1}
+    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": "nord", "version": 1, "visit": ANY}
     asyncio.run(run("nord"))
 
 
@@ -174,7 +175,7 @@ def test_every_theme_draws_home_and_offers_even_after_a_change(databases, theme)
             await pilot.pause()
             assert app.screen.query("#numbers")
     asyncio.run(run())                    # an error in the app is raised again here
-    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": other, "version": 1}
+    assert json.loads(config.UI_SETTINGS_PATH.read_text()) == {"theme": other, "version": 1, "visit": ANY}
 
 
 def test_ansi_values_give_no_color_instead_of_failing(databases):
@@ -297,7 +298,7 @@ def test_the_offers_tab_reads_the_offers_again_when_shown(databases):
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 3
             await pilot.press("1")
-            storage.save_offers([_offer("f", "Bank", 70, "2026-11-30")])         # e.g. a collection meanwhile
+            storage.save_offers([_offer("f", "Shop", 70, "2026-11-30")])         # e.g. a collection meanwhile
             await pilot.press("2")
             await pilot.pause()
             assert app.screen.query_one("#offers").row_count == 4
@@ -325,7 +326,7 @@ def test_the_marked_tab_is_the_screen_shown_after_each_key_and_a_round_trip(data
 def test_the_screen_never_scrolls_only_the_table_does(databases, size):
     """Header, tab bar, body and footer fit the terminal height exactly on every tab; on Offers the
     table takes the rest of the height and scrolls by itself."""
-    storage.save_offers([_offer(f"x{i}", "Bank", 30 + i % 50, "2026-11-30") for i in range(80)])
+    storage.save_offers([_offer(f"x{i}", f"Firm {i}", 30 + i % 50, "2026-11-30") for i in range(80)])
 
     async def run():
         app = JobWatchApp()
@@ -672,8 +673,8 @@ def test_every_footer_writes_its_keys_as_key_then_action(databases):
             await pilot.press("2")
             await pilot.pause()
             offers = [text for text, _ in _check_footer(app.screen)]
-            assert offers == ["[ENTER] Open", "[SPACE] Select", "[h] Hide", "[l] Link", "[f] Filter",
-                              "[p] Preview", "[?] Keys", "[q] Quit", "[CTRL+P] Settings"]
+            assert offers == ["[ENTER] Open", "[SPACE] Select", "[h] Hide", "[l] Link", "[f] Display",
+                              "[?] Keys", "[q] Quit", "[CTRL+P] Settings"]
             await pilot.press("enter")                                           # the detail
             await pilot.pause()
             detail = [text for text, _ in _check_footer(app.screen)]
