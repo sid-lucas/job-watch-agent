@@ -221,10 +221,10 @@ def test_blocking_gaps_and_the_eligibility_of_the_ad():
                                    "r5": answer("covered", ["L15"]), "r6": answer("missing")})
     found = compare.score(requirements, results, PROFILE, "SOC Analyst")
     assert found.blocking == ["German B2: missing"]                                         # Check
-    assert found.excluded == ['5 years asked, 2 of total experience in the profile (gap 3): '   # Not eligible
-                              '"5 years in a SOC"']
-    assert found.parts.capped == ['4 years asked, 2 of total experience in the profile (gap 2): at most Long '
-                                  'shot: "4 years of professional experience"']         # gap 1, a nice one: neither
+    assert found.excluded == ['5 years required: "5 years in a SOC"',                       # Not eligible: 3 or more
+                              '4 years required: "4 years of professional experience"',
+                              '3 years required: "3 years in security"']
+    assert found.parts.capped == []                                                         # a nice one: never
 
 
 # ---------- local calls, storage ----------
@@ -591,3 +591,45 @@ def test_the_parts_are_stored_and_a_database_before_them_gets_the_column(monkeyp
     parts = compare.Parts(coverage=80.0, role_fit=40.0, negative=["senior"], capped=["gap 2"]).model_dump()
     store.update_score("Bank", "a", 60.0, [], [], parts)
     assert store.scores()[("Bank", "a")][3] == parts
+
+
+def test_the_role_class_of_the_extraction_gives_the_start_of_the_role_fit(monkeypatch):
+    monkeypatch.setattr(config, "ROLE_FIT", {"targeted": 80, "adjacent": 50, "unknown": 50})
+    monkeypatch.setattr(config.SETTINGS.signals, "positive", [])
+    monkeypatch.setattr(config.SETTINGS.signals, "negative", [])
+    assert [compare.role_fit("Analyst", "", role)[0] for role in ("targeted", "adjacent", "unknown", "off_target")] \
+        == [80.0, 50.0, 50.0, 50.0]                        # off-target: Not eligible anyway, counts as unknown
+    from job_watch.matching.requirements import AdFacts
+    requirements = [req("Python")]
+    results = judge(requirements, {"r1": answer("covered", ["L18"])})
+    found = compare.score(requirements, results, PROFILE, "Analyst", "", AdFacts(role_class="targeted"))
+    assert found.parts.role == "targeted" and found.parts.role_fit == 80.0 and found.percent == 90.0
+    off = compare.score(requirements, results, PROFILE, "Analyst", "", AdFacts(role_class="off_target"))
+    assert off.excluded == ["Off-target role"] and off.parts.role == "off_target"
+
+
+def test_negative_signals_count_in_the_title_only_positive_ones_in_the_ad_too(signals):
+    assert compare.role_fit("Analyst", "You will work with senior engineers and a lead") == (50.0, [], [])
+    assert compare.role_fit("Senior Analyst", "") == (35.0, [], ["senior"])
+    assert compare.role_fit("Analyst", "Our SOC and SIEM") == (70.0, ["SOC", "SIEM"], [])
+
+
+def test_a_required_language_the_profile_does_not_list_is_one_soft_blocker_not_a_check_too():
+    from job_watch.matching.requirements import AdFacts
+    italian = Requirement(quote="Fluent Italian", kind="must", category="language", label="Italian", options=[],
+                          min_years=None, level="fluent")
+    requirements = [req("Python"), italian]
+    results = judge(requirements, {"r1": answer("covered", ["L18"]), "r2": answer("missing")})
+    before = compare.score(requirements, results, PROFILE, "Analyst", "")              # stored before the facts
+    assert before.blocking == ["Italian fluent: missing"] and before.parts.capped == []
+    found = compare.score(requirements, results, PROFILE, "Analyst", "", AdFacts(required_languages=[["it"]]))
+    assert found.blocking == [] and found.parts.capped == ["Italian required (long shot)"]
+
+
+def test_an_offer_stored_before_the_facts_of_the_whole_ad_is_scored_as_before(monkeypatch, tmp_path):
+    from job_watch.matching.requirements import stored_facts
+    requirements = [req("Python")]
+    results = judge(requirements, {"r1": answer("covered", ["L18"])})
+    old = compare.score(requirements, results, PROFILE, "Senior Analyst", "", stored_facts({"ad_facts": None}))
+    assert old == compare.score(requirements, results, PROFILE, "Senior Analyst", "")
+    assert stored_facts({}) is None and stored_facts({"ad_facts": None}) is None

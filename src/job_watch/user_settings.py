@@ -8,6 +8,7 @@ job-watch init splits it: settings_split.py).
 """
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator, model_validator
 
@@ -93,26 +94,59 @@ class KieSettings(BaseModel):
     daily_budget_usd: float = Field(default=0, ge=0)
 
 
+# Keys of [match_labels] before 3.8.0 (a gap of years), read as the new ones (the number of years asked) when
+# those are missing: the old thresholds of Not eligible and of the soft blockers; years_gap_ok has none
+OLD_YEARS_KEYS = {"years_gap_not_eligible": "years_asked_not_eligible", "soft_years_gap": "years_asked_long_shot",
+                  "years_gap_ok": None}
+
+
 class MatchLabelSettings(BaseModel):
     """The label of a matched offer (matching/labels.py): the match percent from which it is Apply, and the
     share of must requirements (soft skills apart) left unknown above which it is Check. The match percent:
-    coverage of the requirements and fit of the role, weighted (coverage_weight, role_weight). Years of
-    experience asked above the profile (matching/eligibility.py): a gap up to years_gap_ok counts for nothing,
-    from years_gap_not_eligible the offer is Not eligible, in between it is at most Long shot."""
+    coverage of the requirements and fit of the role, weighted (coverage_weight, role_weight); the fit of the
+    role starts from the class of the role given by the extraction (role_fit_targeted, role_fit_adjacent,
+    role_fit_unknown; an off-target role is Not eligible). Years of experience asked when the profile has
+    fewer (matching/eligibility.py): from years_asked_not_eligible asked the offer is Not eligible, from
+    years_asked_long_shot at most Long shot, below nothing. The level of the position: excluded_seniority is
+    Not eligible. A soft blocker (a degree above the profile, a required language the profile does not
+    list): at most Long shot; Not eligible with a second one, with years_asked_long_shot or more asked above
+    the profile, or under long_shot_min. Several years of experience required without a number count as
+    vague_years asked. The keys before 3.8.0 (years_gap_not_eligible, soft_years_gap, years_gap_ok) are read
+    when the new ones are missing (OLD_YEARS_KEYS)."""
     model_config = ConfigDict(extra="forbid")
     apply_min: float = Field(default=70, ge=0, le=100)
     unknown_max: float = Field(default=0.25, ge=0, le=1)
     coverage_weight: float = Field(default=0.5, ge=0)
     role_weight: float = Field(default=0.5, ge=0)
-    years_gap_ok: float = Field(default=1, ge=0)
-    years_gap_not_eligible: float = Field(default=3, gt=0)
+    role_fit_targeted: float = Field(default=80, ge=0, le=100)
+    role_fit_adjacent: float = Field(default=50, ge=0, le=100)
+    role_fit_unknown: float = Field(default=50, ge=0, le=100)
+    years_asked_not_eligible: float = Field(default=3, gt=0)
+    years_asked_long_shot: float = Field(default=2, gt=0)
+    excluded_seniority: list[Literal["intern", "junior", "mid", "senior", "lead"]] = ["senior", "lead"]
+    long_shot_min: float = Field(default=40, ge=0, le=100)
+    vague_years: int = Field(default=3, ge=1, le=40)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_years_keys(cls, data):
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for old, new in OLD_YEARS_KEYS.items():
+            value = data.pop(old, None)
+            if new and value is not None:
+                data.setdefault(new, value)
+        return data
 
     @model_validator(mode="after")
     def _consistent(self):
         if self.coverage_weight + self.role_weight <= 0:
             raise ValueError("coverage_weight and role_weight cannot both be 0")
-        if self.years_gap_not_eligible <= self.years_gap_ok:
-            raise ValueError("years_gap_not_eligible must be above years_gap_ok")
+        if self.years_asked_long_shot > self.years_asked_not_eligible:
+            raise ValueError("years_asked_long_shot cannot be above years_asked_not_eligible")
+        if self.long_shot_min > self.apply_min:
+            raise ValueError("long_shot_min cannot be above apply_min")
         return self
 
 

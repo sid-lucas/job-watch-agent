@@ -9,7 +9,9 @@ a cloud model could receive it. Also read here by the code, never by the LLM:
 - the level of a language (CEFR, and the usual words);
 - the facts of the summary section ("0. Résumé"): lines "- Key : value" of known keys (FACT_KEYS: total
   experience, experience after the degree, highest degree, its year, work permit, nationalities, student,
-  driving licences), each with a fixed format; job-watch doctor names a line that cannot be read.
+  driving licences), each with a fixed format; job-watch doctor names a line that cannot be read;
+- the languages listed in the languages section ("Langues"), as ISO codes (LANGUAGE_CODES), for the
+  languages an ad requires.
 Format of the profile: sections "## N. Title" (see examples/profile_example.md of the package,
 copied by job-watch init to data/personal/profile.md of the job-watch folder).
 """
@@ -158,6 +160,44 @@ def language_level(text: str) -> int | None:
     return max(words)[1] if words else None
 
 
+# Names of a language (FR, EN, DE, IT; accents and case dropped) -> its ISO 639-1 code; and the code -> its
+# English name, as said to the user ("German required")
+LANGUAGE_CODES = {name: code for code, names in {
+    "fr": ("francais", "french", "franzosisch", "francese"), "en": ("anglais", "english", "englisch", "inglese"),
+    "de": ("allemand", "german", "deutsch", "tedesco", "suisse allemand", "schweizerdeutsch", "swiss german"),
+    "it": ("italien", "italian", "italienisch", "italiano"), "es": ("espagnol", "spanish", "spanisch", "spagnolo"),
+    "pt": ("portugais", "portuguese", "portugiesisch", "portoghese"), "nl": ("neerlandais", "dutch", "niederlandisch"),
+    "rm": ("romanche", "romansh", "romanisch"), "ar": ("arabe", "arabic", "arabisch"),
+    "zh": ("chinois", "chinese", "chinesisch", "mandarin"), "ru": ("russe", "russian", "russisch"),
+    "ja": ("japonais", "japanese", "japanisch"), "pl": ("polonais", "polish", "polnisch"),
+    "tr": ("turc", "turkish", "turkisch")}.items() for name in names}
+LANGUAGE_NAMES = {"fr": "French", "en": "English", "de": "German", "it": "Italian", "es": "Spanish", "pt": "Portuguese",
+                  "nl": "Dutch", "rm": "Romansh", "ar": "Arabic", "zh": "Chinese", "ru": "Russian", "ja": "Japanese",
+                  "pl": "Polish", "tr": "Turkish"}
+LANGUAGE_SECTIONS = ("langues", "languages", "sprachen", "lingue")
+
+
+def language_code(name: str) -> str:
+    """The ISO code of a language named in a line or a label ("Anglais", "German"), "" when unknown."""
+    return LANGUAGE_CODES.get(fold(re.sub(r"\(.*?\)", " ", name), spaces=True).strip(), "")
+
+
+def profile_languages(profile: str) -> list[str] | None:
+    """The ISO codes of the languages listed in the languages section of the profile, at any level (the
+    first cell of a table row, or the start of a line: "Anglais : C1"); None without such a section."""
+    lines = [line for line in profile_lines(profile) if section_key(line.section) in LANGUAGE_SECTIONS]
+    if not lines:
+        return None
+    found = []
+    for line in lines:
+        text = line.text.strip()
+        first = text.strip("|").split("|")[0] if text.startswith("|") else re.split(r"[:–—(-]", text.lstrip("-*• "))[0]
+        code = language_code(first)
+        if code and code not in found:
+            found.append(code)
+    return found
+
+
 def language_name(level: int | None) -> str:
     return "-" if level is None else "native" if level == NATIVE else CEFR[level - 1]
 
@@ -187,6 +227,7 @@ class Facts(BaseModel):
     nationalities: list[str] | None = None  # lower case, accents kept
     student: bool | None = None
     driving_licences: list[str] | None = None   # categories ("B", "A1"), empty for "aucun"
+    languages: list[str] | None = None      # ISO codes of the languages section, None without it
 
 
 def _choice(value: str, choices: tuple[str, ...]) -> str | None:
@@ -253,7 +294,7 @@ def read_facts(profile: str) -> tuple[Facts, list[str]]:
             found[field] = _fact(field, value.strip(" *_"))
         except ValueError as error:
             problems.append(f'{line.id} "{line.text}": {error}')
-    return Facts(**found), problems
+    return Facts(**found, languages=profile_languages(profile)), problems
 
 
 def missing_facts(facts: Facts) -> list[str]:

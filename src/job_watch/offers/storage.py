@@ -12,16 +12,17 @@ from job_watch import config
 # Triage and raw criteria answers stored with an offer, so that the score can be computed again
 # without any LLM call (job-watch rescore). Raw requirements of the ad (matching, brick 1), stored
 # so that they are never extracted twice. JSON columns hold lists (criteria_answers: null when every
-# model failed; ad_requirements: null when not extracted).
+# model failed; ad_requirements: null when not extracted); ad_facts holds the facts of the whole ad given by the
+# same extraction (role class, degree, seniority, required languages: a dict, null when not extracted then).
 FACT_COLUMNS = {
     "domain": "TEXT", "domain_model": "TEXT",                                   # triage, and who answered it
     "read_model": "TEXT",                       # local model that read the list of the offer (offers/provisional.py)
     "criteria_questions": "TEXT", "criteria_answers": "TEXT", "criteria_model": "TEXT", "full_ad": "INTEGER",
-    "ad_requirements": "TEXT", "ad_requirements_model": "TEXT", "ad_requirements_prompt": "TEXT",
+    "ad_requirements": "TEXT", "ad_requirements_model": "TEXT", "ad_requirements_prompt": "TEXT", "ad_facts": "TEXT",
     "detail_note": "TEXT", "detail_tries": "INTEGER", "detail_tried": "TEXT",  # why no ad text (offers/ad_text.py)
 }
-JSON_COLUMNS = {"reasons", "criteria_answers", "ad_requirements"}
-NULLABLE_JSON = {"criteria_answers", "ad_requirements"}
+JSON_COLUMNS = {"reasons", "criteria_answers", "ad_requirements", "ad_facts"}
+NULLABLE_JSON = {"criteria_answers", "ad_requirements", "ad_facts"}
 COLUMNS = ("company", "key", "link", "title", "location", "description", "source", "published", "fetched",
            "score", "reasons", "status", *FACT_COLUMNS)
 
@@ -185,14 +186,17 @@ def offer_by_id(offer_id: int) -> dict | None:
     return row_to_offer(row) if row else None
 
 
-def save_requirements(company: str, key: str, items: list, model: str, prompt_id: str) -> None:
-    """Store the raw requirements of one offer (untrusted, checked again when read), their model and
-    the fingerprint of the instructions that gave them."""
+def save_requirements(company: str, key: str, items: list, model: str, prompt_id: str,
+                      facts: dict | None = None) -> None:
+    """Store the raw requirements of one offer (untrusted, checked again when read), the facts of its whole
+    ad (raw too: checked again when read; None when not given), their model and the fingerprint of the
+    instructions that gave them."""
     conn = connect()
     try:
-        conn.execute("UPDATE offers SET ad_requirements = ?, ad_requirements_model = ?, ad_requirements_prompt = ? "
-                     "WHERE company = ? AND key = ?",
-                     (json.dumps(items, ensure_ascii=False), model, prompt_id, company, key))
+        conn.execute("UPDATE offers SET ad_requirements = ?, ad_requirements_model = ?, ad_requirements_prompt = ?, "
+                     "ad_facts = ? WHERE company = ? AND key = ?",
+                     (json.dumps(items, ensure_ascii=False), model, prompt_id,
+                      None if facts is None else json.dumps(facts, ensure_ascii=False), company, key))
         conn.commit()
     finally:
         conn.close()

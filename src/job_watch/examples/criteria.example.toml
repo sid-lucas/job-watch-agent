@@ -90,13 +90,15 @@ type = "posted_older_than_days"
 days = 30
 points = -5
 
-# Signals of the fit of the role (optional): words or phrases of an ad (whole words, any case and accents) that
-# raise (positive) or lower (negative) its match percent, found by the code
+# Signals of the fit of the role (optional): words or phrases (whole words, any case and accents) that raise
+# (positive: in the title or the ad) or lower (negative: in the title only) its match percent, found by the code
 [signals]
 positive = ["junior", "graduate", "entry level", "SOC", "SIEM"]
 negative = ["senior", "lead", "principal", "proven track record"]
 
-# Roles (optional, not used yet): looked for first (target), accepted (secondary), never (excluded)
+# Roles (optional): looked for first (target), accepted (secondary), never (excluded). Their names (only) are sent
+# with the public ad to the extraction, which gives the class of the role: targeted, adjacent or off-target
+# (Not eligible). Without roles, the class is unknown
 [[roles.target]]
 name = "SOC analyst"
 description = "monitors alerts and handles security incidents"

@@ -9,7 +9,7 @@ from evals import check_audit
 from job_watch import config
 from job_watch.matching import compare, store
 from job_watch.matching.profile import read_profile
-from job_watch.matching.requirements import Requirement
+from job_watch.matching.requirements import Requirement, prompt_id
 from job_watch.offers import storage
 from job_watch.offers.listed import connect as connect_listed
 
@@ -47,7 +47,7 @@ def stored(tmp_path, monkeypatch):
     profile, requirements = read_profile(), [Requirement(**r) for r in RAW]
     basis = compare.basis_id(requirements, profile)
     for key in "abcd":
-        storage.save_requirements("Example Bank", key, RAW, "m", "p")
+        storage.save_requirements("Example Bank", key, RAW, "m", prompt_id())     # the current instructions
     answer = {"r1": {"reason": "r", "profile_lines": ["L18"], "verdict": "covered"}}
     store.save("Example Bank", "a", answer, "m", "p", 90.0, [], basis)
     store.save("Example Bank", "b", answer, "m", "p", 40.0, [], basis)

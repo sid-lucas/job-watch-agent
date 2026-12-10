@@ -66,8 +66,7 @@ def test_one_local_model_does_every_task_unless_a_task_has_its_own():
     assert models('[local_models]\nmatch = "qwen3:8b"\nletter = "gemma4:12b"\n') == ("qwen3:8b", "gemma4:12b")
 
 
-LABELS = SETTINGS[SETTINGS.index("[match_labels]"):SETTINGS.index("years_gap_not_eligible = 3\n")
-                  + len("years_gap_not_eligible = 3\n")]
+LABELS = SETTINGS[SETTINGS.index("[match_labels]"):SETTINGS.index("vague_years = 3\n") + len("vague_years = 3\n")]
 LEVELS = SETTINGS[SETTINGS.index("[match_levels]"):SETTINGS.index('"léger" = 0.6\n') + len('"léger" = 0.6\n')]
 
 
@@ -94,13 +93,13 @@ def test_the_thresholds_of_the_labels_are_optional_and_checked():
     assert LABELS in SETTINGS
     labels = settings(SETTINGS.replace(LABELS, "")).match_labels
     assert (labels.apply_min, labels.unknown_max) == (70, 0.25)
-    assert (labels.coverage_weight, labels.role_weight, labels.years_gap_ok, labels.years_gap_not_eligible) == (
-        0.5, 0.5, 1, 3)
+    assert (labels.coverage_weight, labels.role_weight, labels.years_asked_not_eligible,
+            labels.years_asked_long_shot) == (0.5, 0.5, 3, 2)
     assert settings().match_labels == labels                                    # the example: the defaults
     with pytest.raises(SystemExit, match="match_labels"):
         settings(SETTINGS.replace(LABELS, "[match_labels]\ncoverage_weight = 0\nrole_weight = 0\n"))
     with pytest.raises(SystemExit, match="match_labels"):
-        settings(SETTINGS.replace(LABELS, "[match_labels]\nyears_gap_ok = 2\nyears_gap_not_eligible = 2\n"))
+        settings(SETTINGS.replace(LABELS, "[match_labels]\nyears_asked_not_eligible = 2\nyears_asked_long_shot = 3\n"))
     with pytest.raises(SystemExit, match="match_labels.role_weight"):
         settings(SETTINGS.replace(LABELS, "[match_labels]\nrole_weight = -1\n"))
     assert settings(SETTINGS.replace(LABELS, "[match_labels]\napply_min = 62.5\n")).match_labels.apply_min == 62.5
@@ -108,6 +107,21 @@ def test_the_thresholds_of_the_labels_are_optional_and_checked():
         settings(SETTINGS.replace(LABELS, "[match_labels]\napply_min = 120\n"))
     with pytest.raises(SystemExit, match="match_labels.unknown_max"):
         settings(SETTINGS.replace(LABELS, "[match_labels]\nunknown_max = 2\n"))
+
+
+def test_the_role_fit_seniority_and_soft_blocker_settings_have_defaults_and_are_checked():
+    labels = settings(SETTINGS.replace(LABELS, "")).match_labels
+    assert (labels.role_fit_targeted, labels.role_fit_adjacent, labels.role_fit_unknown) == (80, 50, 50)
+    assert labels.excluded_seniority == ["senior", "lead"]
+    assert (labels.long_shot_min, labels.vague_years) == (40, 3)
+    assert settings(SETTINGS.replace(LABELS, '[match_labels]\nexcluded_seniority = ["lead"]\n')
+                    ).match_labels.excluded_seniority == ["lead"]
+    with pytest.raises(SystemExit, match="match_labels.excluded_seniority"):
+        settings(SETTINGS.replace(LABELS, '[match_labels]\nexcluded_seniority = ["boss"]\n'))
+    with pytest.raises(SystemExit, match="long_shot_min cannot be above apply_min"):
+        settings(SETTINGS.replace(LABELS, "[match_labels]\napply_min = 50\nlong_shot_min = 60\n"))
+    with pytest.raises(SystemExit, match="match_labels.role_fit_targeted"):
+        settings(SETTINGS.replace(LABELS, "[match_labels]\nrole_fit_targeted = 120\n"))
 
 
 def test_the_values_of_the_level_tags_are_optional_and_checked():
@@ -189,3 +203,13 @@ def test_the_former_file_is_read_while_it_is_alone(tmp_path):
     assert config_files(home) == [home / "settings.toml", home / "criteria.toml"]
     with pytest.raises(SystemExit, match="Missing [^ ]*criteria.toml"):
         load_user_config(home)
+
+
+def test_the_years_keys_before_3_8_0_are_still_read():
+    old = settings(SETTINGS.replace(LABELS, "[match_labels]\nyears_gap_ok = 1\nyears_gap_not_eligible = 4\n"
+                                            "soft_years_gap = 1.5\n")).match_labels
+    assert (old.years_asked_not_eligible, old.years_asked_long_shot) == (4, 1.5)
+    both = settings(SETTINGS.replace(LABELS, "[match_labels]\nyears_gap_not_eligible = 4\n"
+                                             "years_asked_not_eligible = 5\n")).match_labels
+    assert both.years_asked_not_eligible == 5                                   # the new key first
+    assert not hasattr(old, "years_gap_ok")

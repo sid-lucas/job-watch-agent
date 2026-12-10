@@ -32,7 +32,7 @@ from job_watch import config, paths
 from job_watch.matching import labels, store
 from job_watch.matching.compare import score, stored_results
 from job_watch.matching.profile import read_profile
-from job_watch.matching.requirements import Requirement, stored_requirements
+from job_watch.matching.requirements import Requirement, stored_facts, stored_requirements
 from job_watch.offers import storage
 
 EXAMPLE_PATH = Path(__file__).parent / "cases" / "verdicts.example.json"       # fictitious, in the repository
@@ -124,7 +124,8 @@ def outcome(case: Case, profile: str) -> Outcome:
     results, why = stored_results(offer, requirements, profile)
     if results is None:
         return Outcome(case=case, label=NOT_MATCHED, why=why, conditions=conditions(requirements))
-    found = score(requirements, results, profile, offer.get("title") or "", offer.get("description") or "")
+    found = score(requirements, results, profile, offer.get("title") or "", offer.get("description") or "",
+                  stored_facts(offer))
     musts = sum(r.kind == "must" for r in requirements)
     return Outcome(case=case, label=labels.label(found.percent, found.blocking, musts, found.excluded,
                                                  found.parts.capped),

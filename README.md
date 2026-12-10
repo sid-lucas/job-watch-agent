@@ -16,7 +16,7 @@ career sites + RSS -> collect -> score -> match -> CV and letter -> human review
 
 - **Collect**: an agent walks each job list (pagination, "load more", cookie banners), up to a number of pages set in `settings.toml`. The code extracts the offers and stores them in SQLite. Before any LLM call, the code sets aside the offers located only in other countries and the titles with a seniority word or another excluded word, such as doctoral positions or open applications (lists in `settings.toml`). Once an ad is read, an ad written in a language not accepted in `settings.toml` is set aside without any LLM call (only German is recognised).
 - **Score**: an LLM answers the criteria for each ad, with a quote from the ad. The code checks the quote and computes the score.
-- **Match**: a local model compares the ad's requirements with the profile. The code computes the percent from the requirements covered and the fit of the role (words of the ad listed in `[signals]` of `criteria.toml`), and the label from the conditions of the ad (years of experience, degree, seniority).
+- **Match**: a local model compares the ad's requirements with the profile. The code computes the percent from the requirements covered and the fit of the role (its class against `[roles]` of `criteria.toml`, given by the extraction, and the words of `[signals]`), and the label from the conditions of the ad (role class, years of experience, degree, seniority, required languages).
 - **Generate**: a local model picks entries from the user's catalog; the code inserts their exact text into Typst templates. An LLM also writes a few short sentences of the letter, checked by the code.
 
 ## Security

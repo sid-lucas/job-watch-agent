@@ -135,7 +135,7 @@ def test_enter_opens_the_detail_of_the_offer_and_esc_goes_back(monkeypatch, tmp_
             assert scores[3].startswith("Match Apply 75%")
             assert scores[4] == "  75% = requirements 100% (1 of 1 covered) + role fit 50% (role unknown)."   # why
             assert scores[5:] == ["  Requirements 100% · weight 0.5", "  Role fit 50% (role unknown) · weight 0.5",
-                                  "  Signals none found", "  Years no gap above 1 year",
+                                  "  Signals none found", "  Years none asked above the profile that count",
                                   "  Confidence 1 must requirements, 1 at least",
                                   "  Ad not whole (cut, or a summary): some requirements may be missing"]
             requirements = str(screen.query_one("#detail-requirements").render()).splitlines()
@@ -923,10 +923,10 @@ def test_the_parts_of_the_match_one_line_each():
     found = data.Preview(title="t", company="c", location="", source="", link="", score=50, fetched="", match=60.0,
                          musts=2, has_ad=True, full_ad=True, blocking=[],
                          parts={"coverage": 70.0, "role_fit": 50.0, "role": "unknown", "positive": ["junior"],
-                                "negative": ["senior"], "capped": ["4 years asked, 2 (gap 2): at most Long shot"]})
+                                "negative": ["senior"], "capped": ['2 years required (long shot): "2 years"']})
     assert data.part_lines(found) == [
         "Requirements 70% · weight 0.5", "Role fit 50% (role unknown) · weight 0.5", "Signals + junior, - senior",
-        "Years 4 years asked, 2 (gap 2): at most Long shot",
+        'Years 2 years required (long shot): "2 years"',
         f"Confidence 2 must requirements, {config.MATCH_MIN_REQUIREMENTS} at least"
         + (" (too few: the percent is no score)" if 2 < config.MATCH_MIN_REQUIREMENTS else "")]
     old = found.model_copy(update={"parts": {}, "has_ad": False, "musts": None})       # stored before 3.7.0
@@ -941,15 +941,14 @@ def test_why_the_percent_in_plain_words_from_the_stored_parts():
                                                        "nice": {"covered": 1, "partial": 0, "missing": 0, "unknown": 0}},
                          parts={"coverage": 72.0, "role_fit": 52.0, "role": "unknown", "positive": ["junior"],
                                 "negative": ["senior"],
-                                "capped": ['3 years asked, 1.5 of total experience in the profile (gap 1.5): at most '
-                                           'Long shot: "3+ years of experience"']})
+                                "capped": ['2 years required (long shot): "2+ years of experience"']})
     assert data.why_lines(found) == [
         "62% = requirements 72% (4 of 6 covered, 1 partial) + role fit 52% (role unknown, +junior, -senior).",
-        "Years: 3 years asked, 1.5 of total experience in the profile (gap 1.5): at most Long shot."]
-    excluded = found.model_copy(update={"excluded": ['5 years asked, 1 of total experience in the profile (gap 4): '
-                                                     '"5 years"', "a work permit asked"], "parts": {}})
+        "2 years required (long shot)."]
+    excluded = found.model_copy(update={"excluded": ['5 years required: "5 years"', "a work permit asked"],
+                                        "parts": {}})
     assert data.why_lines(excluded) == [                    # the blocking reason first; parts not stored: nothing more
-        "Not eligible: 5 years asked, 1 of total experience in the profile (gap 4) (and 1 more, below)."]
+        "Not eligible: 5 years required (and 1 more, below)."]
     check = found.model_copy(update={"blocking": ["German B2: missing"]})
     assert data.why_lines(check)[0] == "Check: German B2: missing."
     assert data.why_lines(check)[1].startswith("62% = requirements 72%")
@@ -958,6 +957,27 @@ def test_why_the_percent_in_plain_words_from_the_stored_parts():
         assert data.why_lines(few) == ["Check: only 1 must requirement in the ad, the percent is not a score.",
                                        "62% = requirements 72% + role fit 52% (role unknown, +junior, -senior)."]
     assert data.why_lines(found.model_copy(update={"match": None})) == []
+
+
+def test_why_the_label_says_the_new_reasons_in_short_form():
+    found = data.Preview(title="t", company="c", location="", source="", link="", score=50, fetched="", match=64.0,
+                         musts=5, blocking=[], counts={},
+                         parts={"coverage": 70.0, "role_fit": 58.0, "role": "off_target", "positive": [], "negative": [],
+                                "capped": []})
+    for reason in ("PhD required", "Senior role", "Off-target role"):
+        assert data.why_lines(found.model_copy(update={"excluded": [reason]}))[0] == f"Not eligible: {reason}."
+    assert "(role off-target)" in data.why_lines(found)[0]
+    for reason in ("Master required (long shot)", "German required (long shot)"):
+        capped = found.model_copy(update={"parts": {**found.parts, "role": "targeted", "capped": [reason]}})
+        assert data.why_lines(capped)[-1] == f"{reason}."
+        assert f"Capped {reason}" in data.part_lines(capped)                # not under "Years"
+        assert "Years none asked above the profile that count" in data.part_lines(capped)
+    vague = found.model_copy(update={"excluded": ['Several years required: "several years"']})
+    assert data.why_lines(vague)[0] == "Not eligible: Several years required."
+    assert "Years none asked above the profile that count" not in data.part_lines(vague)
+    two = found.model_copy(update={"parts": {**found.parts, "capped": ['2 years required (long shot): "2 years"']}})
+    assert data.why_lines(two)[-1] == "2 years required (long shot)."
+    assert 'Years 2 years required (long shot): "2 years"' in data.part_lines(two)
 
 
 def test_the_label_column_shows_every_label_in_full(databases):

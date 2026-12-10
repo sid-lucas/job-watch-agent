@@ -145,8 +145,9 @@ Phrase = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class Signals(BaseModel):
-    """[signals] of criteria.toml: words or phrases of an ad that raise (positive) or lower (negative) the fit of
-    its role, found in code (whole words, any case and accents; matching/compare.py)."""
+    """[signals] of criteria.toml: words or phrases that raise (positive: in the title or the ad) or lower
+    (negative: in the title only) the fit of the role, found in code (whole words, any case and accents;
+    matching/compare.py)."""
     model_config = ConfigDict(extra="forbid")
     positive: list[Phrase] = []
     negative: list[Phrase] = []
@@ -161,7 +162,8 @@ class Role(BaseModel):
 
 class Roles(BaseModel):
     """[roles] of criteria.toml: the roles looked for first (target), accepted (secondary) and never (excluded).
-    The format only for now: not used yet."""
+    Their names are sent with the public ad to the extraction of the requirements, which gives the class of
+    the role (matching/requirements.py: role_class)."""
     model_config = ConfigDict(extra="forbid")
     target: list[Role] = []
     secondary: list[Role] = []

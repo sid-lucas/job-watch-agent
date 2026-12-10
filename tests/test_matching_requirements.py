@@ -360,7 +360,7 @@ def test_a_nice_to_have_heading_never_starts_the_focus():
                     "What do we offer?", "Free lunch."])
     part, note = req.focus(ad)
     assert "from 'What are we looking for?'" in note
-    assert part.splitlines()[1] == PROFILE_LINES[0] and "Familiarity with Kafka." in part and "Free lunch" not in part
+    assert PROFILE_LINES[0] in part and "Familiarity with Kafka." in part and "Free lunch" not in part
     only_nice = "\n".join(["Nice to have:", *PROFILE_LINES])
     assert req.focus(only_nice) == (only_nice, "focus: no requirements heading, whole ad")
 
@@ -371,9 +371,9 @@ def test_fewer_than_five_requirements_from_the_focus_are_extracted_again_on_the_
     def ask(messages, models, log):
         asked.append(messages[1][1])
         if len(asked) == 1:
-            return [item("Strong Python skills", "Python")], "gemini:a"
+            return [item("Strong Python skills", "Python")], "gemini:a", None
         return [item("Strong Python skills", "Python"), item("At least 3 years in a SOC", "3 years in a SOC",
-                                                             category="experience", min_years=3)], "gemini:a"
+                                                             category="experience", min_years=3)], "gemini:a", None
     monkeypatch.setattr(req, "_ask_cloud", ask)
     use_chain(monkeypatch, [("gemini", "a")])
     monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
@@ -439,7 +439,7 @@ def test_union_asks_the_next_cloud_model_and_merges(monkeypatch):
     asked = []
     def ask(messages, models, log):
         asked.append(models)
-        return replies[models[0][1]], f"gemini:{models[0][1]}"
+        return replies[models[0][1]], f"gemini:{models[0][1]}", None
     monkeypatch.setattr(req, "_ask_cloud", ask)
     use_chain(monkeypatch, [("gemini", "a"), ("gemini", "b"), *LOCAL_ONLY])
     monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
@@ -455,8 +455,8 @@ def test_missed_pass_asks_the_same_model_with_the_list(monkeypatch):
     def ask(messages, models, log):
         asked.append((models, messages[1][1]))
         if len(asked) == 1:
-            return [item("Strong Python skills", "Python")], "gemini:a"
-        return [item("German is a plus", "German", kind="nice"), item("Strong Python skills", "Python")], "gemini:a"
+            return [item("Strong Python skills", "Python")], "gemini:a", None
+        return [item("German is a plus", "German", kind="nice"), item("Strong Python skills", "Python")], "gemini:a", None
     monkeypatch.setattr(req, "_ask_cloud", ask)
     use_chain(monkeypatch, [("gemini", "a"), ("gemini", "b")])
     monkeypatch.setattr(req, "only_local_left", lambda chain=None: False)
@@ -519,3 +519,134 @@ def test_the_examples_of_the_instructions_are_valid_requirements():
     assert {a.get("condition") for a in answers} >= {"degree", "seniority", "work_permit", "availability"}
     assert any(a.get("after_degree") for a in answers)
     assert "critical or high-availability" in req.RULES and "never a skill" in req.RULES
+
+
+# The facts of the whole ad (AdFacts), given by the same extraction call
+ROLES = {"target": [{"name": "SOC analyst", "description": "monitors alerts"}],
+         "secondary": [{"name": "DevSecOps engineer"}], "excluded": [{"name": "Sales engineer"}]}
+
+
+@pytest.fixture
+def roles(monkeypatch):
+    from job_watch.offers.criteria import Roles
+    monkeypatch.setattr(config.SETTINGS, "roles", Roles.model_validate(ROLES))
+
+
+def test_the_facts_of_the_whole_ad_are_checked_field_by_field(roles):
+    facts, notes = req.check_facts({"role_class": "targeted", "degree": {"level": "master", "required": True},
+                                    "seniority": "chief", "required_languages": [["DE"], ["de"], ["en", "fr"]]})
+    assert facts == req.AdFacts(role_class="targeted", degree=req.DegreeAsked(level="master", required=True),
+                                seniority="unknown", required_languages=[["de"], ["en", "fr"]])
+    assert notes == ["seniority chief invalid, unknown"]
+    facts, notes = req.check_facts({"required_languages": [["German"]], "degree": "master"})
+    assert facts == req.AdFacts() and len(notes) == 2                    # not ISO codes, not the schema: unknown
+    assert req.check_facts(None) == (req.AdFacts(), [])
+    off = {"role_class": "off_target", "role_evidence": "Design RF chips"}
+    assert req.check_facts(off, roles_given=False)[0].role_class == "unknown"
+
+
+def test_the_extraction_sends_the_role_names_only_and_stores_the_facts_with_the_requirements(roles, monkeypatch,
+                                                                                              tmp_path):
+    from job_watch.offers import storage
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    storage.save_offers([{"company": "Bank", "key": "a", "link": "", "title": "SOC Analyst", "description": AD,
+                          "source": "career_site", "score": 30, "status": "new", "reasons": []}])
+    seen = fake_cloud(monkeypatch, req.Requirements(
+        requirements=[req.Requirement(**item("Strong Python skills", "Python"))], role_class="targeted",
+        degree=req.DegreeAsked(level="bachelor", required=False), seniority="junior", required_languages=[["en"]]))
+    extraction = req.requirements_of(storage.offer_by_id(1))
+    prompt = str(seen[2])
+    assert "target roles: SOC analyst" in prompt and "secondary roles: DevSecOps engineer" in prompt
+    assert "excluded roles: Sales engineer" in prompt and "monitors alerts" not in prompt   # names only
+    assert extraction.facts == req.AdFacts(role_class="targeted", degree=req.DegreeAsked(level="bachelor"),
+                                           seniority="junior", required_languages=[["en"]])
+    stored = storage.offer_by_id(1)
+    assert stored["ad_facts"]["role_class"] == "targeted"
+    again = req.requirements_of(stored)                                  # no call: read and checked again
+    assert again.reused and again.facts == extraction.facts and req.stored_facts(stored) == extraction.facts
+
+
+def test_requirements_stored_before_the_facts_read_as_none(monkeypatch, tmp_path):
+    from job_watch.offers import storage
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "offers.db")
+    storage.save_offers([{"company": "Bank", "key": "a", "link": "", "title": "T", "description": AD,
+                          "source": "career_site", "score": 30, "status": "new", "reasons": []}])
+    storage.save_requirements("Bank", "a", [item("Strong Python skills", "Python")], "m", req.prompt_id())
+    stored = storage.offer_by_id(1)
+    assert stored["ad_facts"] is None and req.stored_facts(stored) is None
+    assert req.requirements_of(stored).facts is None                     # no effect on the label
+
+
+def test_the_version_of_the_schema_and_the_roles_are_part_of_the_fingerprint(roles, monkeypatch):
+    assert req.SCHEMA_VERSION == 3
+    before = req.prompt_id()
+    monkeypatch.setattr(req, "SCHEMA_VERSION", req.SCHEMA_VERSION + 1)
+    assert req.prompt_id() != before                                     # requirements extracted again
+    monkeypatch.setattr(req, "SCHEMA_VERSION", req.SCHEMA_VERSION - 1)
+    assert req.prompt_id() == before
+    from job_watch.offers.criteria import Roles
+    monkeypatch.setattr(config.SETTINGS, "roles", Roles())
+    assert req.prompt_id() != before and req.roles_prompt() == "<roles>\nnone given\n</roles>"
+    schema = req.Requirements.model_json_schema()
+    assert schema["required"] == ["requirements", *req.FACT_FIELDS]       # every field asked of the model
+
+
+def test_off_target_senior_and_vague_years_need_a_quote_of_the_ad(roles):
+    text = "SOC Analyst\nYou will design RF chips. Senior position. Several years of experience. Experience with Docker."
+    def facts(**raw):
+        return req.check_facts(raw, text=text)[0]
+    assert facts(role_class="off_target", role_evidence="You will design RF chips").role_class == "off_target"
+    assert facts(role_class="off_target").role_class == "unknown"                         # no quote
+    assert facts(role_class="off_target", role_evidence="You will sell cars").role_class == "unknown"   # not in the ad
+    assert facts(seniority="senior", seniority_evidence="Senior position").seniority == "senior"
+    assert facts(seniority="lead", seniority_evidence="").seniority == "unknown"
+    assert facts(seniority="junior").seniority == "junior"                                 # no quote needed
+    assert facts(experience_vague=True, experience_evidence="Several years of experience").experience_vague
+    assert not facts(experience_vague=True, experience_evidence="Experience with Docker").experience_vague
+    assert not facts(experience_vague=True).experience_vague
+
+
+def test_facts_stored_by_the_schema_before_still_read_without_errors(roles):
+    version_2 = {"role_class": "off_target", "degree": {"level": "master", "required": True}, "seniority": "senior",
+                 "required_languages": ["de", "en"]}
+    facts, notes = req.check_facts(version_2, text="SOC Analyst")
+    assert facts.role_class == "unknown" and facts.seniority == "unknown"       # no evidence then: unknown
+    assert facts.required_languages == [["de"], ["en"]] and facts.degree.level == "master"
+    stored = {"company": "Bank", "title": "SOC Analyst", "description": "An ad.", "ad_facts": version_2}
+    assert req.stored_facts(stored).required_languages == [["de"], ["en"]]
+    assert req.stored_facts({**stored, "ad_facts": None}) is None
+
+
+def test_the_prompt_asks_the_lowest_degree_groups_of_languages_and_evidence():
+    for words in ("the LOWEST level of degree", '"Bachelor\'s or master\'s degree" is bachelor',
+                  '"master\'s or PhD"\n  is master', '"or equivalent experience", "or equivalent"',
+                  '[["en", "fr", "es"]]', 'Plain "experience with X" without a duration is\n  false',
+                  "role_evidence", "seniority_evidence", "experience_evidence",
+                  "the core work is in another domain"):
+        assert words in req.RULES, words
+
+
+def test_the_focus_keeps_the_section_of_the_job_before_the_requirements():
+    ad = "\n".join(["About us", "A bank since 1850.", "Your tasks", "Design RF chips for satellites.",
+                    "Your profile", *PROFILE_LINES, "What we offer", "Coffee."])
+    part, note = req.focus(ad)
+    assert part.startswith(req.JOB_INTRO) and "Design RF chips" in part and "since 1850" not in part
+    assert "Coffee" not in part and "characters of the job before it" in note
+
+
+def test_a_quote_of_evidence_is_found_whatever_its_whitespace_quotes_dashes_and_ellipsis(roles):
+    text = ("Robotics Systems Engineer\nYou will design the motion-control software\nof our  "
+            "“industrial” robots — from prototype to production.")
+    def kept(quote):
+        return req.check_facts({"role_class": "off_target", "role_evidence": quote}, text=text)[0].role_class
+    for quote in ("you will design the motion–control software of our \"industrial\" robots",   # dash, quotes
+                  "You will design the motion-control software\n of our industrial robots…",     # line break, ellipsis
+                  "“design the motion-control software of our ‘industrial’ robots...”",           # wrapped in quotes
+                  "robots - from prototype to production"):
+        assert kept(quote) == "off_target", quote
+    for quote in ("You will design the robots of our factory",          # words not in the ad
+                  "design the software of our robots",                  # words of the ad, not next to each other
+                  "motion-control … production",                        # an elision
+                  "industrial robots!"):                                # under 4 words: compared as before
+        assert kept(quote) == "unknown", quote
+    assert req.evidence_in("from prototype to production", text) and not req.evidence_in("to production lines", text)

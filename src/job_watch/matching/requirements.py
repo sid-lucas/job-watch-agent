@@ -17,12 +17,19 @@ not state is removed, a level is kept for a language only, after_degree with a n
 a degree with the condition "degree" only. The eligibility conditions (condition, degree,
 after_degree) are checked later by the code against the facts of the profile. Evaluation:
 evals/check_requirements.py.
+
+The same call gives the facts of the whole ad (AdFacts): the class of the role against the roles of
+criteria.toml ([roles]: their names only are sent, never the profile), the degree asked and whether it is
+required, the level of the position, the languages the ad makes mandatory (ISO codes). Checked in code
+(check_facts): a field that breaks the schema is unknown; without [roles] the class is unknown. Stored with
+the requirements (ad_facts); requirements stored without them read as unknown (no effect on the label).
 """
 from collections.abc import Callable
 import hashlib
 import json
 import re
 import time
+import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -46,6 +53,14 @@ Category = Literal["skill", "tool", "experience", "language", "education", "cert
 # An eligibility condition, checked later by the code against the facts of the profile ("": none)
 Condition = Literal["", "degree", "student", "work_permit", "nationality", "seniority", "availability"]
 Degree = Literal["", "secondary", "bachelor", "master", "doctorate"]
+# The facts of the whole ad (AdFacts)
+RoleClass = Literal["targeted", "adjacent", "off_target", "unknown"]
+DegreeLevel = Literal["none", "bachelor", "master", "phd"]
+Seniority = Literal["intern", "junior", "mid", "senior", "lead", "unknown"]
+MAX_LANGUAGES = 6
+# Version of the schema of the answer: requirements stored with another one are extracted again
+SCHEMA_VERSION = 3
+MAX_EVIDENCE_CHARS = 200
 
 # Fictitious ads, only to show the expected answer (never words of a real offer)
 EXAMPLES = """Example 1 (fictitious). Ad: "You hold a Master's degree in computer science or a related field.
@@ -147,11 +162,46 @@ Fields of each requirement:
 
 Never invent a requirement: every one comes from the words of its quote.
 
+Fields of the whole ad (once, next to the list):
+- role_class: the core work of the job against the roles of the search, in the <roles> tags. "targeted":
+  the core of the job is one of the target roles. "adjacent": the job shares a large part of its core
+  work with one of the listed roles (target or secondary), or is one of the secondary roles. "off_target":
+  the core work is in another domain than every listed role (one of the excluded roles, or another trade:
+  hardware, chip design, robotics, product design, sales...), even when the job uses a tool or a word of
+  a listed role. "unknown": no roles are given, or the text does not say what the job does. The core work
+  is what the person does most of the time (title and tasks), not the company, not a tool used in passing.
+- role_evidence: for "off_target", a short quote of the ad (at most 20 words, copied exactly) that shows
+  the core work; else an empty string.
+- degree: the LOWEST level of degree the ad accepts (level: "none", "bachelor", "master" or "phd") and
+  whether it is required (required: true). "Bachelor's or master's degree" is bachelor; "master's or PhD"
+  is master. "Preferred", "nice to have", "ideally", "or equivalent experience", "or equivalent" or an
+  alternative without a degree: required false. No degree asked: level "none", required false.
+- seniority: the level of the position from the title and the ad: "intern" (internship, trainee,
+  stage, Praktikum), "junior" (junior, entry level, graduate), "mid", "senior", "lead" (lead, principal,
+  staff, head of, manager of a team); "unknown" when neither states it. Years asked alone are not a level.
+- seniority_evidence: for "senior" or "lead", a short quote of the title or the ad (at most 20 words,
+  copied exactly) that states the level; else an empty string.
+- required_languages: the human languages the ad makes mandatory (required, fluent, "maîtrise",
+  "verhandlungssicher", "Voraussetzung"), as groups of alternatives of ISO 639-1 codes: one group per
+  mandatory need. "Fluent English and French" is [["en"], ["fr"]]; "fluency in one of English, French or
+  Spanish" is [["en", "fr", "es"]]. A language that is "a plus", an asset or optional is left out. Empty
+  list when none.
+- experience_vague: true when the ad requires several years of experience without stating a number
+  ("several years", "plusieurs années", "mehrjährige Erfahrung", "profil confirmé", "experienced",
+  "proven professional experience"); false otherwise. Plain "experience with X" without a duration is
+  false; a number of years stated anywhere is min_years of a requirement, not this.
+- experience_evidence: for experience_vague true, a short quote of the ad (at most 20 words, copied
+  exactly); else an empty string.
+
 {EXAMPLES}"""
 
 DRAFT_TASK = """List the requirements of the offer, one per line, as:
 kind ; category ; label ; options (a | b, or -) ; min_years (or -) ; level (or -) ; after_degree (yes or no) ;
 condition (or -) ; degree (or -) ; "exact quote"
+Then one last line for the whole ad, as:
+whole ad ; role_class ; "role evidence" ; lowest degree level ; degree required (yes or no) ; seniority ;
+"seniority evidence" ; required languages (groups: en | fr, de; or -) ; experience_vague (yes or no) ;
+"experience evidence"
 Nothing else."""
 
 FORMAT_TASK = """A first pass listed the requirements of the offer below, in the <draft> tags (it is
@@ -175,9 +225,154 @@ class Requirement(BaseModel):
     degree: Degree = Field(default="", description="For a degree condition, the lowest level accepted, else empty")
 
 
+def _every_field_required(schema: dict) -> None:
+    """The schema sent to the model asks for every field; a reply read in code may lack the facts of the
+    whole ad (requirements stored before them, a model that left them out): they are unknown then."""
+    schema["required"] = list(schema.get("properties", {}))
+
+
+class DegreeAsked(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_every_field_required)
+    level: DegreeLevel = Field(default="none", description="LOWEST degree the ad accepts: none, bachelor, master or phd")
+    required: bool = Field(default=False, description="True when the degree is required, not preferred nor 'or equivalent'")
+
+
 class Requirements(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_every_field_required)
     requirements: list[Requirement]
+    role_class: RoleClass = Field(default="unknown", description="The core work of the job against the roles of the search")
+    role_evidence: str = Field(default="", description="For off_target: a short exact quote of the core work, else empty")
+    degree: DegreeAsked = Field(default_factory=DegreeAsked, description="The lowest degree accepted, and whether required")
+    seniority: Seniority = Field(default="unknown", description="Level of the position, from the title and the ad")
+    seniority_evidence: str = Field(default="", description="For senior or lead: a short exact quote, else empty")
+    required_languages: list[list[str]] = Field(
+        default=[], description="Mandatory languages: groups of alternatives of ISO 639-1 codes, one per need")
+    experience_vague: bool = Field(default=False, description="Several years of experience required, no number")
+    experience_evidence: str = Field(default="", description="For experience_vague: a short exact quote, else empty")
+
+
+class AdFacts(BaseModel):
+    """The facts of the whole ad, checked in code (check_facts); every field unknown by default (requirements
+    stored before them: no effect on the label). An off-target role, a senior or lead level and vague years
+    keep their quote of the ad (evidence); without one found in the ad they are unknown."""
+    role_class: RoleClass = "unknown"
+    role_evidence: str = ""
+    degree: DegreeAsked = DegreeAsked()
+    seniority: Seniority = "unknown"
+    seniority_evidence: str = ""
+    required_languages: list[list[str]] = []        # groups of alternatives: one of each group is needed
+    experience_vague: bool = False
+    experience_evidence: str = ""
+
+
+FACT_FIELDS = ("role_class", "role_evidence", "degree", "seniority", "seniority_evidence", "required_languages",
+               "experience_vague", "experience_evidence")
+_LANGUAGE_CODE = re.compile(r"[a-z]{2}")
+# A value kept only with its quote of the ad: (field, value or None for True, field of its quote)
+EVIDENCE = (("role_class", "off_target", "role_evidence"), ("seniority", "senior", "seniority_evidence"),
+            ("seniority", "lead", "seniority_evidence"), ("experience_vague", True, "experience_evidence"))
+UNKNOWN = {"role_class": "unknown", "seniority": "unknown", "experience_vague": False}
+# The quote of vague years names a duration or a level of experience (EN, FR, DE, IT): "experience with
+# Docker" never counts as several years
+_VAGUE_YEARS = re.compile(r"\b(several|many|multiple|extensive|significant|substantial|solid|proven|experienced|"
+                          r"seasoned|years?|plusieurs|ann[ée]es|confirm[ée]e?s?|exp[ée]riment[ée]e?s?|chevronn[ée]e?s?|"
+                          r"mehrj[äa]hrige?\w*|langj[äa]hrige?\w*|jahre\w*|erfahrene?\w*|pluriennale|anni)\b",
+                          re.IGNORECASE)
+
+
+def _language_groups(value) -> list[list[str]] | None:
+    """Groups of ISO codes from a raw value: a list of groups, or a flat list of codes (schema version 2: one
+    group per language); None when it is not that."""
+    if not isinstance(value, list):
+        return None
+    groups = []
+    for group in value:
+        codes = [group] if isinstance(group, str) else group if isinstance(group, list) else None
+        if codes is None:
+            return None
+        codes = list(dict.fromkeys(str(code).strip().lower() for code in codes))
+        if not codes or not all(_LANGUAGE_CODE.fullmatch(code) for code in codes):
+            return None
+        if codes not in groups:
+            groups.append(codes[:MAX_LANGUAGES])
+    return groups[:MAX_LANGUAGES]
+
+
+MIN_EVIDENCE_WORDS = 4      # a quote compared word by word is at least this long (shorter: compared as before)
+
+
+def _evidence_words(text: str) -> str:
+    """The words of a text, for comparing a quote of evidence: compatibility forms, case, whitespace and
+    line breaks, quotation marks, dashes and ellipses do not count (only letters and digits are kept)."""
+    return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", text or "").casefold()))
+
+
+def evidence_in(quote: str, text: str) -> bool:
+    """True when the quote of evidence is in the text: as quote_in does, or, for a quote of at least
+    MIN_EVIDENCE_WORDS words, its words are a contiguous run of the words of the text (_evidence_words).
+    Never a quote whose words are not in the text, in that order and next to each other."""
+    if quote_in(quote, text):
+        return True
+    words = _evidence_words(quote)
+    return len(words.split()) >= MIN_EVIDENCE_WORDS and f" {words} " in f" {_evidence_words(text)} "
+
+
+def check_facts(raw, roles_given: bool = True, text: str | None = None) -> tuple[AdFacts, list[str]]:
+    """The facts of the whole ad from a raw reply (a dict, untrusted), each field checked alone: one that
+    breaks the schema is unknown (with a note). Languages: groups of lower-case ISO 639-1 codes. An
+    off-target role, a senior or lead level and vague years need their quote found in the text of the offer
+    (evidence_in; text: as the LLM read it; None: not checked), else they are unknown; the quote of vague
+    years must name a duration or a level of experience (_VAGUE_YEARS). Without roles in the settings the
+    class of the role is unknown."""
+    raw = raw if isinstance(raw, dict) else {}
+    found, notes = {}, []
+    for name in FACT_FIELDS:
+        if name not in raw:
+            continue
+        value = raw[name]
+        if name == "required_languages":
+            value = _language_groups(value)
+            if value is None:
+                notes.append(f"required_languages {str(raw[name])[:40]} not groups of ISO codes, left out")
+                continue
+        if name.endswith("_evidence"):
+            value = " ".join(str(value).split())[:MAX_EVIDENCE_CHARS]
+        try:
+            found[name] = AdFacts.model_validate({name: value}).model_dump()[name]
+        except ValidationError:
+            notes.append(f"{name} {str(value)[:40]} invalid, unknown")
+    for name, value, evidence in EVIDENCE:
+        if found.get(name) != value:
+            continue
+        quote = found.get(evidence, "")
+        vague_words = name != "experience_vague" or bool(_VAGUE_YEARS.search(quote))
+        if not quote or not vague_words or (text is not None and not evidence_in(quote, text)):
+            notes.append(f"{name} {value}: no quote of the ad as evidence, unknown")
+            found[name], found[evidence] = UNKNOWN[name], ""
+    facts = AdFacts.model_validate(found)
+    if not roles_given and facts.role_class != "unknown":
+        facts = facts.model_copy(update={"role_class": "unknown", "role_evidence": ""})
+    return facts, notes
+
+
+def role_names() -> dict[str, list[str]]:
+    """The names of the roles of criteria.toml ([roles]: target, secondary, excluded), sent with the ad
+    for role_class (names only, public words of the search)."""
+    roles = config.SETTINGS.roles
+    return {kind: [role.name for role in getattr(roles, kind)] for kind in ("target", "secondary", "excluded")}
+
+
+def roles_given() -> bool:
+    return any(role_names().values())
+
+
+def roles_prompt() -> str:
+    """The roles of the search, for role_class ("none given": role_class unknown)."""
+    names = role_names()
+    if not any(names.values()):
+        return "<roles>\nnone given\n</roles>"
+    lines = [f"{kind} roles: {'; '.join(found) if found else '-'}" for kind, found in names.items()]
+    return "<roles>\n" + "\n".join(lines) + "\n</roles>"
 
 
 MISSED_TASK = """A first pass extracted the requirements listed in the <extracted> tags (untrusted
@@ -187,10 +382,11 @@ other words. An empty list when nothing is missing."""
 
 
 def prompt_id() -> str:
-    """Fingerprint of the instructions, the schema and the techniques in use: stored requirements
-    given by other ones are extracted again."""
+    """Fingerprint of the version of the schema, the instructions, the schema, the techniques in use and the
+    names of the roles: stored requirements given by other ones are extracted again."""
     techniques = [config.REQUIREMENTS_FOCUS, config.REQUIREMENTS_MISSED_PASS, config.REQUIREMENTS_UNION]
-    parts = [RULES, DRAFT_TASK, FORMAT_TASK, MISSED_TASK, Requirements.model_json_schema(), techniques]
+    parts = [SCHEMA_VERSION, RULES, DRAFT_TASK, FORMAT_TASK, MISSED_TASK, Requirements.model_json_schema(), techniques,
+             role_names()]
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -207,6 +403,8 @@ class Extraction(BaseModel):
     notes: list[str] = []               # fields corrected by the checks (requirement kept)
     raw: list = []                      # raw items of the LLM (untrusted), as stored
     reused: bool = False                # read from the database, not extracted again
+    facts: AdFacts | None = None        # the facts of the whole ad, checked (None: not given, stored before them)
+    raw_facts: dict | None = None       # as given by the LLM (untrusted), as stored
 
 
 # Focus (config.REQUIREMENTS_FOCUS): the part of the ad that states the requirements, found by its
@@ -230,6 +428,10 @@ MAX_HEADING_CHARS = 60
 MAX_HEADING_WORDS = 6
 MIN_FOCUS_CHARS = 600           # a shorter part: the whole ad
 MIN_FOCUS_REQUIREMENTS = 5      # fewer requirements from the part: extracted again on the whole ad
+# The end of the text before the requirements part (the tasks of the job, most often), kept with the part: the
+# class of the role is judged on the core work of the job, which the requirements alone do not say
+MAX_JOB_CHARS = 1500
+JOB_INTRO = "The job (the section of the ad before its requirements part):"
 # Conditions often stated outside the requirements part: these lines of the ad are kept too
 # A short line that starts with a first-person possessive ("My profile", "Mon profil", "Mein Profil")
 # names the account of the visitor (a navigation control), never a section of the ad
@@ -255,9 +457,28 @@ def is_heading(line: str, words: tuple[str, ...]) -> bool:
     return any(text.startswith(w) or f" {w}" in f" {text}" for w in words)
 
 
+def _section_title(line: str) -> bool:
+    """A line shaped like a section title: short, a few words, not a sentence (no final period)."""
+    text = " ".join(line.strip().strip("#•-: ").split())
+    return bool(text) and len(text) <= MAX_HEADING_CHARS and len(text.split()) <= MAX_HEADING_WORDS \
+        and not line.strip().endswith((".", "*", ","))
+
+
+def _job_section(lines: list[str]) -> str:
+    """The last section before the requirements part (from its title: the tasks of the job, most often), at
+    most its last MAX_JOB_CHARS; "" without a section title there, or when that section presents the company or
+    its offer (_END_HEADINGS: "About us", "What we offer")."""
+    start = next((i for i in range(len(lines) - 1, -1, -1) if _section_title(lines[i])
+                  and "\n".join(lines[i + 1:]).strip()), None)
+    if start is None or is_heading(lines[start], _END_HEADINGS):
+        return ""
+    return "\n".join(lines[start:]).strip()[-MAX_JOB_CHARS:]
+
+
 def focus(ad: str) -> tuple[str, str]:
     """(text sent, note): the requirements part of the ad, from its first heading (an optional
-    "nice to have" heading never starts it) to the next heading of what the company offers, and the
+    "nice to have" heading never starts it) to the next heading of what the company offers, the end of
+    the text before it (at most MAX_JOB_CHARS: the tasks of the job, for the class of the role), and the
     lines elsewhere that state a condition (work permit, nationality, driving licence); the whole
     ad when no heading is found or the part is shorter than MIN_FOCUS_CHARS."""
     lines = ad.splitlines()
@@ -272,6 +493,10 @@ def focus(ad: str) -> tuple[str, str]:
     conditions = [line.strip() for i, line in enumerate(lines)
                   if not start <= i < end and _CONDITION_WORDS.search(line)]
     note = f"focus: {len(part)} of {len(ad)} characters, from {lines[start].strip()!r}"
+    job = _job_section(lines[:start])
+    if job:
+        part = f"{JOB_INTRO}\n{job}\n\nRequirements part:\n{part}"
+        note += f", with {len(job)} characters of the job before it"
     if conditions:
         part += "\n\nOther lines of the ad about conditions:\n" + "\n".join(conditions)
         note += f", and {len(conditions)} line(s) about conditions"
@@ -285,23 +510,36 @@ def _offer_prompt(offer: OfferInput, log: Callable[[str], None] = lambda line: N
         log(note)
         if part != ad:
             shown = offer.model_copy(update={"ad": part})
-            return (f"<offer>\n{checked_text(shown)}\n(Only the requirements part of the ad is given.)\n</offer>")
+            given = "the job and the requirements part" if part.startswith(JOB_INTRO) else "the requirements part"
+            return f"{roles_prompt()}\n<offer>\n{checked_text(shown)}\n(Only {given} of the ad is given.)\n</offer>"
     note = "" if complete else "\n(The ad is cut here.)"
-    return f"<offer>\n{checked_text(offer)}{note}\n</offer>"
+    return f"{roles_prompt()}\n<offer>\n{checked_text(offer)}{note}\n</offer>"
 
 
-def _raw_items(reply) -> list | None:
-    """The items of a structured reply (a Requirements, or its JSON text from a local model), or None
-    when it is not a list of requirements."""
+def _reply_dict(reply) -> dict | None:
+    """A structured reply (a Requirements, or its JSON text from a local model) as a dict, else None."""
     if isinstance(reply, BaseModel):
-        reply = reply.model_dump()
-    elif isinstance(reply, str):
+        return reply.model_dump()
+    if isinstance(reply, str):
         try:
             reply = json.loads(reply)
         except ValueError:
             return None
-    items = reply.get("requirements") if isinstance(reply, dict) else None
+    return reply if isinstance(reply, dict) else None
+
+
+def _raw_items(reply) -> list | None:
+    """The items of a structured reply, or None when it is not a list of requirements."""
+    found = _reply_dict(reply)
+    items = found.get("requirements") if found is not None else None
     return items if isinstance(items, list) else None
+
+
+def _raw_facts(reply) -> dict | None:
+    """The facts of the whole ad in a structured reply (raw, checked by check_facts), None when it has none."""
+    found = _reply_dict(reply) or {}
+    facts = {name: found[name] for name in FACT_FIELDS if name in found}
+    return facts or None
 
 
 def _label(label: str, quote: str) -> str:
@@ -372,11 +610,13 @@ def check_requirements(items: list, text: str) -> tuple[list[Requirement], list[
     return kept, dropped, notes
 
 
-def _checked(items: list | None, model: str, text: str, reused: bool = False) -> Extraction:
+def _checked(items: list | None, model: str, text: str, reused: bool = False, raw_facts: dict | None = None) -> Extraction:
     if items is None:
         return Extraction(requirements=[], dropped=[], model=model, failure="invalid answer")
     kept, dropped, notes = check_requirements(items, text)
-    return Extraction(requirements=kept, dropped=dropped, notes=notes, model=model, raw=items, reused=reused)
+    facts, fact_notes = check_facts(raw_facts, roles_given(), text) if raw_facts is not None else (None, [])
+    return Extraction(requirements=kept, dropped=dropped, notes=notes + fact_notes, model=model, raw=items,
+                      reused=reused, facts=facts, raw_facts=raw_facts)
 
 
 def _local_models(chain: list) -> list[tuple[str, str, bool]]:
@@ -432,8 +672,9 @@ def merge(base: list, extra: list) -> list:
     return merged
 
 
-def _ask_cloud(messages: list, models: tuple, log: Callable[[str], None]) -> tuple[list, str] | None:
-    """(raw items, model) of one pass on the cloud models given, or None when every one failed."""
+def _ask_cloud(messages: list, models: tuple, log: Callable[[str], None]) -> tuple[list, str, dict | None] | None:
+    """(raw items, model, raw facts of the whole ad) of one pass on the cloud models given, or None when every
+    one failed."""
     before = model_calls()
     try:
         with attempts_logged(log):
@@ -443,7 +684,7 @@ def _ask_cloud(messages: list, models: tuple, log: Callable[[str], None]) -> tup
         return None
     items = _raw_items(reply)
     model = next((name for name in calls_since(before) if " " not in name), "")
-    return (items, model) if items is not None else None
+    return (items, model, _raw_facts(reply)) if items is not None else None
 
 
 def _extracted_lines(items: list) -> str:
@@ -472,10 +713,10 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
             if found < MIN_FOCUS_REQUIREMENTS:
                 log(f"focus gave {found} requirements: whole ad")
                 again = _ask_cloud([("system", RULES), ("user", whole_prompt)], cloud, log)
-                if again is not None:
-                    first, offer_prompt = (merge(again[0], first[0]), again[1]), whole_prompt
+                if again is not None:       # the facts of the whole ad from the whole ad
+                    first, offer_prompt = (merge(again[0], first[0]), again[1], again[2]), whole_prompt
         if first is not None:
-            items, model = first
+            items, model, raw_facts = first     # the facts of the first model; the passes after add items only
             models = [model]
             names = [f"{p}:{m}" for p, m in cloud]
             if config.REQUIREMENTS_UNION and model in names and names.index(model) + 1 < len(names):
@@ -490,7 +731,7 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
                 if missed is not None:
                     log(f"missed items pass: {len(missed[0])} more")
                     items = merge(items, missed[0])
-            return _checked(items, "+".join(dict.fromkeys(models)), text)
+            return _checked(items, "+".join(dict.fromkeys(models)), text, raw_facts=raw_facts)
         log("every cloud model failed: local model")
     if not _local_models(chain):
         return Extraction(requirements=[], dropped=[], failure="error (every model failed)")
@@ -499,7 +740,7 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
         reply, model = _ask_local(offer_prompt, log, chain)
     except LocalCallFailed as failure:
         return Extraction(requirements=[], dropped=[], failure=failure.reason)
-    items = _raw_items(reply)
+    items, raw_facts = _raw_items(reply), _raw_facts(reply)
     whole_prompt = _offer_prompt(offer, whole=True)
     if items is not None and whole_prompt != offer_prompt:          # the same fallback as the cloud path
         found = len(check_requirements(items, text)[0])
@@ -511,8 +752,9 @@ def extract_requirements(offer: OfferInput, log: Callable[[str], None] | None = 
                 log(f"whole ad failed ({failure.reason}): the requirements of the part kept")
             else:
                 more = _raw_items(again)
-                items = merge(more, items) if more is not None else items
-    return _checked(items, model, text)
+                if more is not None:
+                    items, raw_facts = merge(more, items), _raw_facts(again) or raw_facts
+    return _checked(items, model, text, raw_facts=raw_facts)
 
 
 def stored_requirements(offer: dict) -> list[Requirement] | None:
@@ -534,8 +776,20 @@ def requirements_of(offer: dict, refresh: bool = False, log: Callable[[str], Non
     stored = offer.get("ad_requirements")
     if not refresh and stored is not None and offer.get("ad_requirements_prompt") == prompt_id():
         return _checked(stored if isinstance(stored, list) else None, offer.get("ad_requirements_model") or "",
-                        checked_text(query), reused=True)
+                        checked_text(query), reused=True, raw_facts=offer.get("ad_facts"))
     extraction = extract_requirements(query, log)
     if not extraction.failure:
-        storage.save_requirements(offer["company"], offer["key"], extraction.raw, extraction.model, prompt_id())
+        storage.save_requirements(offer["company"], offer["key"], extraction.raw, extraction.model, prompt_id(),
+                                  extraction.raw_facts)
     return extraction
+
+
+def stored_facts(offer: dict) -> AdFacts | None:
+    """The facts of the whole ad of a stored offer, checked again (no LLM call); None when not stored
+    (requirements extracted before them: no effect on the label)."""
+    raw = offer.get("ad_facts")
+    if not isinstance(raw, dict):
+        return None
+    query = OfferInput(company=offer["company"], title=offer["title"], location=offer.get("location") or "",
+                       ad=offer.get("description") or "")
+    return check_facts(raw, roles_given(), checked_text(query))[0]

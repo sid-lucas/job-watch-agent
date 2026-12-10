@@ -4,6 +4,8 @@ The offers come from offers.db (public data); the match percent and what the use
 (its status: new, seen, dismissed: shown "Hidden") from data/personal/matching.db, read and written by
 matching/store.py, which checks MATCH_CHAIN first: the app shows personal data locally only.
 """
+import re
+
 from pydantic import BaseModel
 
 from job_watch import config
@@ -217,8 +219,9 @@ def local_words(model: str) -> str:
 
 def why_lines(found: "Preview") -> list[str]:
     """Why this label and this percent, in plain words, built from the stored parts (no LLM): what blocks
-    first (Not eligible, Check), then how the percent is made, then a gap of years that caps it. Empty when
-    not matched."""
+    first (Not eligible, Check: "PhD required", "Senior role", "Off-target role"), then how the percent is made,
+    then what caps it at Long shot (2 years required, a soft blocker: "German required (long shot)"). Empty
+    when not matched."""
     if found.match is None:
         return []
     parts, lines = found.parts, []
@@ -238,11 +241,20 @@ def why_lines(found: "Preview") -> list[str]:
         shown.append(f"{counts['covered']} of {sum(counts.values())} covered")
         shown += [f"{counts[verdict]} {verdict}" for verdict in ("partial", "unknown") if counts[verdict]]
     requirements = f"requirements {parts.get('coverage', 0):.0f}%" + (f" ({', '.join(shown)})" if shown else "")
-    role = [f"role {parts.get('role', 'unknown')}", *(f"+{word}" for word in parts.get("positive", [])),
+    role = [f"role {parts.get('role', 'unknown').replace('_', '-')}", *(f"+{word}" for word in parts.get("positive", [])),
             *(f"-{word}" for word in parts.get("negative", []))]
     lines.append(f"{found.match:.0f}% = {requirements} + role fit {parts.get('role_fit', 0):.0f}% ({', '.join(role)}).")
-    lines += [f"Years: {unquoted(reason)}." for reason in parts.get("capped", [])]
+    lines += [f"{unquoted(reason)}." for reason in parts.get("capped", [])]
     return lines
+
+
+_YEARS_REASON = re.compile(r"^(?:\d+(?:\.\d+)? years? required|Several years required)\b")
+
+
+def years_reason(reason: str) -> bool:
+    """A reason of years asked (eligibility.py: "3 years required", "Several years required"), not a soft
+    blocker of the whole ad ("German required")."""
+    return bool(_YEARS_REASON.match(reason))
 
 
 def part_lines(found: "Preview") -> list[str]:
@@ -254,16 +266,15 @@ def part_lines(found: "Preview") -> list[str]:
     parts, lines = found.parts, []
     if parts:
         lines.append(f"Requirements {parts.get('coverage', 0):.0f}% · weight {config.MATCH_COVERAGE_WEIGHT:g}")
-        lines.append(f"Role fit {parts.get('role_fit', 0):.0f}% (role {parts.get('role', 'unknown')})"
+        lines.append(f"Role fit {parts.get('role_fit', 0):.0f}% (role {parts.get('role', 'unknown').replace('_', '-')})"
                      f" · weight {config.MATCH_ROLE_WEIGHT:g}")
         signals = [*(f"+ {word}" for word in parts.get("positive", [])),
                    *(f"- {word}" for word in parts.get("negative", []))]
         lines.append(f"Signals {', '.join(signals)}" if signals else "Signals none found")
         capped = parts.get("capped", [])
-        lines += [f"Years {reason}" for reason in capped]
-        if not capped and not any("years asked" in reason for reason in [*found.excluded, *found.blocking]):
-            ok = config.MATCH_YEARS_GAP_OK
-            lines.append(f"Years no gap above {ok:g} year{'' if ok == 1 else 's'}")
+        lines += [f"{'Years' if years_reason(reason) else 'Capped'} {reason}" for reason in capped]
+        if not any(years_reason(reason) for reason in [*capped, *found.excluded, *found.blocking]):
+            lines.append("Years none asked above the profile that count")
     else:
         lines.append("Parts not stored (job-watch match --rescore)")
     if found.musts is not None:

@@ -50,10 +50,22 @@ unknown_max = 0.25
 # The match percent: the requirements covered and the fit of the role ([signals] of criteria.toml), weighted
 coverage_weight = 0.5
 role_weight = 0.5
-# Years of experience asked above the profile: a gap up to years_gap_ok counts for nothing; from
-# years_gap_not_eligible the offer is Not eligible; in between, at most Long shot
-years_gap_ok = 1
-years_gap_not_eligible = 3
+# Years of experience asked when the profile has fewer: from years_asked_not_eligible the offer is Not
+# eligible; from years_asked_long_shot at most Long shot; below, nothing
+years_asked_not_eligible = 3
+years_asked_long_shot = 2
+# The fit of the role starts from the class of the role ([roles] of criteria.toml); off-target: Not eligible
+role_fit_targeted = 80
+role_fit_adjacent = 50
+role_fit_unknown = 50
+# The level of the position that is Not eligible ("intern", "junior", "mid", "senior", "lead")
+excluded_seniority = ["senior", "lead"]
+# A soft blocker (a degree required above the profile, a required language the profile does not list): at most
+# Long shot; Not eligible with a second one, with years_asked_long_shot or more years asked above the profile,
+# or under long_shot_min
+long_shot_min = 40
+# Several years of experience required without a number ("several years", "experienced"): as many years asked
+vague_years = 3
 
 # Cover letter: its language (supported: "fr"), and the tools it may only name when its sources name them
 # (tech_terms, and every word shaped like a tool name: PyTorch, AWS, S3), except term_exceptions

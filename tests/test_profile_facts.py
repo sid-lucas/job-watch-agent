@@ -15,7 +15,7 @@ def test_the_example_gives_every_fact():
     assert problems == [] and missing_facts(facts) == []
     assert facts == Facts(total_years=2, years_after_degree=1, degree="bachelor", degree_year=2025,
                           work_permit="nationalité suisse", nationalities=["suisse"], student=False,
-                          driving_licences=["B"])
+                          driving_licences=["B"], languages=["fr", "en", "de"])
     assert total_years(PROFILE) == 2
 
 

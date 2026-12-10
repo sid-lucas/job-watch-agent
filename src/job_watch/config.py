@@ -164,18 +164,29 @@ MATCH_UNTAGGED_CATEGORIES = ("skill", "tool")
 MATCH_APPLY_MIN = USER.match_labels.apply_min
 MATCH_UNKNOWN_MAX = USER.match_labels.unknown_max
 # The match percent: the coverage of the requirements (the score above) and the fit of the role, weighted
-# (settings.toml, [match_labels]). The fit of the role: ROLE_FIT of its role (always "unknown" until the
-# extraction names it), plus SIGNAL_POINTS per signal of criteria.toml found in the ad (whole words), each
-# kind at most SIGNAL_MAX_POINTS, kept from 0 to 100
+# (settings.toml, [match_labels]). The fit of the role: ROLE_FIT of the class of its role (role_class of the
+# extraction: targeted, adjacent, unknown; off_target is Not eligible), plus SIGNAL_POINTS per signal of
+# criteria.toml found (whole words): a positive one in the title or the ad, a negative one in the title only;
+# each kind at most SIGNAL_MAX_POINTS, kept from 0 to 100
 MATCH_COVERAGE_WEIGHT = USER.match_labels.coverage_weight
 MATCH_ROLE_WEIGHT = USER.match_labels.role_weight
-ROLE_FIT = {"target": 100, "secondary": 60, "unknown": 50}
+ROLE_FIT = {"targeted": USER.match_labels.role_fit_targeted, "adjacent": USER.match_labels.role_fit_adjacent,
+            "unknown": USER.match_labels.role_fit_unknown}
 SIGNAL_POINTS = {"positive": 10, "negative": -15}
 SIGNAL_MAX_POINTS = {"positive": 20, "negative": -30}
-# Years of experience asked above the profile (matching/eligibility.py): a gap up to MATCH_YEARS_GAP_OK counts
-# for nothing; from MATCH_YEARS_GAP_NOT_ELIGIBLE the offer is Not eligible; in between, at most Long shot
-MATCH_YEARS_GAP_OK = USER.match_labels.years_gap_ok
-MATCH_YEARS_GAP_NOT_ELIGIBLE = USER.match_labels.years_gap_not_eligible
+# Years of experience asked when the profile has fewer (matching/eligibility.py): from
+# MATCH_YEARS_ASKED_NOT_ELIGIBLE asked the offer is Not eligible; from MATCH_YEARS_ASKED_LONG_SHOT at most Long
+# shot; below, nothing
+MATCH_YEARS_ASKED_NOT_ELIGIBLE = USER.match_labels.years_asked_not_eligible
+MATCH_YEARS_ASKED_LONG_SHOT = USER.match_labels.years_asked_long_shot
+# The level of the position (seniority of the extraction) that is Not eligible
+MATCH_EXCLUDED_SENIORITY = tuple(USER.match_labels.excluded_seniority)
+# A soft blocker (a degree above the profile, a required language the profile does not list): at most Long
+# shot; Not eligible with a second one, with MATCH_YEARS_ASKED_LONG_SHOT or more years asked above the profile,
+# or under MATCH_LONG_SHOT_MIN (matching/eligibility.py)
+MATCH_LONG_SHOT_MIN = USER.match_labels.long_shot_min
+# Several years of experience required without a number (experience_vague of the extraction): as many years asked
+MATCH_VAGUE_YEARS = USER.match_labels.vague_years
 
 # Application documents (step 3): personal data, local models only (MATCH_CHAIN). The model chooses
 # items of the catalog by id, the code inserts their exact text into the Typst template.

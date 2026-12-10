@@ -49,10 +49,12 @@ def waiting_offers() -> tuple[list[dict], int]:
 
 def redo_checker() -> Callable[[dict], bool]:
     """A test of whether the stored match of an offer must be done again: its stored requirements or the
-    profile are no longer the ones its answers were given on (compare.unusable). The profile and the
-    stored matches are read once here (no call); without a readable profile nothing is marked."""
+    profile are no longer the ones its answers were given on (compare.unusable), or its requirements were
+    extracted by other instructions or another version of the schema (requirements.prompt_id: extracted
+    again by the match). The profile and the stored matches are read once here (no call); without a
+    readable profile nothing is marked."""
     from job_watch.matching.compare import unusable
-    from job_watch.matching.requirements import stored_requirements
+    from job_watch.matching.requirements import prompt_id, stored_requirements
     from job_watch.matching.store import all_stored
     try:
         profile = read_profile()
@@ -65,7 +67,10 @@ def redo_checker() -> Callable[[dict], bool]:
         if match is None or match["score"] is None:
             return False
         requirements = stored_requirements(offer)
-        return bool(requirements) and bool(unusable(match, requirements, profile))
+        if not requirements:
+            return False
+        return offer.get("ad_requirements_prompt") != current or bool(unusable(match, requirements, profile))
+    current = prompt_id()
     return to_redo
 
 
@@ -99,7 +104,7 @@ def match_one(offer: dict, profile: str | None, refresh: bool = False,
     if run.status != "requirements_only" or profile is None:
         return run
     start = time.monotonic()
-    matching = match_offer(offer, extraction.requirements, profile, refresh=refresh, log=log)
+    matching = match_offer(offer, extraction.requirements, profile, refresh=refresh, log=log, facts=extraction.facts)
     return run.model_copy(update={"status": "comparison_failed" if matching.failure else "matched",
                                   "matching": matching, "match_seconds": time.monotonic() - start})
 

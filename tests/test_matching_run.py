@@ -192,3 +192,19 @@ def test_a_run_that_fails_says_only_the_type_of_an_unexpected_error(tmp_path, mo
     text = report.log_path().read_text(encoding="utf-8")
     assert "match failed: SystemExit: No profile: run job-watch init" in text
     assert "match failed: ValueError\n" in text and "a line of the profile" not in text
+
+
+def test_a_match_on_requirements_of_an_older_schema_is_to_redo_and_extracted_again(two_offers):
+    from job_watch.matching import requirements as req
+    from job_watch.matching.profile import read_profile
+    from job_watch.matching.run import match_offers, offers_to_redo, redo_checker
+    offers = storage.kept_offers()
+    match_offers(offers[:1], read_profile())                            # requirements and match stored, current
+    stored = storage.offer_by_id(1)
+    assert stored["ad_requirements_prompt"] == req.prompt_id() and not redo_checker()(stored)
+    storage.save_requirements("Bank", "a", stored["ad_requirements"], "g", "schema 1")    # an older extraction
+    old = storage.offer_by_id(1)
+    assert redo_checker()(old) and [o["key"] for o in offers_to_redo()] == ["a"]
+    runs = match_offers([old], read_profile())                         # the next match run
+    assert not runs[0].extraction.reused                               # extracted again (Gemini chain)
+    assert storage.offer_by_id(1)["ad_requirements_prompt"] == req.prompt_id() and not offers_to_redo()
