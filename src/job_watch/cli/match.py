@@ -12,18 +12,25 @@ skip or a failure) and the counts at the end (matching/run.py): never a line of 
     job-watch match --requirements-only --top 3   # requirements only
     job-watch match --offer-id 42 --refresh
     job-watch match --rescore [--dry-run]         # scores again from the stored answers, no LLM
+    job-watch match --facts-only                  # the facts of the whole ad again (roles...), then --rescore
+
+--facts-only: for each matched offer whose extraction is not the current one (a new [roles], new rules of the
+facts), one call that gives the facts of the whole ad only (role class, level, degree, languages, vague years);
+its requirements and its comparison are kept, its fingerprint is updated. Cloud models only (free Gemini
+first, Kie within its daily budget): it stops when none is left, and the next run resumes.
 """
 import argparse
 from collections import Counter
 from pathlib import Path
 
-from job_watch import checks, config, report, stopping
+from job_watch import checks, config, llm, report, stopping
 from job_watch.llm import llm_chain
 from job_watch.matching.compare import Matched, Matching, rescore_all
 from job_watch.matching.labels import label
 from job_watch.matching.profile import read_profile
 from job_watch.matching.requirements import Requirement
-from job_watch.matching.run import OfferRun, journal_end, journal_offer, journal_start, match_offers
+from job_watch.matching.run import (OfferRun, facts_all, facts_end_line, facts_offers, journal_end, journal_offer,
+                                    journal_start, match_offers)
 from job_watch.offers import storage
 
 
@@ -81,6 +88,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--rescore", action="store_true",
                         help="judge the stored answers again with the current rules and settings, no LLM call")
     parser.add_argument("--dry-run", action="store_true", help="with --rescore: report only, nothing written")
+    parser.add_argument("--facts-only", action="store_true",
+                        help="extract the facts of the whole ad again for the matched offers (one cloud call each), "
+                             "keep their requirements and comparison; then --rescore")
     parser.add_argument("--db", type=Path, help=f"database file (default: {config.DB_PATH})")
     args = parser.parse_args(argv)
     if args.top < 1:
@@ -89,6 +99,11 @@ def main(argv: list[str] | None = None) -> None:
         config.DB_PATH = args.db
     if args.dry_run and not args.rescore:
         parser.error("--dry-run goes with --rescore")
+    if args.facts_only and (args.rescore or args.requirements_only or args.refresh or args.offer_id is not None):
+        parser.error("--facts-only goes alone")
+    if args.facts_only:
+        facts_only(argv)
+        return
     if args.rescore:
         rescored = rescore_all(read_profile(), write=not args.dry_run)
         print(f"{rescored.rescored} matches judged again{' (dry run, nothing written)' if args.dry_run else ''}, "
@@ -141,6 +156,35 @@ def main(argv: list[str] | None = None) -> None:
               + ("the offer in progress is matched again on the next run (its requirements are kept once read)."
                  if len(runs) < len(offers) else "nothing was left to do."))
         raise SystemExit(130)
+
+
+def facts_only(argv: list[str] | None) -> None:
+    """job-watch match --facts-only: the facts of the matched offers extracted again, then the counts."""
+    offers = facts_offers()
+    print(f"{len(offers)} matched offer(s) with facts to extract again; models: "
+          f"{', '.join(m for p, m in llm_chain(config.REQUIREMENTS_CHAIN) if p not in config.LOCAL_PROVIDERS)}")
+    log = lambda line: print(f"      {line}", flush=True)     # noqa: E731
+
+    def on_done(offer: dict, found, seconds: float) -> None:
+        what = (f"failed ({found.failure})" if found.failure else
+                f"role {found.facts.role_class}, level {found.facts.seniority} | {found.model}")
+        print(f"#{offer['id']}  {offer['title']} @ {offer['company']}: {what}, {seconds:.0f}s", flush=True)
+    before = journal_start(f"job-watch match {' '.join(argv or [])}".rstrip(), len(offers), compare=False)
+    try:
+        with stopping.ctrl_c(), report.unjournaled():
+            result = facts_all(offers, log, on_done)
+    except (Exception, SystemExit) as error:
+        report.note(f"facts failed: {type(error).__name__}")
+        raise
+    line = facts_end_line(result)
+    report.note(line)
+    report.note(llm.calls_line(before))
+    if result.stopped:
+        report.note(f"stopped: {result.stopped}")
+    print(f"\n{line}")
+    if result.stopped:
+        print(f"Stopped: {result.stopped}. Run it again later: the offers done are kept, the others follow.")
+    print("Then: job-watch match --rescore")
 
 
 def show_requirements(run: OfferRun, every_one: bool) -> None:

@@ -202,6 +202,30 @@ def save_requirements(company: str, key: str, items: list, model: str, prompt_id
         conn.close()
 
 
+def save_facts(company: str, key: str, facts: dict, prompt_id: str) -> None:
+    """Store the facts of the whole ad of one offer alone (raw, checked again when read) with the fingerprint
+    of the instructions: its stored requirements and their model are kept (job-watch match --facts-only)."""
+    conn = connect()
+    try:
+        conn.execute("UPDATE offers SET ad_facts = ?, ad_requirements_prompt = ? WHERE company = ? AND key = ?",
+                     (json.dumps(facts, ensure_ascii=False), prompt_id, company, key))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def mark_current(company: str, key: str, prompt_id: str) -> None:
+    """Give one offer the fingerprint of the current instructions, nothing else changed (evals/redo_causes.py:
+    requirements extracted by the current rules, with other role names)."""
+    conn = connect()
+    try:
+        conn.execute("UPDATE offers SET ad_requirements_prompt = ? WHERE company = ? AND key = ?",
+                     (prompt_id, company, key))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def offer_by_key(company: str, key: str) -> dict | None:
     """One stored offer by its primary key, read only; None when not found."""
     conn = _read_only()

@@ -428,7 +428,8 @@ def test_only_the_matching_package_opens_matching_db_and_reads_the_profile():
         if relative.startswith(("job_watch/matching/", "job_watch/application/")) or relative == "job_watch/config.py":
             continue
         if relative in ("evals/check_verdicts.py",      # the verdicts of the user: judged again, no model at all
-                        "evals/check_audit.py"):        # an audit of the user: the results read, no model at all
+                        "evals/check_audit.py",         # an audit of the user: the results read, no model at all
+                        "evals/redo_causes.py"):        # why matches are ↻: counts only, no model at all
             assert not any(i.startswith("job_watch.llm") for i in _imports(path)), relative
             continue
         assert not any(name in text for name in personal), relative

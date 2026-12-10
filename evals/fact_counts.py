@@ -1,6 +1,7 @@
 """Counts of the facts of the whole ad in offers.db: for role_class and seniority, the values Gemini gave
 (raw, as stored) next to the values kept after the checks of the code (requirements.check_facts: the
-quote of evidence found in the ad, the roles of criteria.toml given), as --rescore reads them.
+quote of evidence found in the ad, the roles of criteria.toml given), as --rescore reads them. First, how
+many roles of each kind [roles] of criteria.toml gives (none: every role class is kept as unknown).
 
 No LLM call, the database opened read only. Prints counts only, never a quote nor a text of an ad.
 
@@ -12,7 +13,7 @@ from collections import Counter
 from typing import get_args
 
 from job_watch import config
-from job_watch.matching.requirements import AdFacts, stored_facts
+from job_watch.matching.requirements import AdFacts, role_names, stored_facts
 
 FIELDS = ("role_class", "seniority")
 # The values of the schema; any other raw value is counted as "(other)", never printed
@@ -55,6 +56,10 @@ def main() -> None:
     if not config.DB_PATH.exists():
         raise SystemExit(f"No offers database: {config.DB_PATH}")
     offers = rows(config.DB_PATH)
+    roles = {kind: len(names) for kind, names in role_names().items()}
+    print("roles in criteria.toml: " + ", ".join(f"{kind} {count}" for kind, count in roles.items()))
+    if not any(roles.values()):
+        print("no [roles] given: role_class is unknown for every offer (requirements.check_facts)")
     print(f"{len(offers)} offers with requirements")
     for name, (raw, kept) in counts(offers).items():
         print(f"\n{name:<18} {'raw':>6} {'kept':>6}")

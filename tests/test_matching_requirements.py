@@ -650,3 +650,22 @@ def test_a_quote_of_evidence_is_found_whatever_its_whitespace_quotes_dashes_and_
                   "industrial robots!"):                                # under 4 words: compared as before
         assert kept(quote) == "unknown", quote
     assert req.evidence_in("from prototype to production", text) and not req.evidence_in("to production lines", text)
+
+
+def stored_offer(facts, ad="SOC Analyst\nYou will monitor alerts. You will design RF chips for satellites."):
+    return {"company": "Acme", "key": "k", "title": "SOC Analyst", "location": "", "description": ad,
+            "ad_facts": facts}
+
+
+def test_a_stored_role_class_survives_a_rescore_with_roles_configured(roles):
+    assert req.stored_facts(stored_offer({"role_class": "targeted"})).role_class == "targeted"     # no quote needed
+    assert req.stored_facts(stored_offer({"role_class": "adjacent"})).role_class == "adjacent"
+    off = {"role_class": "off_target", "role_evidence": "design RF chips for satellites"}
+    assert req.stored_facts(stored_offer(off)).role_class == "off_target"
+    assert req.stored_facts(stored_offer({"role_class": "off_target"})).role_class == "unknown"     # no quote
+
+
+def test_without_roles_configured_a_stored_role_class_is_unknown(monkeypatch):
+    from job_watch.offers.criteria import Roles
+    monkeypatch.setattr(config.SETTINGS, "roles", Roles())
+    assert req.stored_facts(stored_offer({"role_class": "targeted"})).role_class == "unknown"

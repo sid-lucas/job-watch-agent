@@ -23,3 +23,18 @@ def test_raw_and_kept_values_are_counted_and_unexpected_values_are_never_shown(m
     assert raw == {"off_target": 2, "(other)": 1, "(not extracted)": 1}
     assert kept == {"off_target": 1, "unknown": 2, "(not extracted)": 1}
     assert found["seniority"][0] == {"(missing)": 2, "(other)": 1, "(not extracted)": 1}
+
+
+def test_the_roles_given_are_printed_as_counts_and_none_is_said(monkeypatch, tmp_path, capsys):
+    db = tmp_path / "offers.db"
+    db.touch()
+    monkeypatch.setattr(config, "DB_PATH", db)
+    monkeypatch.setattr(fact_counts, "rows", lambda path: [])
+    monkeypatch.setattr(config.SETTINGS, "roles", Roles())
+    fact_counts.main()
+    out = capsys.readouterr().out
+    assert "roles in criteria.toml: target 0, secondary 0, excluded 0" in out and "no [roles] given" in out
+    monkeypatch.setattr(config.SETTINGS, "roles", Roles.model_validate({"target": [{"name": "SOC Analyst"}]}))
+    fact_counts.main()
+    out = capsys.readouterr().out
+    assert "target 1, secondary 0" in out and "no [roles]" not in out and "SOC Analyst" not in out

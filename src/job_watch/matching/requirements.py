@@ -32,7 +32,7 @@ import time
 import unicodedata
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from job_watch import config
 from job_watch.list_agent.tools import _untrusted
@@ -251,6 +251,13 @@ class Requirements(BaseModel):
     experience_evidence: str = Field(default="", description="For experience_vague: a short exact quote, else empty")
 
 
+# The facts of the whole ad alone (job-watch match --facts-only): the fields of Requirements but its list
+AdFactsAnswer = create_model("AdFactsAnswer", __config__=ConfigDict(extra="forbid",
+                                                                    json_schema_extra=_every_field_required),
+                             **{name: (field.annotation, field) for name, field in Requirements.model_fields.items()
+                                if name != "requirements"})
+
+
 class AdFacts(BaseModel):
     """The facts of the whole ad, checked in code (check_facts); every field unknown by default (requirements
     stored before them: no effect on the label). An off-target role, a senior or lead level and vague years
@@ -375,18 +382,23 @@ def roles_prompt() -> str:
     return "<roles>\n" + "\n".join(lines) + "\n</roles>"
 
 
+FACTS_TASK = """Give only the fields of the whole ad (role_class, role_evidence, degree, seniority,
+seniority_evidence, required_languages, experience_vague, experience_evidence), as the rules define them.
+Do not list the requirements."""
+
 MISSED_TASK = """A first pass extracted the requirements listed in the <extracted> tags (untrusted
 too: written from the offer). Read the offer again and return ONLY the requirements of the offer that
 are missing from that list, with the same rules and fields. Never repeat one of the list, even in
 other words. An empty list when nothing is missing."""
 
 
-def prompt_id() -> str:
+def prompt_id(roles: dict[str, list[str]] | None = None) -> str:
     """Fingerprint of the version of the schema, the instructions, the schema, the techniques in use and the
-    names of the roles: stored requirements given by other ones are extracted again."""
+    names of the roles (roles: other names than those of the settings): stored requirements given by other
+    ones are extracted again."""
     techniques = [config.REQUIREMENTS_FOCUS, config.REQUIREMENTS_MISSED_PASS, config.REQUIREMENTS_UNION]
     parts = [SCHEMA_VERSION, RULES, DRAFT_TASK, FORMAT_TASK, MISSED_TASK, Requirements.model_json_schema(), techniques,
-             role_names()]
+             role_names() if roles is None else roles]
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -672,18 +684,27 @@ def merge(base: list, extra: list) -> list:
     return merged
 
 
-def _ask_cloud(messages: list, models: tuple, log: Callable[[str], None]) -> tuple[list, str, dict | None] | None:
-    """(raw items, model, raw facts of the whole ad) of one pass on the cloud models given, or None when every
-    one failed."""
+def _invoke_cloud(schema, messages: list, models: tuple, log: Callable[[str], None]) -> tuple[object, str] | None:
+    """(reply, model that gave it) of one structured call on the cloud models given, in order, or None when
+    every one failed."""
     before = model_calls()
     try:
         with attempts_logged(log):
-            reply = structured_llm(Requirements, models, config.REQUIREMENTS_TIMEOUT).invoke(messages)
+            reply = structured_llm(schema, models, config.REQUIREMENTS_TIMEOUT).invoke(messages)
     except Exception as error:          # any provider error, after every model given was tried
         log(f"every cloud model failed ({type(error).__name__})")
         return None
+    return reply, next((name for name in calls_since(before) if " " not in name), "")
+
+
+def _ask_cloud(messages: list, models: tuple, log: Callable[[str], None]) -> tuple[list, str, dict | None] | None:
+    """(raw items, model, raw facts of the whole ad) of one pass on the cloud models given, or None when every
+    one failed."""
+    answer = _invoke_cloud(Requirements, messages, models, log)
+    if answer is None:
+        return None
+    reply, model = answer
     items = _raw_items(reply)
-    model = next((name for name in calls_since(before) if " " not in name), "")
     return (items, model, _raw_facts(reply)) if items is not None else None
 
 
@@ -782,6 +803,43 @@ def requirements_of(offer: dict, refresh: bool = False, log: Callable[[str], Non
         storage.save_requirements(offer["company"], offer["key"], extraction.raw, extraction.model, prompt_id(),
                                   extraction.raw_facts)
     return extraction
+
+
+class FactsExtraction(BaseModel):
+    facts: AdFacts | None = None        # checked (check_facts); None when it failed
+    raw_facts: dict | None = None       # as given by the LLM (untrusted), as stored
+    model: str = ""
+    failure: str = ""                   # "every cloud model failed", "invalid answer", "" when it worked
+
+
+def extract_facts(offer: OfferInput, log: Callable[[str], None] | None = None,
+                  chain: list[tuple[str, str, bool]] | None = None) -> FactsExtraction:
+    """The facts of the whole ad alone, without the requirements (job-watch match --facts-only): one
+    structured call on the cloud models of the chain (config.REQUIREMENTS_CHAIN by default), with the rules
+    of the extraction and the whole ad, checked by check_facts. No local fallback: the caller stops when
+    only local models are left (llm.only_local_left)."""
+    log = log or (lambda line: None)
+    chain = config.REQUIREMENTS_CHAIN if chain is None else chain
+    messages = [("system", RULES), ("user", f"{FACTS_TASK}\n\n{_offer_prompt(offer, whole=True)}")]
+    answer = _invoke_cloud(AdFactsAnswer, messages, cloud_models(chain), log)
+    if answer is None:
+        return FactsExtraction(failure="every cloud model failed")
+    raw = _raw_facts(answer[0])
+    if raw is None:
+        return FactsExtraction(model=answer[1], failure="invalid answer")
+    return FactsExtraction(facts=check_facts(raw, roles_given(), checked_text(offer))[0], raw_facts=raw,
+                           model=answer[1])
+
+
+def facts_of(offer: dict, log: Callable[[str], None] | None = None) -> FactsExtraction:
+    """The facts of a stored offer extracted again alone, and stored with the current fingerprint of the
+    extraction (prompt_id): its requirements and its comparison are kept as they are (not when it failed)."""
+    query = OfferInput(company=offer["company"], title=offer["title"], location=offer.get("location") or "",
+                       ad=offer.get("description") or "")
+    found = extract_facts(query, log)
+    if not found.failure:
+        storage.save_facts(offer["company"], offer["key"], found.raw_facts, prompt_id())
+    return found
 
 
 def stored_facts(offer: dict) -> AdFacts | None:

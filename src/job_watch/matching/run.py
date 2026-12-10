@@ -220,3 +220,68 @@ def journal_end(runs: list[OfferRun], total: int, before: dict[str, int], stoppe
     if error is not None:
         cause = f": {error}" if isinstance(error, SystemExit) and isinstance(error.code, str) else ""
         report.note(f"match failed: {type(error).__name__}{cause}")
+
+
+# job-watch match --facts-only: the facts of the whole ad extracted again alone, for the matched offers
+# whose extraction is not the current one (a new list of roles, new rules of the facts); requirements and
+# comparisons kept. The journal gets the start, one line per failure and the counts, never a fact or a quote.
+def facts_offers() -> list[dict]:
+    """The matched offers with stored requirements and ad text whose fingerprint of the extraction is not the
+    current one (requirements.prompt_id): done ones are left out, so a stopped run resumes."""
+    from job_watch.matching.requirements import prompt_id, stored_requirements
+    from job_watch.matching.store import all_stored
+    current = prompt_id()
+    found = []
+    for match in all_stored():
+        offer = storage.offer_by_key(match["company"], match["key"])
+        if offer and (offer.get("description") or "").strip() and offer.get("ad_requirements_prompt") != current \
+                and stored_requirements(offer):
+            found.append(offer)
+    return found
+
+
+class FactsRun(BaseModel):
+    done: int = 0
+    failed: int = 0
+    total: int = 0
+    stopped: str = ""                   # why the run stopped before the end ("" when it did not)
+    models: Counter = Counter()
+    seconds: float = 0.0
+
+
+def facts_all(offers: list[dict], log: Callable[[str], None] | None = None,
+              on_done: Callable[[dict, object, float], None] | None = None) -> FactsRun:
+    """requirements.facts_of for each offer in order. Stops before an offer when only local models are left in
+    REQUIREMENTS_CHAIN (the free quotas and the Kie budget of today spent: run again later, the offers done
+    are kept), or when a stop is requested (stopping.py)."""
+    from job_watch.matching.requirements import facts_of
+    result, start = FactsRun(total=len(offers)), time.monotonic()
+    for offer in offers:
+        if stopping.stop_requested():
+            result.stopped = "stopped now (Ctrl+C)"
+            break
+        if llm.only_local_left(config.REQUIREMENTS_CHAIN):
+            result.stopped = llm.local_only_cause(config.REQUIREMENTS_CHAIN) or "no cloud model left"
+            break
+        began = time.monotonic()
+        try:
+            found = facts_of(offer, log)
+        except stopping.Cancelled:
+            result.stopped = "stopped now (Ctrl+C)"
+            break
+        if found.failure:
+            result.failed += 1
+            report.note(f"facts: {offer['company']} | {offer['title']} -> failed ({found.failure})")
+        else:
+            result.done += 1
+            result.models[found.model] += 1
+        if on_done:
+            on_done(offer, found, time.monotonic() - began)
+    result.seconds = time.monotonic() - start
+    return result
+
+
+def facts_end_line(result: FactsRun) -> str:
+    models = ", ".join(f"{model} {count}" for model, count in result.models.most_common()) or "none"
+    return (f"facts: {result.done} of {result.total} offers done, {result.failed} failed, "
+            f"{result.total - result.done - result.failed} left; models: {models}; {result.seconds:.0f}s")
