@@ -620,7 +620,7 @@ def test_facts_stored_by_the_schema_before_still_read_without_errors(roles):
 def test_the_prompt_asks_the_lowest_degree_groups_of_languages_and_evidence():
     for words in ("the LOWEST level of degree", '"Bachelor\'s or master\'s degree" is bachelor',
                   '"master\'s or PhD"\n  is master', '"or equivalent experience", "or equivalent"',
-                  '[["en", "fr", "es"]]', 'Plain "experience with X" without a duration is\n  false',
+                  '[["en", "fr", "es"]]', 'plain\n  "experience with X" or "connaissance de X" without such a word is false',
                   "role_evidence", "seniority_evidence", "experience_evidence",
                   "the core work is in another domain"):
         assert words in req.RULES, words
@@ -669,3 +669,91 @@ def test_without_roles_configured_a_stored_role_class_is_unknown(monkeypatch):
     from job_watch.offers.criteria import Roles
     monkeypatch.setattr(config.SETTINGS, "roles", Roles())
     assert req.stored_facts(stored_offer({"role_class": "targeted"})).role_class == "unknown"
+
+
+# Match refinement: vague experience in other words, ranges of years, schools of a degree. Fictitious ads only.
+def test_vague_years_accept_a_depth_of_experience_in_english_and_french(roles):
+    quotes = ("Significant IAM experience", "Solid experience in network security", "Extensive experience with SIEM",
+              "Proven experience designing automations", "Strong experience with Kubernetes",
+              "In-depth experience of PKI", "Advanced EDR and Intune experience",
+              "Hands-on experience in production", "LLMs already delivered in production",
+              "Autonomous ownership in production", "Expérience significative en IAM",
+              "Solide expérience en cybersécurité", "Expérience poussée des pare-feux",
+              "Expérience approfondie de Linux", "Expérience avérée en gestion des identités",
+              "Expérience confirmée en DevOps", "Expérience en production sur Kubernetes")
+    text = "\n".join(("Engineer", *quotes, "Experience with Docker", "Connaissance de Python"))
+    for quote in quotes:
+        facts = req.check_facts({"experience_vague": True, "experience_evidence": quote}, text=text)[0]
+        assert facts.experience_vague, quote
+    for quote in ("Experience with Docker", "Connaissance de Python"):
+        facts = req.check_facts({"experience_vague": True, "experience_evidence": quote}, text=text)[0]
+        assert not facts.experience_vague, quote
+
+
+def test_a_requirement_of_deep_experience_counts_as_several_years():
+    def one(quote, **fields):
+        r = req.Requirement(quote=quote, kind=fields.get("kind", "must"), category=fields.get("category", "experience"),
+                            label=quote[:40], options=[], min_years=fields.get("min_years"), level="")
+        return req.deep_experience([r])
+    for quote in ("Significant IAM experience", "Proven experience designing and maintaining automations",
+                  "LLMs already delivered in production", "Advanced EDR and Intune experience",
+                  "Expérience significative en IAM", "Expérience approfondie de Linux"):
+        assert one(quote), quote
+    for quote in ("Experience with Docker", "Connaissance de Python", "Production backend experience",
+                  "Hands-on experience with Terraform", "Expérience en production"):
+        assert one(quote) is None, quote                            # a context, not a duration
+    assert one("Significant IAM experience", kind="nice") is None
+    assert one("Strong Python skills", category="skill") is None
+    assert one("Significant experience, 3 years", min_years=3) is None
+
+
+def test_a_range_of_years_gives_its_lower_bound():
+    for quote in ("5 to 8 years of experience", "5-8 ans d'expérience", "5–8 years of experience",
+                  "between 5 and 8 years of experience", "entre 5 et 8 ans d'expérience", "5 - 8 years in IT",
+                  "five to eight years of experience", "5 to 8+ years of experience"):
+        assert req.range_lower(quote) == 5, quote
+    for quote in ("5+ years of experience", "2-3 days per week", "8 to 5 years", "Experience with Docker"):
+        assert req.range_lower(quote) is None, quote
+    text = "Platform Support Engineer\n5 to 8 years of experience in IT support, Linux and ITIL\nBetween 2 and 3 years"
+    kept, _, notes = req.check_requirements([
+        item("5 to 8 years of experience in IT support, Linux and ITIL", "IT support experience", category="experience"),
+        item("5 to 8 years of experience in IT support, Linux and ITIL", "Linux", category="skill"),
+        item("Between 2 and 3 years", "Experience", category="experience", min_years=3),
+        item("5 to 8 years of experience in IT support, Linux and ITIL", "ITIL", category="tool", min_years=8)], text)
+    assert [r.min_years for r in kept] == [5, None, 2, 5]           # a shared quote adds no years to Linux
+    assert notes == ["IT support experience: min_years none -> 5, lower bound of the range",
+                     "Experience: min_years 3 -> 2, lower bound of the range",
+                     "ITIL: min_years 8 -> 5, lower bound of the range"]
+
+
+def test_the_prompt_asks_ranges_schools_and_deep_experience():
+    for words in ('"between 3 and 5 years", "entre 3 et 5 ans" give 3', '"Master\n  (HES, university or EPF)"',
+                  '"Master HES/Uni" are master, required true', '"already delivered"', '"en production"',
+                  "they are not options"):
+        assert words in req.RULES, words
+
+
+def test_the_years_required_by_the_whole_ad_need_a_quote_that_requires_them(roles):
+    text = ("Platform Support Engineer L2\n5 to 8 years of experience in technical support, particularly in security "
+            "operations\n3 years in a SOC is a plus\n3 years in a SOC\nUn atout: 2 ans en IAM")
+    def years(value, quote):
+        found = req.check_facts({"min_years_required": value, "min_years_evidence": quote}, text=text)[0]
+        return found.min_years_required, found.min_years_evidence
+    quote = "5 to 8 years of experience in technical support"
+    assert years(5, quote) == (5, quote)
+    assert years(8, quote) == (5, quote)                                 # a range: its lower bound
+    assert years(3, "3 years in a SOC is a plus") == (None, "")          # optional: not required
+    assert years(2, "Un atout: 2 ans en IAM") == (None, "")
+    assert years(6, quote) == (5, quote)                                 # a range states its lower bound
+    assert years(4, "3 years in a SOC") == (None, "")                    # a number the quote does not state
+    assert years(5, "5 years of Rust experience") == (None, "")          # not in the ad
+    assert years(5, "") == (None, "")
+    assert years(None, quote) == (None, "")
+    assert req.check_facts({}, text=text)[0].min_years_required is None  # facts stored before the field
+
+
+def test_the_prompt_asks_the_years_required_by_the_whole_ad():
+    for words in ("min_years_required: the lowest number of years", '"3 years is a plus"', "min_years_evidence"):
+        assert words in req.RULES, words
+    assert "min_years_required" in req.FACTS_TASK and '"years evidence"' in req.DRAFT_TASK
+    assert "min_years_required" in req.AdFactsAnswer.model_json_schema()["required"]

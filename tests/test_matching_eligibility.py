@@ -307,3 +307,61 @@ def test_without_a_nationality_in_the_profile_the_check_is_kept():
     assert nationality("Swiss Residence") == ['nationality asked, not given in the profile: "Swiss Residence"']
     assert nationality("National of a CERN Member State") != []
     assert nationality("Citizen of a UN Member State", nationalities=["atlantide"]) != []   # not recognised
+
+
+# Match refinement: schools are not levels, a must degree condition is required, deep experience. Fictitious ads.
+def test_a_master_from_a_list_of_schools_is_a_master_required():
+    for options in (["HES", "university", "EPF"], ["HES", "Uni"], []):
+        master = degree_req("Master required (HES, university or EPF)", "master", options)
+        assert eligibility.lowest_degree(master) == "master", options
+        assert settled(master, degree=("master", True)) == ([], ["Master required (long shot)"]), options
+        assert settled(master, degree=("master", False)) == ([], ["Master required (long shot)"]), options
+        assert settled(master, degree=("none", False)) == ([], ["Master required (long shot)"]), options
+    either = degree_req("Bachelor or Master (HES, university)", "master", ["Bachelor", "Master", "HES"])
+    assert eligibility.lowest_degree(either) == "bachelor"
+    equivalent = degree_req("Master or equivalent experience", "master", ["Master", "equivalent"])
+    assert settled(equivalent, degree=("master", False)) == ([], [])
+    assert settled(equivalent, degree=("master", True)) == ([], [])
+    assert settled(degree=("master", False)) == ([], [])            # no condition, not required: nothing
+
+
+def test_deep_experience_without_a_number_counts_as_vague_years(monkeypatch):
+    monkeypatch.setattr(config, "MATCH_VAGUE_YEARS", 3)
+    years_settings(monkeypatch)
+    deep = req("Significant IAM experience", "experience")
+    assert settled(deep) == (['Several years required: "Significant IAM experience"'], [])   # 2 in the profile
+    assert settled(req("Experience with Docker", "experience")) == ([], [])
+    numbered = req("2 years of experience", "experience", min_years=2)
+    assert settled(deep, numbered, facts=LANGUAGES.model_copy(update={"total_years": 5})) == ([], [])
+    assert settled(deep, facts=LANGUAGES.model_copy(update={"total_years": 5})) == ([], [])
+    vague = {"experience_vague": True, "experience_evidence": "several years of experience"}
+    assert settled(deep, **vague) == (['Several years required: "several years of experience"'], [])   # once
+
+
+def test_years_required_by_the_whole_ad_count_even_when_the_line_is_nice(monkeypatch):
+    years_settings(monkeypatch)
+    quote = "5 to 8 years of experience in technical support"
+    nice = req(quote, "experience", kind="nice", min_years=5)
+    assert settled(nice) == ([], [])                                     # the requirements alone: nothing
+    assert settled(nice, min_years_required=5, min_years_evidence=quote) == ([f'5 years required: "{quote}"'], [])
+    two = req("2 years of Python", "experience", min_years=2)            # a must line under the whole ad: replaced
+    assert settled(two, min_years_required=5, min_years_evidence=quote) == ([f'5 years required: "{quote}"'], [])
+    six = req("6 years of Python", "experience", min_years=6)            # a must line above it: that one
+    assert settled(six, min_years_required=5, min_years_evidence=quote) == (['6 years required: "6 years of Python"'], [])
+    vague = {"experience_vague": True, "experience_evidence": "several years of experience"}
+    five = LANGUAGES.model_copy(update={"total_years": 5})
+    assert settled(facts=five, min_years_required=5, min_years_evidence=quote, **vague) == ([], [])   # no vague years
+
+
+def test_the_highest_degree_of_the_ad_and_of_the_must_lines_is_required():
+    bcv = degree_req("Master (HES, universitaire ou EPF)", "master", ["HES", "universitaire", "EPF"])
+    assert settled(bcv, degree=("bachelor", True)) == ([], ["Master required (long shot)"])
+    for schools in (["ETH", "FH", "Uni"], ["university", "EPF"]):
+        assert settled(degree_req("Master", "master", schools), degree=("bachelor", True))[1] == [
+            "Master required (long shot)"], schools
+    either = degree_req("Bachelor or Master", "bachelor", ["Bachelor", "Master"])
+    assert settled(either, degree=("master", True)) == ([], [])          # a lower degree offered: a bachelor
+    cfc = degree_req("Master or CFC", "master", ["Master", "CFC"])
+    assert settled(cfc, degree=("master", True)) == ([], [])
+    equivalent = degree_req("Master or equivalent experience", "master", ["Master", "equivalent experience"])
+    assert settled(equivalent, degree=("master", True)) == ([], [])

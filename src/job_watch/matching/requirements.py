@@ -145,8 +145,9 @@ Fields of each requirement:
   keep that qualifier in the quote and in the label, and use the category experience: "deployed
   production services in Go" is "Production backend experience" (options when there is a choice
   of technologies), not "Go".
-- min_years: for experience with a number of years, the smallest number stated ("3-5 years" gives 3,
-  "5+ years" gives 5, "at least two years" gives 2); null otherwise. Never a number the quote does not state.
+- min_years: for experience with a number of years, the smallest number stated: a range gives its lower
+  bound ("3-5 years", "3 to 5 years", "3–5 ans", "between 3 and 5 years", "entre 3 et 5 ans" give 3), "5+ years"
+  gives 5, "at least two years" gives 2; null otherwise. Never a number the quote does not state.
 - level: for a language, the level as stated ("C1", "fluent", "courant", "verhandlungssicher"),
   else an empty string. The label is the language alone.
 - after_degree: true when the years of experience are counted from the degree ("since graduation",
@@ -158,7 +159,8 @@ Fields of each requirement:
   level; "availability": a start date, an availability, working hours or a rate (never a skill).
   Years of experience and languages are not conditions here: min_years and level state them.
 - degree: for the condition "degree", the lowest level accepted: secondary, bachelor, master or
-  doctorate; "or equivalent" goes in options, as for any requirement. Else an empty string.
+  doctorate; "or equivalent" goes in options, as for any requirement. Else an empty string. Schools or
+  types of school (university, HES, EPF, FH) say where the degree comes from: they are not options.
 
 Never invent a requirement: every one comes from the words of its quote.
 
@@ -175,7 +177,9 @@ Fields of the whole ad (once, next to the list):
 - degree: the LOWEST level of degree the ad accepts (level: "none", "bachelor", "master" or "phd") and
   whether it is required (required: true). "Bachelor's or master's degree" is bachelor; "master's or PhD"
   is master. "Preferred", "nice to have", "ideally", "or equivalent experience", "or equivalent" or an
-  alternative without a degree: required false. No degree asked: level "none", required false.
+  alternative without a degree: required false. Schools or types of school are not alternatives: "Master
+  (HES, university or EPF)" and "Master HES/Uni" are master, required true. No degree asked: level "none",
+  required false.
 - seniority: the level of the position from the title and the ad: "intern" (internship, trainee,
   stage, Praktikum), "junior" (junior, entry level, graduate), "mid", "senior", "lead" (lead, principal,
   staff, head of, manager of a team); "unknown" when neither states it. Years asked alone are not a level.
@@ -188,10 +192,21 @@ Fields of the whole ad (once, next to the list):
   list when none.
 - experience_vague: true when the ad requires several years of experience without stating a number
   ("several years", "plusieurs années", "mehrjährige Erfahrung", "profil confirmé", "experienced",
-  "proven professional experience"); false otherwise. Plain "experience with X" without a duration is
-  false; a number of years stated anywhere is min_years of a requirement, not this.
+  "proven professional experience"), or experience qualified by its depth or by work already done in
+  production: "significant", "solid", "extensive", "proven", "strong", "in-depth", "advanced", "hands-on in
+  production", "already delivered", "autonomous ownership in production"; "expérience significative",
+  "solide", "poussée", "approfondie", "avérée", "confirmée", "en production". False otherwise: plain
+  "experience with X" or "connaissance de X" without such a word is false; a number of years stated
+  anywhere is min_years of a requirement and min_years_required, not this.
 - experience_evidence: for experience_vague true, a short quote of the ad (at most 20 words, copied
   exactly); else an empty string.
+- min_years_required: the lowest number of years of professional experience the ad requires, wherever the
+  ad states it (a range gives its lower bound: "5 to 8 years" gives 5), even for a requirement listed as
+  nice above when the ad itself does not mark the years as optional; null when the ad requires no number of
+  years, or marks the years as optional ("3 years is a plus", "preferred", "ideally", "nice to have", "un
+  atout", "von Vorteil").
+- min_years_evidence: for min_years_required, a short quote of the ad (at most 20 words, copied exactly)
+  that states the number; else an empty string.
 
 {EXAMPLES}"""
 
@@ -201,7 +216,7 @@ condition (or -) ; degree (or -) ; "exact quote"
 Then one last line for the whole ad, as:
 whole ad ; role_class ; "role evidence" ; lowest degree level ; degree required (yes or no) ; seniority ;
 "seniority evidence" ; required languages (groups: en | fr, de; or -) ; experience_vague (yes or no) ;
-"experience evidence"
+"experience evidence" ; min years required (or -) ; "years evidence"
 Nothing else."""
 
 FORMAT_TASK = """A first pass listed the requirements of the offer below, in the <draft> tags (it is
@@ -249,6 +264,9 @@ class Requirements(BaseModel):
         default=[], description="Mandatory languages: groups of alternatives of ISO 639-1 codes, one per need")
     experience_vague: bool = Field(default=False, description="Several years of experience required, no number")
     experience_evidence: str = Field(default="", description="For experience_vague: a short exact quote, else empty")
+    min_years_required: int | None = Field(
+        default=None, description="Lowest years of professional experience the ad requires anywhere, else null")
+    min_years_evidence: str = Field(default="", description="For min_years_required: a short exact quote, else empty")
 
 
 # The facts of the whole ad alone (job-watch match --facts-only): the fields of Requirements but its list
@@ -270,21 +288,45 @@ class AdFacts(BaseModel):
     required_languages: list[list[str]] = []        # groups of alternatives: one of each group is needed
     experience_vague: bool = False
     experience_evidence: str = ""
+    min_years_required: int | None = None           # with its quote of the ad, else None
+    min_years_evidence: str = ""
 
 
 FACT_FIELDS = ("role_class", "role_evidence", "degree", "seniority", "seniority_evidence", "required_languages",
-               "experience_vague", "experience_evidence")
+               "experience_vague", "experience_evidence", "min_years_required", "min_years_evidence")
+# The years required by the whole ad are left out when their quote marks them as optional (EN, FR, DE)
+_OPTIONAL = re.compile(r"\b(a plus|an asset|an advantage|nice to have|preferred|preferably|ideally|desirable|bonus|"
+                       r"un atout|un plus|id[ée]alement|appr[ée]ci[ée]e?s?|un avantage|von vorteil|w[üu]nschenswert|"
+                       r"idealerweise|ein plus)\b", re.IGNORECASE)
 _LANGUAGE_CODE = re.compile(r"[a-z]{2}")
 # A value kept only with its quote of the ad: (field, value or None for True, field of its quote)
 EVIDENCE = (("role_class", "off_target", "role_evidence"), ("seniority", "senior", "seniority_evidence"),
             ("seniority", "lead", "seniority_evidence"), ("experience_vague", True, "experience_evidence"))
 UNKNOWN = {"role_class": "unknown", "seniority": "unknown", "experience_vague": False}
-# The quote of vague years names a duration or a level of experience (EN, FR, DE, IT): "experience with
-# Docker" never counts as several years
-_VAGUE_YEARS = re.compile(r"\b(several|many|multiple|extensive|significant|substantial|solid|proven|experienced|"
-                          r"seasoned|years?|plusieurs|ann[ée]es|confirm[ée]e?s?|exp[ée]riment[ée]e?s?|chevronn[ée]e?s?|"
+# The quote of vague years names a duration, a depth of experience or work done in production (EN, FR, DE,
+# IT): "experience with Docker" or "connaissance de Docker" never counts as several years
+_VAGUE_YEARS = re.compile(r"\b(several|many|multiple|extensive|significant|substantial|solid|proven|strong|"
+                          r"in[- ]depth|advanced|experienced|seasoned|hands[- ]on|production|delivered|ownership|"
+                          r"years?|plusieurs|ann[ée]es|significati\w*|solides?|pouss[ée]e?s?|approfondie?s?|"
+                          r"av[ée]r[ée]e?s?|avanc[ée]e?s?|confirm[ée]e?s?|exp[ée]riment[ée]e?s?|chevronn[ée]e?s?|"
                           r"mehrj[äa]hrige?\w*|langj[äa]hrige?\w*|jahre\w*|erfahrene?\w*|pluriennale|anni)\b",
                           re.IGNORECASE)
+# A requirement of experience (category experience, no number of years) that asks for several years in other
+# words: a depth of experience or work already delivered. Stricter than _VAGUE_YEARS: "production
+# experience" or "hands-on experience" alone states a context, not a duration (eligibility._whole_ad)
+_DEEP_EXPERIENCE = re.compile(r"\b(several|many|multiple|extensive|significant|substantial|solid|proven|strong|"
+                              r"in[- ]depth|advanced|experienced|seasoned|already delivered|track record|plusieurs|"
+                              r"significati\w*|solides?|pouss[ée]e?s?|approfondie?s?|av[ée]r[ée]e?s?|avanc[ée]e?s?|"
+                              r"confirm[ée]e?s?|exp[ée]riment[ée]e?s?|chevronn[ée]e?s?|d[ée]j[àa] livr\w*|"
+                              r"mehrj[äa]hrige?\w*|langj[äa]hrige?\w*)\b", re.IGNORECASE)
+
+
+def deep_experience(requirements: list[Requirement]) -> Requirement | None:
+    """The first must requirement of experience without a number of years whose quote asks for a depth of
+    experience or work already delivered ("significant IAM experience", "proven experience in production"):
+    several years asked without a number, as experience_vague says. None when there is none."""
+    return next((r for r in requirements if r.kind == "must" and r.category == "experience"
+                 and r.min_years is None and _DEEP_EXPERIENCE.search(r.quote)), None)
 
 
 def _language_groups(value) -> list[list[str]] | None:
@@ -329,7 +371,8 @@ def check_facts(raw, roles_given: bool = True, text: str | None = None) -> tuple
     breaks the schema is unknown (with a note). Languages: groups of lower-case ISO 639-1 codes. An
     off-target role, a senior or lead level and vague years need their quote found in the text of the offer
     (evidence_in; text: as the LLM read it; None: not checked), else they are unknown; the quote of vague
-    years must name a duration or a level of experience (_VAGUE_YEARS). Without roles in the settings the
+    years must name a duration or a level of experience (_VAGUE_YEARS). The years required by the whole ad
+    follow _required_years. Without roles in the settings the
     class of the role is unknown."""
     raw = raw if isinstance(raw, dict) else {}
     found, notes = {}, []
@@ -356,10 +399,29 @@ def check_facts(raw, roles_given: bool = True, text: str | None = None) -> tuple
         if not quote or not vague_words or (text is not None and not evidence_in(quote, text)):
             notes.append(f"{name} {value}: no quote of the ad as evidence, unknown")
             found[name], found[evidence] = UNKNOWN[name], ""
+    found["min_years_required"], found["min_years_evidence"], years_notes = _required_years(found, text)
+    notes += years_notes
     facts = AdFacts.model_validate(found)
     if not roles_given and facts.role_class != "unknown":
         facts = facts.model_copy(update={"role_class": "unknown", "role_evidence": ""})
     return facts, notes
+
+
+def _required_years(found: dict, text: str | None) -> tuple[int | None, str, list[str]]:
+    """(years, quote, notes) of min_years_required: a range in its quote gives the lower bound; kept only with
+    a quote of the ad (evidence_in) that states the number and does not mark it as optional (_OPTIONAL)."""
+    years, quote = found.get("min_years_required"), found.get("min_years_evidence", "")
+    if years is None:
+        return None, "", []
+    notes = []
+    low = range_lower(quote)
+    if low is not None and years != low:
+        notes.append(f"min_years_required {years} -> {low}, lower bound of the range")
+        years = low
+    if not quote or not (0 < years <= MAX_YEARS and years in numbers_in(quote)) or _OPTIONAL.search(quote) \
+            or (text is not None and not evidence_in(quote, text)):
+        return None, "", notes + [f"min_years_required {years}: no quote of the ad that requires it, unknown"]
+    return years, quote, notes
 
 
 def role_names() -> dict[str, list[str]]:
@@ -383,7 +445,8 @@ def roles_prompt() -> str:
 
 
 FACTS_TASK = """Give only the fields of the whole ad (role_class, role_evidence, degree, seniority,
-seniority_evidence, required_languages, experience_vague, experience_evidence), as the rules define them.
+seniority_evidence, required_languages, experience_vague, experience_evidence, min_years_required,
+min_years_evidence), as the rules define them.
 Do not list the requirements."""
 
 MISSED_TASK = """A first pass extracted the requirements listed in the <extracted> tags (untrusted
@@ -576,6 +639,29 @@ _NUMBER_WORDS = {word: n for n, words in enumerate([
     ("eight", "huit", "acht"), ("nine", "neuf", "neun"), ("ten", "dix", "zehn")]) for word in words}
 
 
+_NUMBER = r"(\d+|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + ")"
+_YEARS_WORD = r"(?:years?|yrs?|ans|ann[ée]es|jahre\w*|anni)"
+# A range of years: "5 to 8 years", "5-8 ans", "5–8 years", "between 2 and 3 years", "entre 2 et 3 ans"
+_YEARS_RANGE = re.compile(rf"(?:\b{_NUMBER}\s*(?:-|–|—|to|à|a|bis)\s*{_NUMBER}"
+                          rf"|\b(?:between|entre|zwischen)\s+{_NUMBER}\s+(?:and|et|und)\s+{_NUMBER})"
+                          rf"\s*\+?\s*{_YEARS_WORD}\b", re.IGNORECASE)
+
+
+def _number(word: str) -> int:
+    return int(word) if word.isdigit() else _NUMBER_WORDS[word.casefold()]
+
+
+def range_lower(quote: str) -> int | None:
+    """The lower bound of the smallest range of years stated in a quote ("5 to 8 years" gives 5); None
+    without a range (a lower bound not under its upper bound is no range)."""
+    found = []
+    for match in _YEARS_RANGE.finditer(quote):
+        low, high = [_number(word) for word in match.groups() if word]
+        if low < high:
+            found.append(low)
+    return min(found, default=None)
+
+
 def numbers_in(text: str) -> set[int]:
     """Whole numbers stated in a text, in digits or as a word from one to ten (EN, FR, DE)."""
     words = re.findall(r"\d+|[^\W\d_]+", text.casefold())
@@ -585,7 +671,9 @@ def numbers_in(text: str) -> set[int]:
 def check_requirements(items: list, text: str) -> tuple[list[Requirement], list[Dropped], list[str]]:
     """Requirements that pass every check, in order, the dropped ones with their reason, and notes
     on the fields corrected. Dropped only for a field outside the schema, a quote not in the text or
-    a duplicate; a label, options, min_years or level that breaks a rule is corrected."""
+    a duplicate; a label, options, min_years or level that breaks a rule is corrected. A range of years in
+    the quote ("5 to 8 years") gives min_years its lower bound: for a requirement of experience, or one
+    given another number (a quote shared by several requirements adds no years to the others)."""
     kept, dropped, notes, seen = [], [], [], set()
     for item in items[:MAX_REQUIREMENTS]:
         shown = str(item)[:120]
@@ -608,6 +696,11 @@ def check_requirements(items: list, text: str) -> tuple[list[Requirement], list[
         if years is not None and not (0 < years <= MAX_YEARS and years in numbers_in(requirement.quote)):
             notes.append(f"{label}: min_years {years} not stated in the quote, removed")
             years = None
+        low = range_lower(requirement.quote)
+        if low is not None and 0 < low <= MAX_YEARS and years != low \
+                and (years is not None or requirement.category == "experience"):
+            notes.append(f"{label}: min_years {'none' if years is None else years} -> {low}, lower bound of the range")
+            years = low
         level = " ".join(requirement.level.split())[:MAX_LEVEL_CHARS] if requirement.category == "language" else ""
         after_degree = requirement.after_degree and years is not None
         if requirement.after_degree and not after_degree:

@@ -35,10 +35,15 @@ before them: the rules above only):
 - soft blockers: a master's or bachelor's degree required above the degree of the profile (or none given);
   a required language that the languages section of the profile does not list, at any level (no
   languages section: not compared). The degree of the whole ad replaces the degree conditions above;
-- several years of experience required without a number (experience_vague), and no number of years asked:
-  the rule of the years as if config.MATCH_VAGUE_YEARS (3) were asked ("Several years required");
+- the years of professional experience the whole ad requires (min_years_required, with its quote): the rule of
+  the years, when above every must number of years of the requirements (a line of years listed as nice while
+  the ad requires them);
+- several years of experience required without a number (experience_vague, or a must requirement of
+  experience whose quote asks for a depth of experience: requirements.deep_experience), and no number of
+  years asked: the rule of the years as if config.MATCH_VAGUE_YEARS (3) were asked ("Several years required");
 - the degree is the lowest level accepted, read with the degree conditions of the requirements (a lower
-  level named by their options; "or equivalent" or an optional one: not required);
+  level named by their options, never a school; "or equivalent" or an optional one: not required; a must one
+  without an equivalent: required);
 - the required languages are groups of alternatives: a group is a soft blocker only when the profile
   lists none of its languages;
 - one soft blocker: at most Long shot; Not eligible with a second one, with years asked above the profile
@@ -52,17 +57,19 @@ from pydantic import BaseModel
 from job_watch import config
 from job_watch.matching import countries
 from job_watch.matching.profile import LANGUAGE_NAMES, Facts
-from job_watch.matching.requirements import AdFacts, Requirement
+from job_watch.matching.requirements import AdFacts, Requirement, deep_experience
 from job_watch.text import fold
 
 MAX_QUOTE_SHOWN = 120
 DEGREE_RANK = {"secondary": 1, "bachelor": 2, "master": 3, "doctorate": 4}
 AD_DEGREES = {"bachelor": "bachelor", "master": "master", "phd": "doctorate"}     # AdFacts.degree -> DEGREE_RANK
 PROFILE_DEGREES = {"secondaire": "secondary", "bachelor": "bachelor", "master": "master", "doctorat": "doctorate"}
-# Words that name a degree of a level, in an alternative given by the ad (EN, FR, DE)
+# Words that name a degree of a level, in an alternative given by the ad (EN, FR, DE). A school or a type of
+# school (university, HES, EPF, FH) names where a degree comes from, not its level: "Master (HES, university
+# or EPF)" asks for a master
 _DEGREE_WORDS = {"secondary": ("cfc", "efz", "maturite", "matura", "high school", "apprenticeship", "apprentissage",
                                "lehre", "secondary"),
-                 "bachelor": ("bachelor", "licence", "bsc", "hes", "fachhochschule", "fh")}
+                 "bachelor": ("bachelor", "licence", "bsc")}
 # Every level named in a quote or an option of a degree condition: the lowest one is the level accepted
 _LEVEL_WORDS = {**_DEGREE_WORDS, "master": ("master", "masters", "msc", "m sc", "mas"),
                 "doctorate": ("phd", "ph d", "doctorate", "doctorat", "doktor", "doctoral")}
@@ -183,12 +190,16 @@ def nationality_met(quote: str, facts: Facts) -> bool:
     return bool(countries.codes(facts.residence) & named) or ("CH" in named and swiss_permit)
 
 
+def _levels(r: Requirement) -> list[str]:
+    """The levels of a degree condition: its degree and the levels named by its options (never a school)."""
+    return [r.degree, *(level for level, words in _LEVEL_WORDS.items() if any(_words(option, words) for option in r.options))]
+
+
 def lowest_degree(r: Requirement) -> str:
     """The lowest level a degree condition accepts: its degree, or a lower level named by one of its options
     ("Bachelor's or master's degree", options bachelor and master, accepts a bachelor even read as master).
     Its quote is not read for levels: "not eligible with only a bachelor's degree" names one it refuses."""
-    named = [level for level, words in _LEVEL_WORDS.items() if any(_words(option, words) for option in r.options)]
-    return min([r.degree, *named], key=DEGREE_RANK.__getitem__)
+    return min(_levels(r), key=DEGREE_RANK.__getitem__)
 
 
 def or_equivalent(r: Requirement) -> bool:
@@ -216,16 +227,32 @@ def _degree(r: Requirement, facts: Facts, found: Eligibility) -> None:
 
 
 def _ad_degree(ad: AdFacts, requirements: list[Requirement]) -> tuple[str, bool]:
-    """(the lowest level accepted, as DEGREE_RANK names, "" for none; required) of the degree of the whole ad,
-    read with the degree conditions of its requirements: the lowest level any of them accepts, and not
-    required when one accepts an equivalent or is optional."""
+    """(the level required, as DEGREE_RANK names, "" for none; required) of the degree of the whole ad, read with
+    the must degree conditions of its requirements: the highest level among the whole ad (when required) and the
+    conditions, each at its lowest level; at most the lowest level of a condition whose options name a lower
+    degree ("Bachelor or Master": a bachelor). Not required when a condition accepts an equivalent or is optional.
+    A must condition makes the degree required even when the whole ad says not required, and a school is never
+    a level ("Master (HES, university or EPF)" is a master)."""
     conditions = [r for r in requirements if r.condition == "degree" and r.degree]
-    if not ad.degree.required or ad.degree.level not in AD_DEGREES:
-        return "", False
     if any(or_equivalent(r) or r.kind != "must" for r in conditions):
         return "", False
-    levels = [AD_DEGREES[ad.degree.level], *(lowest_degree(r) for r in conditions)]
-    return min(levels, key=DEGREE_RANK.__getitem__), True
+    stated = [AD_DEGREES[ad.degree.level]] if ad.degree.required and ad.degree.level in AD_DEGREES else []
+    levels = [*stated, *(lowest_degree(r) for r in conditions)]
+    if not levels:
+        return "", False
+    rank = DEGREE_RANK.__getitem__
+    level = max(levels, key=rank)
+    alternatives = [lowest_degree(r) for r in conditions if len({*_levels(r)}) > 1]
+    return min([level, *alternatives], key=rank), True
+
+
+def _ad_years(ad: AdFacts | None, requirements: list[Requirement]) -> int | None:
+    """The years required by the whole ad (min_years_required) when above every must number of years of the
+    requirements (not counted from the degree): those years replace theirs; else None."""
+    if ad is None or ad.min_years_required is None:
+        return None
+    lines = [r.min_years for r in requirements if r.kind == "must" and r.min_years is not None and not r.after_degree]
+    return ad.min_years_required if ad.min_years_required > max(lines, default=0) else None
 
 
 def _whole_ad(ad: AdFacts, facts: Facts, found: Eligibility, requirements: list[Requirement]) -> None:
@@ -248,9 +275,16 @@ def _whole_ad(ad: AdFacts, facts: Facts, found: Eligibility, requirements: list[
                 names = [LANGUAGE_NAMES.get(code, code.upper()) for code in group]
                 found.soft.append(f"{names[0]} required" if len(names) == 1 else f"One of {', '.join(names)} required")
                 found.soft_languages.extend(group)
-    if ad.experience_vague and not any(r.kind == "must" and r.min_years is not None for r in requirements):
+    years = _ad_years(ad, requirements)
+    if years is not None:
+        _years(Requirement(quote=ad.min_years_evidence, kind="must", category="experience", label="Years required",
+                           options=[], min_years=years, level=""), facts, found)
+    deep = None if ad.experience_vague else deep_experience(requirements)
+    if (ad.experience_vague or deep) and ad.min_years_required is None \
+            and not any(r.kind == "must" and r.min_years is not None for r in requirements):
         years = config.MATCH_VAGUE_YEARS
-        vague = Requirement(quote=ad.experience_evidence, kind="must", category="experience", label="Several years",
+        quote = ad.experience_evidence if ad.experience_vague else deep.quote
+        vague = Requirement(quote=quote, kind="must", category="experience", label="Several years",
                             options=[], min_years=years, level="")
         _years(vague, facts, found, asked="Several years required")
 
@@ -278,6 +312,7 @@ def check(requirements: list[Requirement], facts: Facts, title: str = "", ad: Ad
     whole ad (None: stored before them) against the facts of the profile; the soft blockers are settled by
     settle()."""
     found = Eligibility()
+    ad_years = _ad_years(ad, requirements)
     for r in requirements:
         if r.condition == "seniority":
             quote = fold(r.quote)
@@ -289,7 +324,7 @@ def check(requirements: list[Requirement], facts: Facts, title: str = "", ad: Ad
                 found.to_check.append(_quoted("level of the position", r.quote))
         if r.kind != "must":
             continue
-        if r.min_years is not None:
+        if r.min_years is not None and (ad_years is None or r.after_degree):     # else the years of the whole ad
             _years(r, facts, found)
         if r.condition == "degree" and r.degree and ad is None:     # else the degree of the whole ad
             _degree(r, facts, found)
