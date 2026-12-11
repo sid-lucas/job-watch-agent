@@ -757,3 +757,27 @@ def test_the_prompt_asks_the_years_required_by_the_whole_ad():
         assert words in req.RULES, words
     assert "min_years_required" in req.FACTS_TASK and '"years evidence"' in req.DRAFT_TASK
     assert "min_years_required" in req.AdFactsAnswer.model_json_schema()["required"]
+
+
+
+def test_vague_experience_is_general_deep_or_none_from_its_quote():
+    kinds = {"several years of professional experience": ("general", ""),
+             "Plusieurs années d'expérience professionnelle": ("general", ""), "Profil confirmé": ("general", ""),
+             "Experienced professional": ("general", ""), "Proven professional experience": ("general", ""),
+             "Expérience confirmée": ("general", ""), "Mehrjährige Berufserfahrung": ("general", ""),
+             "Strong Kubernetes experience": ("deep", "Kubernetes"),
+             "Solide expérience en PHP moderne": ("deep", "PHP"),
+             "Hands-on EDR/EPP experience": ("deep", "EDR/EPP"),
+             "Expérience confirmée en DevOps": ("deep", "DevOps"),
+             "Several years of experience in IT security": ("deep", "IT"),
+             "Kubernetes experience, strong": ("deep", "Kubernetes"),
+             "Expérience solide en sécurité réseau": ("deep", "sécurité réseau")}
+    for quote, (kind, name) in kinds.items():
+        found = req.vague_experience(quote)
+        assert found is not None and (found.kind, found.name) == (kind, name), quote
+    for quote in ("Strong software engineering skills", "Solid understanding of SQL", "Connaissances solides en Python",
+                  "Maîtrise approfondie de Java", "Fundierte Kenntnisse in Linux", "Première expérience significative",
+                  "A first professional experience or internship", "Erste Berufserfahrung", "Experience with Docker",
+                  "Strong graduate profile"):
+        assert req.vague_experience(quote) is None, quote
+    assert req.vague_experience("Production backend experience", req.DEEP_EXPERIENCE) is None   # a context only

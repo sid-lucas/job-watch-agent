@@ -329,7 +329,7 @@ def test_deep_experience_without_a_number_counts_as_vague_years(monkeypatch):
     monkeypatch.setattr(config, "MATCH_VAGUE_YEARS", 3)
     years_settings(monkeypatch)
     deep = req("Significant IAM experience", "experience")
-    assert settled(deep) == (['Several years required: "Significant IAM experience"'], [])   # 2 in the profile
+    assert settled(deep) == ([], ["Strong IAM experience required (long shot)"])   # 2 in the profile: a domain named
     assert settled(req("Experience with Docker", "experience")) == ([], [])
     numbered = req("2 years of experience", "experience", min_years=2)
     assert settled(deep, numbered, facts=LANGUAGES.model_copy(update={"total_years": 5})) == ([], [])
@@ -365,3 +365,48 @@ def test_the_highest_degree_of_the_ad_and_of_the_must_lines_is_required():
     assert settled(cfc, degree=("master", True)) == ([], [])
     equivalent = degree_req("Master or equivalent experience", "master", ["Master", "equivalent experience"])
     assert settled(equivalent, degree=("master", True)) == ([], [])
+
+
+
+# Two kinds of vague experience, decided in code from the quote (requirements.vague_experience). Fictitious ads.
+NOT_EXPERIENCE = ("Solid understanding of software design principles, RESTful APIs, relational databases, and SQL.",
+                  "Strong software engineering skills",
+                  "Proficient in NGS data analysis, with in-depth knowledge of R/Bioconductor and/or Python.",
+                  "Première expérience professionnelle ou stage significatif",
+                  "Connaissances solides en Python")
+
+
+def vague_ad(quote):
+    return {"experience_vague": True, "experience_evidence": quote}
+
+
+def test_skills_knowledge_and_wording_for_beginners_are_never_vague_years(monkeypatch):
+    years_settings(monkeypatch)
+    monkeypatch.setattr(config, "MATCH_VAGUE_YEARS", 3)
+    for quote in NOT_EXPERIENCE:
+        assert settled(**vague_ad(quote)) == ([], []), quote                       # the facts of the whole ad
+        assert settled(req(quote, "experience")) == ([], []), quote                 # a must line
+
+
+def test_deep_experience_on_a_tool_is_a_soft_blocker_and_general_experience_is_not_eligible(monkeypatch):
+    years_settings(monkeypatch)
+    monkeypatch.setattr(config, "MATCH_VAGUE_YEARS", 3)
+    general = "several years of professional experience"
+    assert settled(**vague_ad(general)) == ([f'Several years required: "{general}"'], [])
+    assert settled(req(general, "experience")) == ([f'Several years required: "{general}"'], [])
+    deep = {"Strong Kubernetes experience": "Kubernetes",
+            "Strong, practical experience building and operating REST API backends": "REST API",
+            "Experience delivering production software: You can explain the problems you solved": "delivering production software"}
+    for quote, name in deep.items():
+        assert settled(**vague_ad(quote)) == ([], [f"Strong {name} experience required (long shot)"]), quote
+    kubernetes = vague_ad("Strong Kubernetes experience")
+    assert settled(req("Strong Kubernetes experience", "experience")) == (
+        [], ["Strong Kubernetes experience required (long shot)"])              # the same from a must line
+    master = degree_req("Master's degree", "master")
+    excluded, _ = settled(master, degree=("master", True), **kubernetes)
+    assert excluded == ["Master required, Strong Kubernetes experience required (soft blockers)"]
+    five = LANGUAGES.model_copy(update={"total_years": 5})
+    assert settled(facts=five, **kubernetes) == ([], [])                         # enough years: nothing
+    unknown = LANGUAGES.model_copy(update={"total_years": None})
+    assert eligibility.check([], unknown, "", ad(**kubernetes)).to_check == [
+        'Strong Kubernetes experience required, total experience not given in the profile: "Strong Kubernetes experience"']

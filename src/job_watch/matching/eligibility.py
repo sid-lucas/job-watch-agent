@@ -40,7 +40,10 @@ before them: the rules above only):
   the ad requires them);
 - several years of experience required without a number (experience_vague, or a must requirement of
   experience whose quote asks for a depth of experience: requirements.deep_experience), and no number of
-  years asked: the rule of the years as if config.MATCH_VAGUE_YEARS (3) were asked ("Several years required");
+  years asked, as requirements.vague_experience decides from the quote (never skills, knowledge or wording
+  for beginners): general professional experience is the rule of the years as if config.MATCH_VAGUE_YEARS (3)
+  were asked ("Several years required"); deep experience on a tool, a technology or a domain is a soft
+  blocker when the profile has fewer years ("Strong Kubernetes experience required");
 - the degree is the lowest level accepted, read with the degree conditions of the requirements (a lower
   level named by their options, never a school; "or equivalent" or an optional one: not required; a must one
   without an equivalent: required);
@@ -57,7 +60,8 @@ from pydantic import BaseModel
 from job_watch import config
 from job_watch.matching import countries
 from job_watch.matching.profile import LANGUAGE_NAMES, Facts
-from job_watch.matching.requirements import AdFacts, Requirement, deep_experience
+from job_watch.matching.requirements import (DEEP_EXPERIENCE, AdFacts, Requirement, VagueExperience,
+                                             deep_experience, vague_experience)
 from job_watch.text import fold
 
 MAX_QUOTE_SHOWN = 120
@@ -282,11 +286,28 @@ def _whole_ad(ad: AdFacts, facts: Facts, found: Eligibility, requirements: list[
     deep = None if ad.experience_vague else deep_experience(requirements)
     if (ad.experience_vague or deep) and ad.min_years_required is None \
             and not any(r.kind == "must" and r.min_years is not None for r in requirements):
-        years = config.MATCH_VAGUE_YEARS
         quote = ad.experience_evidence if ad.experience_vague else deep.quote
-        vague = Requirement(quote=quote, kind="must", category="experience", label="Several years",
-                            options=[], min_years=years, level="")
+        kind = vague_experience(quote) if ad.experience_vague else vague_experience(quote, DEEP_EXPERIENCE)
+        if kind is not None:
+            _vague(kind, quote, facts, found)
+
+
+def _vague(kind: VagueExperience, quote: str, facts: Facts, found: Eligibility) -> None:
+    """Several years asked without a number (requirements.vague_experience), when the profile has fewer than
+    config.MATCH_VAGUE_YEARS: general professional experience is the rule of the years with that number
+    ("Several years required"); deep experience on a tool or a domain is a soft blocker ("Strong Kubernetes
+    experience required"). To check when the profile does not give its years."""
+    years = config.MATCH_VAGUE_YEARS
+    vague = Requirement(quote=quote, kind="must", category="experience", label="Several years", options=[],
+                        min_years=years, level="")
+    if kind.kind == "general":
         _years(vague, facts, found, asked="Several years required")
+        return
+    asked = f"Strong {kind.name} experience required"
+    if facts.total_years is None:
+        found.to_check.append(_quoted(f"{asked}, total experience not given in the profile", quote))
+    elif facts.total_years < years:
+        found.soft.append(asked)
 
 
 def settle(found: Eligibility, percent: float) -> Eligibility:

@@ -16,8 +16,8 @@ import sqlite3
 
 from job_watch import config
 from job_watch.matching import eligibility
-from job_watch.matching.requirements import (check_facts, check_requirements, deep_experience, prompt_id,
-                                             roles_given)
+from job_watch.matching.requirements import (DEEP_EXPERIENCE, check_facts, check_requirements, deep_experience,
+                                             prompt_id, roles_given, vague_experience)
 from job_watch.offers.ask_criteria import OfferInput, checked_text
 from job_watch.offers.storage import row_to_offer
 from job_watch.text import fold
@@ -62,6 +62,11 @@ def find(company: str, title: str) -> tuple[list[dict], list[str]]:
     return [], [titles[name] for name in closest]
 
 
+def kind_of(found) -> str:
+    """general (several years asked), deep (a soft blocker, with its name) or none."""
+    return "none" if found is None else "general" if found.kind == "general" else f"deep ({found.name})"
+
+
 def relevant(r) -> bool:
     return r.category in ("experience", "education") or r.min_years is not None or r.condition == "degree"
 
@@ -101,6 +106,10 @@ def report(offer: dict) -> list[str]:
     lines.append(f"  years decided in code: {decided if decided is not None else 'none'}")
     deep = deep_experience(kept)
     lines.append(f"  deep experience without a number (must): {short(deep.quote) if deep else 'none'}")
+    if isinstance(raw, dict) and facts.experience_vague:
+        lines.append(f"  vague experience of the whole ad: {kind_of(vague_experience(facts.experience_evidence))}")
+    elif deep:
+        lines.append(f"  vague experience of the must line: {kind_of(vague_experience(deep.quote, DEEP_EXPERIENCE))}")
     for r in kept:
         if relevant(r):
             extra = [f"years {r.min_years}" if r.min_years is not None else "",

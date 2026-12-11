@@ -41,6 +41,7 @@ from job_watch.llm import (LocalCallFailed, attempts_logged, calls_since, cloud_
 from job_watch.offers import storage
 from job_watch.offers.ask_criteria import OfferInput, ad_text, checked_text
 from job_watch.offers.criteria import MAX_QUOTE_CHARS, _normal, cut_between_words, quote_in
+from job_watch.text import fold
 
 MAX_LABEL_CHARS = 60
 MAX_LEVEL_CHARS = 20
@@ -314,19 +315,73 @@ _VAGUE_YEARS = re.compile(r"\b(several|many|multiple|extensive|significant|subst
 # A requirement of experience (category experience, no number of years) that asks for several years in other
 # words: a depth of experience or work already delivered. Stricter than _VAGUE_YEARS: "production
 # experience" or "hands-on experience" alone states a context, not a duration (eligibility._whole_ad)
-_DEEP_EXPERIENCE = re.compile(r"\b(several|many|multiple|extensive|significant|substantial|solid|proven|strong|"
+DEEP_EXPERIENCE = re.compile(r"\b(several|many|multiple|extensive|significant|substantial|solid|proven|strong|"
                               r"in[- ]depth|advanced|experienced|seasoned|already delivered|track record|plusieurs|"
                               r"significati\w*|solides?|pouss[ée]e?s?|approfondie?s?|av[ée]r[ée]e?s?|avanc[ée]e?s?|"
                               r"confirm[ée]e?s?|exp[ée]riment[ée]e?s?|chevronn[ée]e?s?|d[ée]j[àa] livr\w*|"
                               r"mehrj[äa]hrige?\w*|langj[äa]hrige?\w*)\b", re.IGNORECASE)
 
 
+# Skills, knowledge and understanding are not experience, even "strong" or "solid" (EN, FR, DE; folded text)
+_SKILL_WORDS = re.compile(r"\b(skills?|understanding|knowledge|proficient|proficiency|fundamentals?|foundations?|"
+                          r"foundational|grounding|competences?|connaissances?|maitrise\w*|kenntniss\w*)\b")
+# Wording for beginners is never several years (folded text)
+_JUNIOR_WORDS = re.compile(r"\b(first\b.{0,30}\bexperience|premieres?\b.{0,30}\bexperiences?|"
+                           r"erste\w*\b.{0,30}\berfahrung\w*|stages?|internships?|interns?|praktikum\w*|"
+                           r"entry[ -]?level|graduates?|debutant\w*|junior)\b")
+# Words that name experience in general, not a tool, a technology, a product or a domain (folded text): a quote
+# of vague years made of these words only is general professional experience
+_GENERAL_WORDS = frozenset("""
+a an the of in on with and or as at for to by you your have has having we are is be will within minimum least
+de d du des la le les l un une en et ou dans avec au aux vous avez disposez etes est votre vos son sa ses
+mit und oder im der die das den dem eine einer einen sie haben du hast bringst ihr ihre
+experience experiences experienced expertise professional professionally professionnelle professionnel
+professionnelles professionnels work working career background track record profile profil years year ans annee
+annees jahre jahren jahrige several many multiple plusieurs nombreuses nombreux significant substantial solid
+strong proven extensive in-depth depth advanced seasoned confirmed confirme confirmee confirmes confirmees
+experimente experimentee experimentes experimentees chevronne chevronnee significative significatif solide
+solides poussee approfondie averee avancee mehrjahrige mehrjahriger langjahrige langjahriger berufserfahrung
+erfahrung erfahrungen erfahrene erfahrener fundierte relevant similar comparable role roles position positions
+field industry pertinente pertinent similaire poste postes domaine fonction fonctions bereich pluriennale anni
+esperienza ideally idealement hands practical pratique concrete concrete
+""".split())
+_WORD = re.compile(r"[^\W_]+(?:[-/][^\W_]+)*")
+MAX_NAME_WORDS = 3
+
+
+class VagueExperience(BaseModel):
+    kind: Literal["general", "deep"]    # general: several years of professional experience; deep: on a tool or domain
+    name: str = ""                      # for deep: the short name of what it is on ("Kubernetes")
+
+
+def vague_experience(quote: str, words: re.Pattern = _VAGUE_YEARS) -> VagueExperience | None:
+    """How a quote of experience without a number asks for several years, decided in code (the facts of the
+    whole ad and the must lines both use it): None when it names none of the words (words: _VAGUE_YEARS for the
+    evidence of experience_vague; DEEP_EXPERIENCE for a must line, where a context alone, "production" or
+    "hands-on", is not a duration), when its subject is skills, knowledge or understanding (_SKILL_WORDS), or
+    when it is wording for beginners (_JUNIOR_WORDS: "première expérience ou stage significatif"). Else general
+    when its words all name experience in general (_GENERAL_WORDS: "several years of professional experience"),
+    deep otherwise (a tool, a technology, a product or a domain named, or not sure), with a short name: up to
+    MAX_NAME_WORDS of the other words, those written with a capital (the first word of the quote aside) or a
+    digit first."""
+    folded = fold(quote or "", spaces=True)
+    if not words.search(quote or "") or _SKILL_WORDS.search(folded) or _JUNIOR_WORDS.search(folded):
+        return None
+    named = [(i, w) for i, w in enumerate(_WORD.findall(quote)) if fold(w) not in _GENERAL_WORDS
+             and not all(part in _GENERAL_WORDS for part in re.split(r"[-/]", fold(w)))]
+    if not named:
+        return VagueExperience(kind="general")
+    marked = [(i, w) for i, w in named if any(c.isdigit() for c in w) or any(c.isupper() for c in w[1:])
+              or (w[0].isupper() and i > 0)]
+    return VagueExperience(kind="deep", name=" ".join(w for _, w in (marked or named)[:MAX_NAME_WORDS]))
+
+
 def deep_experience(requirements: list[Requirement]) -> Requirement | None:
     """The first must requirement of experience without a number of years whose quote asks for a depth of
-    experience or work already delivered ("significant IAM experience", "proven experience in production"):
-    several years asked without a number, as experience_vague says. None when there is none."""
+    experience or work already delivered ("significant IAM experience"), as vague_experience decides with
+    DEEP_EXPERIENCE. None when there is none."""
     return next((r for r in requirements if r.kind == "must" and r.category == "experience"
-                 and r.min_years is None and _DEEP_EXPERIENCE.search(r.quote)), None)
+                 and r.min_years is None and vague_experience(r.quote, DEEP_EXPERIENCE)), None)
 
 
 def _language_groups(value) -> list[list[str]] | None:
@@ -371,7 +426,8 @@ def check_facts(raw, roles_given: bool = True, text: str | None = None) -> tuple
     breaks the schema is unknown (with a note). Languages: groups of lower-case ISO 639-1 codes. An
     off-target role, a senior or lead level and vague years need their quote found in the text of the offer
     (evidence_in; text: as the LLM read it; None: not checked), else they are unknown; the quote of vague
-    years must name a duration or a level of experience (_VAGUE_YEARS). The years required by the whole ad
+    years must name a duration or a level of experience, and not skills nor wording for beginners
+    (vague_experience). The years required by the whole ad
     follow _required_years. Without roles in the settings the
     class of the role is unknown."""
     raw = raw if isinstance(raw, dict) else {}
@@ -395,7 +451,7 @@ def check_facts(raw, roles_given: bool = True, text: str | None = None) -> tuple
         if found.get(name) != value:
             continue
         quote = found.get(evidence, "")
-        vague_words = name != "experience_vague" or bool(_VAGUE_YEARS.search(quote))
+        vague_words = name != "experience_vague" or vague_experience(quote) is not None
         if not quote or not vague_words or (text is not None and not evidence_in(quote, text)):
             notes.append(f"{name} {value}: no quote of the ad as evidence, unknown")
             found[name], found[evidence] = UNKNOWN[name], ""

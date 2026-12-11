@@ -39,6 +39,7 @@ def test_the_years_vague_experience_and_degree_are_shown_with_short_quotes(datab
     assert "degree decided in code: master, required" in out
     assert "years asked (must lines): 5 from 1 requirement(s)" in out and "years decided in code: 5" in out
     assert 'deep experience without a number (must): "Significant IAM experience"' in out
+    assert "vague experience of the must line: deep (IAM)" in out
     assert "IT support: min_years 8 -> 5, lower bound of the range" in out
     assert "Docker" not in out                                     # a tool line: not about years or degree
 
